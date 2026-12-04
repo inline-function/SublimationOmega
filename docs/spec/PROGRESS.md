@@ -86,8 +86,9 @@
 - [x] 显式 `forall` 类型与 rank-2 多态函数值
 - [x] 高阶 `forall [F[_], A] ...` 与构造子实例化
 - [x] 隐式 forall 实例化（函数值 coercion + 调用点推断）
-- [x] 嵌套函数类型中的 rank-N forall（rank-3 用例）
+- [x] 嵌套函数类型中的 rank-N forall（rank-4 用例）
 - [x] rank-N 函数参数/返回中的 forall 子类型检查与实例化
+- [x] 绑定感知的 forall 统一：可推断 forall 体内出现的外层类型参数
 - [ ] 联合归一化
 - [ ] 变构
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -98,6 +99,7 @@
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
 - [x] 有理系数多变量/严格不等式证明用例
+- [x] 从矛盾线性事实证明 `False`（LP 爆炸）
 - [x] 多变量线性算术（Fourier–Motzkin 消元）
 - [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
 - [x] forall 目标直接证明、forall 事实实例化

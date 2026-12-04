@@ -21,7 +21,7 @@ fn prove_depth(
     }
     match &goal.kind {
         PropKind::True => true,
-        PropKind::False => false,
+        PropKind::False => facts_inconsistent(facts, self_term),
         PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, depth),
         PropKind::And(lhs, rhs) => {
             prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
@@ -341,6 +341,23 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         return true;
     }
     prove_linear(*op, lhs, rhs, &expanded)
+}
+
+fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
+    let mut system = Vec::new();
+    for fact in facts {
+        collect_inequalities(&subst_self(fact, self_term), &mut system);
+    }
+    matches!(
+        infeasible(
+            system,
+            Inequality {
+                coeffs: BTreeMap::new(),
+                constant: 0,
+            },
+        ),
+        Some(true)
+    )
 }
 
 fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {

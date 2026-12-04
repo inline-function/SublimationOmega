@@ -4016,9 +4016,22 @@ fn unify_pattern(
     actual: TypeId,
     subst: &mut BTreeMap<u32, TypeId>,
 ) -> bool {
+    unify_pattern_bound(types, pattern, actual, subst, &BTreeMap::new())
+}
+
+fn unify_pattern_bound(
+    types: &TypeTable,
+    pattern: TypeId,
+    actual: TypeId,
+    subst: &mut BTreeMap<u32, TypeId>,
+    bound: &BTreeMap<u32, u32>,
+) -> bool {
     if let Type::Param(index) = types.get(pattern).clone() {
-        if let Some(bound) = subst.get(&index) {
-            return *bound == actual;
+        if let Some(actual_index) = bound.get(&index) {
+            return matches!(types.get(actual), Type::Param(other) if other == actual_index);
+        }
+        if let Some(binding) = subst.get(&index) {
+            return *binding == actual;
         }
         subst.insert(index, actual);
         return true;
@@ -4034,6 +4047,25 @@ fn unify_pattern(
 
     match (types.get(pattern).clone(), types.get(actual).clone()) {
         (
+            Type::Forall {
+                params: pattern_params,
+                body: pattern_body,
+            },
+            Type::Forall {
+                params: actual_params,
+                body: actual_body,
+            },
+        ) if pattern_params.len() == actual_params.len() => {
+            let mut inner = bound.clone();
+            for ((pattern_index, _), (actual_index, _)) in
+                pattern_params.iter().zip(actual_params.iter())
+            {
+                inner.insert(*pattern_index, *actual_index);
+            }
+            unify_pattern_bound(types, pattern_body, actual_body, subst, &inner)
+        }
+        (Type::Forall { .. }, _) | (_, Type::Forall { .. }) => false,
+        (
             Type::App {
                 func,
                 args: pattern_args,
@@ -4046,11 +4078,13 @@ fn unify_pattern(
             let Some(constructor) = types.type_of_def(def) else {
                 return false;
             };
-            unify_pattern(types, func, constructor, subst)
+            unify_pattern_bound(types, func, constructor, subst, bound)
                 && pattern_args
                     .iter()
                     .zip(actual_args.iter())
-                    .all(|(pattern, actual)| unify_pattern(types, *pattern, *actual, subst))
+                    .all(|(pattern, actual)| {
+                        unify_pattern_bound(types, *pattern, *actual, subst, bound)
+                    })
         }
         (
             Type::App {
@@ -4062,19 +4096,21 @@ fn unify_pattern(
                 args: actual_args,
             },
         ) if pattern_args.len() == actual_args.len() => {
-            unify_pattern(types, pattern_func, actual_func, subst)
+            unify_pattern_bound(types, pattern_func, actual_func, subst, bound)
                 && pattern_args
                     .iter()
                     .zip(actual_args.iter())
-                    .all(|(pattern, actual)| unify_pattern(types, *pattern, *actual, subst))
+                    .all(|(pattern, actual)| {
+                        unify_pattern_bound(types, *pattern, *actual, subst, bound)
+                    })
         }
-        (Type::Io(p), Type::Io(a)) => unify_pattern(types, p, a, subst),
+        (Type::Io(p), Type::Io(a)) => unify_pattern_bound(types, p, a, subst, bound),
         (Type::Named { def: pd, args: pa }, Type::Named { def: ad, args: aa })
             if pd == ad && pa.len() == aa.len() =>
         {
             pa.iter()
                 .zip(aa.iter())
-                .all(|(p, a)| unify_pattern(types, *p, *a, subst))
+                .all(|(p, a)| unify_pattern_bound(types, *p, *a, subst, bound))
         }
         (
             Type::Fun {
@@ -4088,13 +4124,13 @@ fn unify_pattern(
         ) if pp.len() == ap.len() => {
             pp.iter()
                 .zip(ap.iter())
-                .all(|(p, a)| unify_pattern(types, *p, *a, subst))
-                && unify_pattern(types, pr, ar, subst)
+                .all(|(p, a)| unify_pattern_bound(types, *p, *a, subst, bound))
+                && unify_pattern_bound(types, pr, ar, subst, bound)
         }
         (Type::Union(pm), Type::Union(am)) if pm.len() == am.len() => pm
             .iter()
             .zip(am.iter())
-            .all(|(p, a)| unify_pattern(types, *p, *a, subst)),
+            .all(|(p, a)| unify_pattern_bound(types, *p, *a, subst, bound)),
         (Type::Prim(p), Type::Prim(a)) => p == a,
         (Type::Dict(p), Type::Dict(a)) => p == a,
         _ => is_subtype(types, actual, pattern),

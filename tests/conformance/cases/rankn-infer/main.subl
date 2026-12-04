@@ -1,0 +1,25 @@
+struct Box[T](value: T)
+
+fun constBox[T](x: T): Box[Nat] = Box(1)
+
+fun boxed[Z](f: forall [T] (T) => Box[Z]): Z {
+    var b = f[Nat](1)
+    b.value
+}
+
+fun identity[T](x: T): T = x
+
+fun consumer2(k: forall [T] (T) => T): Nat = k[Nat](5)
+
+fun consumer3(k: (forall [T] (T) => T) => Nat): Nat = k(identity)
+
+fun consumer4(k: ((forall [T] (T) => T) => Nat) => Nat): Nat = k(consumer2)
+
+fun main(): IO[Null] {
+    print(toStr(boxed(constBox)))
+    print(toStr(consumer4(consumer3)))
+
+    var p: forall [T] (T) => T = identity
+    var f: (Nat) => Nat = p
+    print(toStr(f(7)))
+}
