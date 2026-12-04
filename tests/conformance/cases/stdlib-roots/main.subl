@@ -1,0 +1,14 @@
+fun needsFour()<2 + 2 = 4>: Null {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    needsFour()
+    stdlib.writeFile("stdlib-tmp.txt", "hello")
+    print(stdlib.jsonGet("{\"name\":\"omega\"}", "name"))
+    print(toStr(stdlib.strLength("hello")))
+    print(stdlib.strUpper("abc"))
+    print(toStr(stdlib.absInt(0 - 7)))
+    print(toStr(stdlib.minNat(3, 9)))
+    print(toStr(stdlib.maxNat(3, 9)))
+}

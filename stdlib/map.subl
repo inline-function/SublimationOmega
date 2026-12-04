@@ -1,0 +1,20 @@
+struct NMapNil
+struct NMapCons(key: Nat, value: Nat, tail: NMap)
+type NMap = NMapNil | NMapCons
+
+fun mapEmpty(): NMap = NMapNil
+
+fun mapPut(m: NMap, k: Nat, v: Nat): NMap = when(m) {
+    NMapNil -> NMapCons(k, v, NMapNil)
+    is NMapCons(hk, hv, t) -> if (hk == k) NMapCons(hk, v, t) else NMapCons(hk, hv, mapPut(t, k, v))
+}
+
+fun mapGet(m: NMap, k: Nat, d: Nat): Nat = when(m) {
+    NMapNil -> d
+    is NMapCons(hk, hv, t) -> if (hk == k) hv else mapGet(t, k, d)
+}
+
+fun mapSize(m: NMap): Nat = when(m) {
+    NMapNil -> 0
+    is NMapCons(hk, hv, t) -> 1 + mapSize(t)
+}

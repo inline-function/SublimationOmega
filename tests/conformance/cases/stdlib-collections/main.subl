@@ -1,0 +1,9 @@
+fun main(): IO[Null] {
+    var s = stdlib.setAdd(stdlib.setAdd(stdlib.setEmpty(), 1), 2)
+    print(toStr(stdlib.setSize(s)))
+    print(if (stdlib.setContains(s, 2)) "yes" else "no")
+
+    var m = stdlib.mapPut(stdlib.mapPut(stdlib.mapEmpty(), 1, 10), 2, 20)
+    print(toStr(stdlib.mapGet(m, 2, 0)))
+    print(toStr(stdlib.mapSize(m)))
+}

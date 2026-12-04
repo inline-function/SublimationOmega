@@ -88,9 +88,11 @@
 ## M5 stdlib / 后端
 
 - [x] 基础 stdlib 模块：core / math / list / optional / result / string / traits
-- [x] 更多 `@root` 原语：字符串拼接/长度/大写、整数 abs、幂、min/max
-- [ ] 完整 stdlib（set / map / axioms 等）
-- [ ] 完整 IO 原语
+- [x] set / map / axioms 模块
+- [x] 顶层 `axiom` 与全局事实
+- [x] 更多 `@root` 原语：字符串/数学/JSON/IO/时间/随机
+- [ ] 更完整的 stdlib（更多容器与公理）
+- [ ] 完整 IO 原语（`readLine` / `readFile` 目前为确定桩）
 - [ ] 联合与字典运行时
 - [ ] conformance 套件
 

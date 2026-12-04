@@ -11,6 +11,7 @@ pub struct Ast {
     pub structs: Vec<StructAst>,
     pub unions: Vec<UnionAst>,
     pub traits: Vec<TraitAst>,
+    pub axioms: Vec<(PropAst, Span)>,
 }
 
 pub struct StructAst {
@@ -247,6 +248,22 @@ impl Parser {
 
             if self.at_eof() {
                 break;
+            }
+
+            if self.at(|kind| matches!(kind, TokenKind::Axiom)) {
+                let start = self.pos;
+                self.pos += 1;
+                if let Some(prop) = self.parse_prop() {
+                    let end = self.pos;
+                    let span = self.span_range(start, end);
+                    let node =
+                        self.add_node(SyntaxKind::AxiomDecl, span, self.raw_children(start, end));
+                    self.ast.axioms.push((prop, span));
+                    root_children.push(Element::Node(node));
+                } else {
+                    self.pos += 1;
+                }
+                continue;
             }
 
             let node = if self.at(|kind| matches!(kind, TokenKind::Fun)) {

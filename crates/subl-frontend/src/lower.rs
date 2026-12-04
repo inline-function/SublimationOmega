@@ -263,6 +263,20 @@ pub fn lower(
         }
     }
 
+    let mut global_facts: Vec<Prop> = Vec::new();
+    for (axiom, span) in &ast.axioms {
+        if let Some(prop) = prop_of_ast(
+            axiom,
+            *span,
+            &mut types,
+            &type_names,
+            &BTreeMap::new(),
+            &mut diags,
+        ) {
+            global_facts.push(prop);
+        }
+    }
+
     let structs: BTreeMap<String, StructInfo> = ast
         .structs
         .iter()
@@ -506,6 +520,7 @@ pub fn lower(
             type_params_map: BTreeMap::new(),
             props: &mut props,
             facts: Vec::new(),
+            global_facts: &global_facts,
             current_module: String::new(),
             module_names: &module_names,
         };
@@ -679,6 +694,7 @@ struct Lowerer<'a> {
     type_params_map: BTreeMap<String, u32>,
     props: &'a mut Vec<Prop>,
     facts: Vec<Prop>,
+    global_facts: &'a [Prop],
     current_module: String,
     module_names: &'a BTreeSet<String>,
 }
@@ -695,7 +711,11 @@ impl<'a> Lowerer<'a> {
                 .map(|(index, param)| (param.name.clone(), index as u32))
                 .collect(),
         );
-        let saved_facts = std::mem::replace(&mut self.facts, sig.pre.clone());
+        let saved_facts = std::mem::replace(&mut self.facts, {
+            let mut initial = self.global_facts.to_vec();
+            initial.extend(sig.pre.clone());
+            initial
+        });
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
 
         let regular: Vec<Param> = fun
@@ -777,7 +797,7 @@ impl<'a> Lowerer<'a> {
         let saved = self.locals.clone();
         let saved_constraints = std::mem::take(&mut self.type_constraints);
         let saved_map = std::mem::take(&mut self.type_params_map);
-        let saved_facts = std::mem::take(&mut self.facts);
+        let saved_facts = std::mem::replace(&mut self.facts, self.global_facts.to_vec());
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);

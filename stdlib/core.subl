@@ -6,3 +6,11 @@
 @root fun minNat(a: Nat, b: Nat): Nat
 @root fun maxNat(a: Nat, b: Nat): Nat
 @root fun hostDouble(n: Nat): Nat
+@root fun jsonGet(json: Str, key: Str): Str
+@root fun jsonAt(json: Str, index: Nat): Str
+@root fun jsonToStr(value: Str): Str
+@root fun readLine(): IO[Str]
+@root fun readFile(path: Str): IO[Str]
+@root fun writeFile(path: Str, contents: Str): IO[Null]
+@root fun now(): IO[Int]
+@root fun rand(): IO[Rat]

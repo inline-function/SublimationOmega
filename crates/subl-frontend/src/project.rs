@@ -132,6 +132,7 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         ast.structs.extend(file_ast.structs);
         ast.unions.extend(file_ast.unions);
         ast.traits.extend(file_ast.traits);
+        ast.axioms.extend(file_ast.axioms);
         diags.extend(parsed.diags);
     }
 

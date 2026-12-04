@@ -1,0 +1,23 @@
+struct NSetNil
+struct NSetCons(head: Nat, tail: NSet)
+type NSet = NSetNil | NSetCons
+
+fun setEmpty(): NSet = NSetNil
+
+fun setContains(xs: NSet, n: Nat): Bool = when(xs) {
+    NSetNil -> False
+    is NSetCons(h, t) -> if (h == n) True else setContains(t, n)
+}
+
+fun setAdd(xs: NSet, n: Nat): NSet =
+    if (setContains(xs, n)) xs else NSetCons(n, xs)
+
+fun setSize(xs: NSet): Nat = when(xs) {
+    NSetNil -> 0
+    is NSetCons(h, t) -> 1 + setSize(t)
+}
+
+fun setUnion(a: NSet, b: NSet): NSet = when(b) {
+    NSetNil -> a
+    is NSetCons(h, t) -> setUnion(setAdd(a, h), t)
+}
