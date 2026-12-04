@@ -2,7 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, StructDef};
+use subl_ir::{
+    BinOp, Callee, Def, DefId, ExprId, ExprKind, IrFile, MethodResolution, Pattern, StructDef,
+    TraitMember,
+};
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
 /// an action is pure and the host decides when to run it.
@@ -32,6 +35,13 @@ export const __io = {
 
 export const __root = {
   hostDouble: (value) => value * BigInt(2),
+  strConcat: (a, b) => a + b,
+  strLength: (s) => BigInt(s.length),
+  strUpper: (s) => s.toUpperCase(),
+  absInt: (i) => (i < BigInt(0) ? -i : i),
+  powNat: (a, b) => a ** b,
+  minNat: (a, b) => (a < b ? a : b),
+  maxNat: (a, b) => (a > b ? a : b),
 };
 "#;
 
@@ -155,10 +165,23 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                     let name = &ir.symbols.get(*def).mangled;
                     format!("{name}({args})")
                 }
-                Callee::Root(name) => match name.as_str() {
-                    "hostDouble" => format!("__root.hostDouble({args})"),
-                    other => bail!("后端缺少 @root 实现 `{other}`"),
-                },
+                Callee::Root(name) => {
+                    const ROOTS: &[&str] = &[
+                        "hostDouble",
+                        "strConcat",
+                        "strLength",
+                        "strUpper",
+                        "absInt",
+                        "powNat",
+                        "minNat",
+                        "maxNat",
+                    ];
+                    if ROOTS.contains(&name.as_str()) {
+                        format!("__root.{}({args})", sanitize(name))
+                    } else {
+                        bail!("后端缺少 @root 实现 `{name}`")
+                    }
+                }
             }
         }
         ExprKind::If {
@@ -245,11 +268,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         } => {
             let value = emit_expr(ir, *value)?;
             let trait_name = &ir.symbols.get(*trait_def).mangled;
-            let members = ir
-                .types
-                .trait_def(*trait_def)
-                .map(|def| def.members.clone())
-                .unwrap_or_default();
+            let members = trait_members(ir, *trait_def);
             let entries = members
                 .iter()
                 .zip(extensions.iter())
@@ -268,11 +287,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             trait_def,
             extensions,
         } => {
-            let members = ir
-                .types
-                .trait_def(*trait_def)
-                .map(|def| def.members.clone())
-                .unwrap_or_default();
+            let members = trait_members(ir, *trait_def);
             let entries = members
                 .iter()
                 .zip(extensions.iter())
@@ -336,6 +351,17 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             format!("(() => {{\n{body}}})()")
         }
     })
+}
+
+fn trait_members(ir: &IrFile, def: DefId) -> Vec<TraitMember> {
+    let mut out = Vec::new();
+    if let Some(trait_def) = ir.types.trait_def(def) {
+        for parent in &trait_def.parents {
+            out.extend(trait_members(ir, *parent));
+        }
+        out.extend(trait_def.members.clone());
+    }
+    out
 }
 
 fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {

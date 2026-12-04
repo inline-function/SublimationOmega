@@ -1,0 +1,3 @@
+fun greet(name: Str): Str = strConcat("Hello, ", strConcat(name, "!"))
+
+fun shout(name: Str): Str = strUpper(greet(name))

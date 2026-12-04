@@ -1,0 +1,16 @@
+struct NListNil
+struct NListCons(head: Nat, tail: NList)
+type NList = NListNil | NListCons
+
+fun nlist3(a: Nat, b: Nat, c: Nat): NList =
+    NListCons(a, NListCons(b, NListCons(c, NListNil)))
+
+fun nlistSum(xs: NList): Nat = when(xs) {
+    NListNil -> 0
+    is NListCons(h, t) -> h + nlistSum(t)
+}
+
+fun nlistSize(xs: NList): Nat = when(xs) {
+    NListNil -> 0
+    is NListCons(h, t) -> 1 + nlistSize(t)
+}

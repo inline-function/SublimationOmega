@@ -1,0 +1,17 @@
+trait Show {
+    fun show(): Str
+}
+
+trait Ordered: Show {
+    fun rank(): Nat
+}
+
+struct User(name: Str)
+
+fun User.show(): Str = self.name
+
+fun User.rank(): Nat = 1
+
+fun describe[T: Ordered](x: T): Str = x.show()
+
+fun main(): IO[Null] = print(describe(User("小明")))

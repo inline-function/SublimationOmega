@@ -1,0 +1,8 @@
+@root fun strConcat(a: Str, b: Str): Str
+@root fun strLength(s: Str): Nat
+@root fun strUpper(s: Str): Str
+@root fun absInt(i: Int): Nat
+@root fun powNat(a: Nat, b: Nat): Nat
+@root fun minNat(a: Nat, b: Nat): Nat
+@root fun maxNat(a: Nat, b: Nat): Nat
+@root fun hostDouble(n: Nat): Nat

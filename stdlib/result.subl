@@ -1,0 +1,10 @@
+struct ResOk(value: Nat)
+struct ResErr(message: Str)
+type NatResult = ResOk | ResErr
+
+fun resOk(n: Nat): NatResult = ResOk(n)
+
+fun resOrElse(r: NatResult, d: Nat): Nat = when(r) {
+    is ResOk(v) -> v
+    is ResErr(e) -> d
+}

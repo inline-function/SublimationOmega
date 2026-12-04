@@ -1,0 +1,10 @@
+struct OptNone
+struct OptSome(value: Nat)
+type NatOpt = OptNone | OptSome
+
+fun optSome(n: Nat): NatOpt = OptSome(n)
+
+fun optOrElse(o: NatOpt, d: Nat): Nat = when(o) {
+    OptNone -> d
+    is OptSome(v) -> v
+}

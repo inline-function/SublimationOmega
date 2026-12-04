@@ -15,6 +15,7 @@ pub struct Ast {
 
 pub struct StructAst {
     pub name: String,
+    pub type_params: Vec<TypeParamAst>,
     pub fields: Vec<FieldAst>,
     pub span: Span,
 }
@@ -32,6 +33,7 @@ pub struct UnionAst {
 
 pub struct TraitAst {
     pub name: String,
+    pub parents: Vec<String>,
     pub members: Vec<FunSigAst>,
     pub span: Span,
 }
@@ -312,10 +314,11 @@ impl Parser {
         self.pos += 1; // `struct`
 
         let (name, _, _) = self.parse_ident()?;
-        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
-            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型类型参数");
-            self.skip_bracketed();
-        }
+        let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.in_nesting(|parser| parser.parse_type_params())?
+        } else {
+            Vec::new()
+        };
 
         let fields = if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
             self.in_nesting(|parser| parser.parse_fields())?
@@ -326,7 +329,12 @@ impl Parser {
         let end = self.pos;
         let span = self.span_range(start, end);
         let node = self.add_node(SyntaxKind::StructDecl, span, self.raw_children(start, end));
-        self.ast.structs.push(StructAst { name, fields, span });
+        self.ast.structs.push(StructAst {
+            name,
+            type_params,
+            fields,
+            span,
+        });
         Some(node)
     }
 
@@ -408,9 +416,15 @@ impl Parser {
             self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型 trait");
             self.skip_bracketed();
         }
+        let mut parents = Vec::new();
         if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
-            self.error("E-TRAIT-PARENT-UNSUPPORTED", "暂不支持 trait 继承");
-            let _ = self.parse_type();
+            loop {
+                let (parent, _, _) = self.parse_ident()?;
+                parents.push(parent);
+                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+            }
         }
 
         if !self.expect(
@@ -434,6 +448,7 @@ impl Parser {
         let node = self.add_node(SyntaxKind::TraitDecl, span, self.raw_children(start, end));
         self.ast.traits.push(TraitAst {
             name,
+            parents,
             members,
             span,
         });

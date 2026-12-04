@@ -39,7 +39,7 @@
 - [x] 泛型函数与约束 `[T: Show]`
 - [x] lambda 与函数类型、`with` / `apply` / `run`
 - [x] 块内 IO 语句序列（`then` / `pure`）
-- [ ] 剩余：trait 继承、错误恢复
+- [ ] 剩余：错误恢复
 
 ## M2 解析 / 类型 / 子类型
 
@@ -54,6 +54,7 @@
 - [x] 类型参数、简单推断与替换
 - [x] 约束字典构造与向被调函数转发
 - [x] 函数类型与 lambda 类型检查
+- [x] 泛型 struct 与类型参数实例化
 - [ ] 联合归一化
 - [ ] 变构
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -78,6 +79,7 @@
 - [x] 局部扩展函数
 - [x] 歧义诊断 `E-AMBIGUOUS-EXTENSION`
 - [x] 泛型约束字典传递 `[T: Show]`
+- [x] trait 继承（父链成员与父链字典）
 - [x] 多 witness 与首个匹配
 - [ ] 隐式上转
 - [x] `@root` 信任边界（仅受信 `stdlib` 模块）
@@ -85,7 +87,9 @@
 
 ## M5 stdlib / 后端
 
-- [ ] 持久化 stdlib
+- [x] 基础 stdlib 模块：core / math / list / optional / result / string / traits
+- [x] 更多 `@root` 原语：字符串拼接/长度/大写、整数 abs、幂、min/max
+- [ ] 完整 stdlib（set / map / axioms 等）
 - [ ] 完整 IO 原语
 - [ ] 联合与字典运行时
 - [ ] conformance 套件

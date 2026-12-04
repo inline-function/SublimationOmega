@@ -51,6 +51,7 @@ struct BuiltinSig {
 struct StructInfo {
     def: DefId,
     ty: TypeId,
+    type_params: Vec<String>,
     fields: Vec<FieldDef>,
 }
 
@@ -133,6 +134,13 @@ pub fn lower(
             decl.span,
         );
         let ty = types.add_struct(id, &decl.name);
+        if let Some(def) = types.struct_def_mut(id) {
+            def.type_params = decl
+                .type_params
+                .iter()
+                .map(|param| param.name.clone())
+                .collect();
+        }
         type_names.insert(decl.name.clone(), ty);
         struct_ids.insert(decl.name.clone(), id);
     }
@@ -171,8 +179,12 @@ pub fn lower(
             continue;
         };
         let mut fields = Vec::new();
+        let mut params_map: BTreeMap<String, u32> = BTreeMap::new();
+        for (index, param) in decl.type_params.iter().enumerate() {
+            params_map.insert(param.name.clone(), index as u32);
+        }
         for field in &decl.fields {
-            let ty = resolve_type(&mut types, &type_names, &field.ty, &mut diags);
+            let ty = resolve_type_in(&mut types, &type_names, &params_map, &field.ty, &mut diags);
             fields.push(FieldDef {
                 name: field.name.clone(),
                 ty,
@@ -226,8 +238,28 @@ pub fn lower(
                 ret,
             });
         }
+        let mut parents = Vec::new();
+        for parent in &decl.parents {
+            match type_names.get(parent).copied() {
+                Some(ty) => match types.trait_of_type(ty) {
+                    Some(def) => parents.push(def.id),
+                    None => diags.push(
+                        Diagnostic::error(
+                            "E-TRAIT-UNKNOWN",
+                            format!("父 trait `{parent}` 不是 trait"),
+                        )
+                        .with_span(decl.span),
+                    ),
+                },
+                None => diags.push(
+                    Diagnostic::error("E-TRAIT-UNKNOWN", format!("未知 trait `{parent}`"))
+                        .with_span(decl.span),
+                ),
+            }
+        }
         if let Some(def) = types.trait_def_mut(id) {
             def.members = members;
+            def.parents = parents;
         }
     }
 
@@ -241,7 +273,19 @@ pub fn lower(
                 .struct_def(def)
                 .map(|def: &StructDef| def.fields.clone())
                 .unwrap_or_default();
-            Some((decl.name.clone(), StructInfo { def, ty, fields }))
+            let type_params = types
+                .struct_def(def)
+                .map(|def| def.type_params.clone())
+                .unwrap_or_default();
+            Some((
+                decl.name.clone(),
+                StructInfo {
+                    def,
+                    ty,
+                    type_params,
+                    fields,
+                },
+            ))
         })
         .collect();
 
@@ -560,22 +604,56 @@ fn resolve_type_in(
                 return types.intern(Type::Param(*index));
             }
 
-            if !args.is_empty() {
+            let Some(base) = type_names.get(name).copied() else {
                 diags.push(
-                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型类型实参")
+                    Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
+                        .with_span(ast.span),
+                );
+                return types.prim(Prim::Null);
+            };
+
+            let resolved_args: Vec<TypeId> = args
+                .iter()
+                .map(|arg| resolve_type_in(types, type_names, params, arg, diags))
+                .collect();
+
+            if resolved_args.is_empty() {
+                return base;
+            }
+
+            let Type::Named { def, .. } = types.get(base).clone() else {
+                diags.push(
+                    Diagnostic::error("E-TYPE-UNKNOWN", format!("`{name}` 不是命名类型"))
+                        .with_span(ast.span),
+                );
+                return base;
+            };
+
+            if let Some(struct_def) = types.struct_def(def) {
+                if struct_def.type_params.len() != resolved_args.len() {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-GENERIC-ARITY",
+                            format!(
+                                "`{name}` 期望 {} 个类型实参，实际 {} 个",
+                                struct_def.type_params.len(),
+                                resolved_args.len()
+                            ),
+                        )
+                        .with_span(ast.span),
+                    );
+                }
+            } else if types.trait_def(def).is_some() || types.union_def(def).is_some() {
+                diags.push(
+                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "泛型 trait / 联合类型暂不支持")
                         .with_span(ast.span),
                 );
             }
-            match type_names.get(name).copied() {
-                Some(ty) => ty,
-                None => {
-                    diags.push(
-                        Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
-                            .with_span(ast.span),
-                    );
-                    types.prim(Prim::Null)
-                }
-            }
+
+            types.intern(Type::Named {
+                def,
+                args: resolved_args,
+            })
         }
     }
 }
@@ -950,22 +1028,85 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        if !type_args.is_empty() {
-            self.diags.push(
-                Diagnostic::error("E-GENERICS-UNSUPPORTED", "该调用不接受类型实参").with_span(span),
-            );
-        }
-
         if let Some(info) = self.structs.get(callee).cloned() {
-            let field_tys: Vec<TypeId> = info.fields.iter().map(|field| field.ty).collect();
+            let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+            if !type_args.is_empty() {
+                if type_args.len() != info.type_params.len() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-GENERIC-ARITY",
+                            format!(
+                                "`{callee}` 期望 {} 个类型实参，实际 {} 个",
+                                info.type_params.len(),
+                                type_args.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                }
+                for (index, ast) in type_args.iter().enumerate() {
+                    let ty = resolve_type_in(
+                        self.types,
+                        self.type_names,
+                        &self.type_params_map,
+                        ast,
+                        self.diags,
+                    );
+                    subst.insert(index as u32, ty);
+                }
+            } else if !info.type_params.is_empty() {
+                for (field, arg) in info.fields.iter().zip(arg_ids.iter()) {
+                    let actual = self.type_of(*arg);
+                    unify_pattern(self.types, field.ty, actual, &mut subst);
+                }
+            }
+
+            let mut resolved_args = Vec::new();
+            for index in 0..info.type_params.len() {
+                match subst.get(&(index as u32)) {
+                    Some(ty) => resolved_args.push(*ty),
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-CANNOT-INFER",
+                                format!("无法推断 `{callee}` 的类型参数"),
+                            )
+                            .with_span(span),
+                        );
+                        resolved_args.push(self.types.prim(Prim::Null));
+                    }
+                }
+            }
+
+            let field_tys: Vec<TypeId> = info
+                .fields
+                .iter()
+                .map(|field| self.substitute(field.ty, &subst))
+                .collect();
             self.coerce_args(&mut arg_ids, &field_tys, span);
+
+            let ty = if info.type_params.is_empty() {
+                info.ty
+            } else {
+                self.types.intern(Type::Named {
+                    def: info.def,
+                    args: resolved_args,
+                })
+            };
+
             return self.hir.add_expr(
                 ExprKind::Struct {
                     def: info.def,
                     args: arg_ids,
                 },
-                info.ty,
+                ty,
                 span,
+            );
+        }
+
+        if !type_args.is_empty() {
+            self.diags.push(
+                Diagnostic::error("E-GENERICS-UNSUPPORTED", "该调用不接受类型实参").with_span(span),
             );
         }
 
@@ -1419,12 +1560,19 @@ impl<'a> Lowerer<'a> {
 
         if let Some(def) = self.types.struct_of_type(receiver_ty).cloned() {
             if let Some(field) = def.fields.iter().find(|field| field.name == name).cloned() {
+                let args = self.type_args_of(receiver_ty);
+                let subst: BTreeMap<u32, TypeId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| (index as u32, *ty))
+                    .collect();
+                let field_ty = self.substitute(field.ty, &subst);
                 return self.hir.add_expr(
                     ExprKind::Field {
                         receiver: receiver_id,
                         name: name.to_string(),
                     },
-                    field.ty,
+                    field_ty,
                     span,
                 );
             }
@@ -1469,12 +1617,7 @@ impl<'a> Lowerer<'a> {
             let Some(trait_def) = self.types.trait_def(constraint.trait_id).cloned() else {
                 return self.error_expr(span);
             };
-            let Some(member) = trait_def
-                .members
-                .iter()
-                .find(|member| member.name == method)
-                .cloned()
-            else {
+            let Some(member) = self.trait_member(&trait_def, method) else {
                 self.diags.push(
                     Diagnostic::error(
                         "E-UNKNOWN-METHOD",
@@ -1499,12 +1642,7 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(trait_def) = self.types.trait_of_type(receiver_ty).cloned() {
-            let Some(member) = trait_def
-                .members
-                .iter()
-                .find(|member| member.name == method)
-                .cloned()
-            else {
+            let Some(member) = self.trait_member(&trait_def, method) else {
                 self.diags.push(
                     Diagnostic::error(
                         "E-UNKNOWN-METHOD",
@@ -1611,14 +1749,40 @@ impl<'a> Lowerer<'a> {
             .find(|ext| ext.def == def)
     }
 
+    fn trait_member(&self, def: &TraitDef, method: &str) -> Option<TraitMember> {
+        if let Some(member) = def
+            .members
+            .iter()
+            .find(|member| member.name == method)
+            .cloned()
+        {
+            return Some(member);
+        }
+        for parent in &def.parents {
+            if let Some(parent_def) = self.types.trait_def(*parent) {
+                if let Some(member) = self.trait_member(parent_def, method) {
+                    return Some(member);
+                }
+            }
+        }
+        None
+    }
+
     fn trait_extensions(
         &mut self,
         actual: TypeId,
         def: &TraitDef,
         span: subl_ir::Span,
     ) -> Option<Vec<DefId>> {
-        let members = def.members.clone();
         let mut extensions = Vec::new();
+
+        for parent in def.parents.clone() {
+            let parent_def = self.types.trait_def(parent).cloned()?;
+            let parent_extensions = self.trait_extensions(actual, &parent_def, span)?;
+            extensions.extend(parent_extensions);
+        }
+
+        let members = def.members.clone();
         for member in &members {
             match self.lookup_extension(actual, &member.name, span) {
                 LookupResult::Found(ext) => extensions.push(ext),
@@ -2128,11 +2292,18 @@ impl<'a> Lowerer<'a> {
                 }
 
                 let mut lowered = Vec::new();
+                let args = self.type_args_of(scrutinee_ty);
+                let subst: BTreeMap<u32, TypeId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| (index as u32, *ty))
+                    .collect();
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
-                    self.locals.insert(binding.clone(), field.ty);
+                    let ty = self.substitute(field.ty, &subst);
+                    self.locals.insert(binding.clone(), ty);
                     lowered.push(Binding {
                         name: binding.clone(),
-                        ty: field.ty,
+                        ty,
                     });
                 }
 
@@ -2174,6 +2345,15 @@ impl<'a> Lowerer<'a> {
     }
 
     fn check_pattern_member(&mut self, def: DefId, scrutinee_ty: TypeId, span: subl_ir::Span) {
+        if let Type::Named {
+            def: scrutinee_def, ..
+        } = self.types.get(scrutinee_ty)
+        {
+            if *scrutinee_def == def {
+                return;
+            }
+        }
+
         let Some(member_ty) = self.types.type_of_def(def) else {
             return;
         };
@@ -2240,6 +2420,13 @@ impl<'a> Lowerer<'a> {
 
     fn type_of(&self, id: ExprId) -> TypeId {
         self.hir.expr(id).ty
+    }
+
+    fn type_args_of(&self, ty: TypeId) -> Vec<TypeId> {
+        match self.types.get(ty) {
+            Type::Named { args, .. } => args.clone(),
+            _ => Vec::new(),
+        }
     }
 
     fn error_expr(&mut self, span: subl_ir::Span) -> ExprId {
@@ -2369,6 +2556,25 @@ fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
 fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     if actual == expected {
         return true;
+    }
+
+    if let (
+        Type::Named {
+            def: actual_def,
+            args: actual_args,
+        },
+        Type::Named {
+            def: expected_def,
+            args: expected_args,
+        },
+    ) = (types.get(actual), types.get(expected))
+    {
+        if actual_def == expected_def && actual_args.len() == expected_args.len() {
+            return actual_args
+                .iter()
+                .zip(expected_args.iter())
+                .all(|(actual, expected)| is_subtype(types, *actual, *expected));
+        }
     }
 
     if let Type::Named { def, .. } = types.get(expected) {

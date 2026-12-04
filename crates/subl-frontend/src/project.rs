@@ -36,13 +36,12 @@ pub fn load_project(root: &Path) -> Result<Project> {
         }
     }
 
-    for mount in &mounts {
-        let dir = root.join(mount);
+    for (mount, dir) in &mounts {
         if !dir.is_dir() {
             bail!("mount `{mount}` 指向的目录不存在: {}", dir.display());
         }
         let mut files = Vec::new();
-        collect_subl(&dir, &mut files)?;
+        collect_subl(dir, &mut files)?;
         for path in files {
             paths.push((mount.clone(), path));
         }
@@ -63,13 +62,14 @@ pub fn load_project(root: &Path) -> Result<Project> {
 
     let trusted = mounts
         .iter()
-        .filter(|name| name.as_str() == "stdlib")
-        .cloned()
+        .filter(|(name, _)| name.as_str() == "stdlib")
+        .map(|(name, _)| name.clone())
         .collect();
+    let mount_names = mounts.iter().map(|(name, _)| name.clone()).collect();
 
     Ok(Project {
         files,
-        mounts,
+        mounts: mount_names,
         trusted,
     })
 }
@@ -184,7 +184,7 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
     ))
 }
 
-fn read_mounts(root: &Path) -> Result<Vec<String>> {
+fn read_mounts(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let path = root.join(".settings");
     if !path.exists() {
         return Ok(Vec::new());
@@ -192,7 +192,7 @@ fn read_mounts(root: &Path) -> Result<Vec<String>> {
     let text =
         fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
 
-    let mut mounts = Vec::new();
+    let mut mounts: Vec<(String, PathBuf)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with("//") {
@@ -201,8 +201,12 @@ fn read_mounts(root: &Path) -> Result<Vec<String>> {
         let mut parts = line.split_whitespace();
         if parts.next() == Some("mount") {
             if let Some(name) = parts.next() {
-                if !mounts.iter().any(|existing| existing == name) {
-                    mounts.push(name.to_string());
+                let dir = match parts.next() {
+                    Some(path) => root.join(path),
+                    None => root.join(name),
+                };
+                if !mounts.iter().any(|(existing, _)| existing == name) {
+                    mounts.push((name.to_string(), dir));
                 }
             }
         }

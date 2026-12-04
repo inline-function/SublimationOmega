@@ -55,6 +55,7 @@ pub struct StructDef {
     pub name: String,
     pub fields: Vec<FieldDef>,
     pub singleton: bool,
+    pub type_params: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -75,6 +76,7 @@ pub struct TraitMember {
 pub struct TraitDef {
     pub id: DefId,
     pub name: String,
+    pub parents: Vec<DefId>,
     pub members: Vec<TraitMember>,
 }
 
@@ -141,6 +143,7 @@ impl TypeTable {
             name: name.into(),
             fields: Vec::new(),
             singleton: true,
+            type_params: Vec::new(),
         });
         ty
     }
@@ -166,6 +169,7 @@ impl TypeTable {
         self.traits.push(TraitDef {
             id,
             name: name.into(),
+            parents: Vec::new(),
             members: Vec::new(),
         });
         ty
