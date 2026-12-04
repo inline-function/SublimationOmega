@@ -1,3 +1,6 @@
+struct Stream(handle: Nat)
+struct Chunk(data: Str, eof: Bool)
+
 @root fun strConcat(a: Str, b: Str): Str
 @root fun strLength(s: Str): Nat
 @root fun strUpper(s: Str): Str
@@ -28,3 +31,11 @@
 @root fun ioCancelAfter[A](ms: Nat, action: IO[A]): IO[Result[Null, Str]]
 @root fun now(): IO[Int]
 @root fun rand(): IO[Rat]
+@root fun openRead(path: Str): IO[Result[Stream, Str]]
+@root fun openWrite(path: Str): IO[Result[Stream, Str]]
+@root fun readChunk(stream: Stream, maxBytes: Nat): IO[Result[Chunk, Str]]
+@root fun writeChunk(stream: Stream, text: Str): IO[Result[Null, Str]]
+@root fun closeStream(stream: Stream): IO[Null]
+@root fun race2[A](a: IO[A], b: IO[A]): IO[Result[A, Str]]
+@root fun raceAll[A](actions: List[IO[A]]): IO[Result[A, Str]]
+@root fun ioFinally[A](action: IO[A], cleanup: IO[Null]): IO[A]

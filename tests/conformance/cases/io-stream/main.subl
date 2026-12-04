@@ -1,0 +1,48 @@
+fun main(): IO[Null] {
+    var opened <- stdlib.openWrite("stream.txt")
+    when(opened) {
+        is stdlib.Ok(w) :> {
+            var w1 <- stdlib.writeChunk(w, "alpha")
+            var w2 <- stdlib.writeChunk(w, "-")
+            var w3 <- stdlib.writeChunk(w, "omega")
+            var closed <- stdlib.closeStream(w)
+            print("written")
+        }
+        is stdlib.Err(e) -> print("open-write-failed")
+    }
+
+    var read <- stdlib.openRead("stream.txt")
+    when(read) {
+        is stdlib.Ok(s) :> {
+            var c1 <- stdlib.readChunk(s, 3)
+            when(c1) {
+                is stdlib.Ok(ch) -> print(ch.data)
+                is stdlib.Err(e) -> print("read-failed")
+            }
+            var c2 <- stdlib.readChunk(s, 3)
+            when(c2) {
+                is stdlib.Ok(ch) -> print(ch.data)
+                is stdlib.Err(e) -> print("read-failed")
+            }
+            var c3 <- stdlib.readChunk(s, 64)
+            when(c3) {
+                is stdlib.Ok(ch) -> print(ch.data)
+                is stdlib.Err(e) -> print("read-failed")
+            }
+            var c4 <- stdlib.readChunk(s, 1)
+            when(c4) {
+                is stdlib.Ok(ch) -> print(if (ch.eof) "eof" else "more")
+                is stdlib.Err(e) -> print("read-failed")
+            }
+            var closed <- stdlib.closeStream(s)
+            print("closed")
+        }
+        is stdlib.Err(e) -> print("open-read-failed")
+    }
+
+    var missing <- stdlib.openRead("missing-stream.txt")
+    when(missing) {
+        is stdlib.Ok(s) -> print("unexpected")
+        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "missing-failed" else "empty-error")
+    }
+}

@@ -1,0 +1,26 @@
+fun main(): IO[Null] {
+    var raced <- stdlib.race2(stdlib.ioDelay(200, "slow"), stdlib.ioDelay(5, "fast"))
+    when(raced) {
+        is stdlib.Ok(v) -> print(v)
+        is stdlib.Err(e) -> print("race-failed")
+    }
+
+    var actions: stdlib.List[IO[Str]] = stdlib.Cons(
+        stdlib.ioDelay(80, "a"),
+        stdlib.Cons(stdlib.ioDelay(1, "b"), stdlib.Cons(stdlib.ioDelay(40, "c"), stdlib.Nil))
+    )
+    var racedAll <- stdlib.raceAll(actions)
+    when(racedAll) {
+        is stdlib.Ok(v) -> print(v)
+        is stdlib.Err(e) -> print("race-all-failed")
+    }
+
+    var empty: stdlib.List[IO[Str]] = stdlib.Nil
+    var racedEmpty <- stdlib.raceAll(empty)
+    when(racedEmpty) {
+        is stdlib.Ok(v) -> print("unexpected")
+        is stdlib.Err(e) -> print("no-actions")
+    }
+
+    var finished <- stdlib.ioFinally(print("work"), print("cleanup"))
+}

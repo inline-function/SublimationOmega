@@ -173,6 +173,8 @@
 - [x] M6 `par2Plain[A, B]` 保留普通 `IO[A]` 并发
 - [x] M6 泛型 `@root`（`ioPure[A]` / `ioOk[A]`）与 `ioFail` / `ioResultFail`
 - [x] M6 bind/do 与真实 stdin/文件读写
+- [x] M6 流式 IO：`Stream` / `Chunk`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
+- [x] M6 结构化并发：`race2` / `raceAll`（胜者取消其余）与 `ioFinally` 清理
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
 - [x] M8 类型构造子字典与 `trait T[F[_]]`
