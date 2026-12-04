@@ -66,6 +66,10 @@ pub enum PropKind {
         type_args: Vec<TypeId>,
         args: Vec<Term>,
     },
+    Custom {
+        name: String,
+        args: Vec<Term>,
+    },
     Forall {
         name: String,
         ty: TypeId,
@@ -101,6 +105,8 @@ pub enum Term {
     Nat(u64),
     /// Exact rational literal, stored as `numerator / denominator`.
     Rat(i64, i64),
+    Str(String),
+    Bool(bool),
     Var(String),
     SelfValue,
     Add(Box<Term>, Box<Term>),

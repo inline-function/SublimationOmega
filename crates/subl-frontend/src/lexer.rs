@@ -259,13 +259,7 @@ impl<'a> Lexer<'a> {
             '≥' => TokenKind::Ge,
             '⊤' => TokenKind::Top,
             '⊥' => TokenKind::Bottom,
-            other => {
-                self.diags.push(
-                    Diagnostic::error("E-LEX-UNEXPECTED-CHAR", format!("无法识别的字符 `{other}`"))
-                        .with_span(Span::new(self.file, start as u32, self.pos as u32)),
-                );
-                TokenKind::Error(format!("unexpected char {other:?}"))
-            }
+            other => TokenKind::Op(other.to_string()),
         };
         self.push(kind, start);
     }

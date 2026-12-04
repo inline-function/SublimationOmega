@@ -1599,6 +1599,12 @@ impl<'a> Lowerer<'a> {
             "Str" => Some(self.str_ty),
             "Bool" => Some(self.bool_ty),
             "Null" => Some(self.null_ty),
+            "Any" => self
+                .types
+                .types
+                .iter()
+                .position(|ty| matches!(ty, Type::Prim(Prim::Any)))
+                .map(|index| TypeId(index as u32)),
             _ => lookup_type(self.type_names, &self.current_module, name),
         }
     }
@@ -2371,6 +2377,13 @@ impl<'a> Lowerer<'a> {
                     .map(|arg| Self::rename_term_with(arg, renaming))
                     .collect(),
             },
+            PropKind::Custom { name, args } => PropKind::Custom {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| Self::rename_term_with(arg, renaming))
+                    .collect(),
+            },
             PropKind::Forall { name, ty, body } => {
                 let mut inner = renaming.clone();
                 inner.remove(name);
@@ -2417,7 +2430,9 @@ impl<'a> Lowerer<'a> {
             Term::Var(name) => {
                 Term::Var(renaming.get(name).cloned().unwrap_or_else(|| name.clone()))
             }
-            Term::Nat(_) | Term::Rat(_, _) | Term::SelfValue => term.clone(),
+            Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::SelfValue => {
+                term.clone()
+            }
             Term::Add(lhs, rhs) => Term::Add(
                 Box::new(Self::rename_term_with(lhs, renaming)),
                 Box::new(Self::rename_term_with(rhs, renaming)),
@@ -2567,6 +2582,23 @@ impl<'a> Lowerer<'a> {
                         .zip(right_args.iter())
                         .all(|(left, right)| Self::term_alpha_eq(left, right, bound))
             }
+            (
+                PropKind::Custom {
+                    name: left_name,
+                    args: left_args,
+                },
+                PropKind::Custom {
+                    name: right_name,
+                    args: right_args,
+                },
+            ) => {
+                left_name == right_name
+                    && left_args.len() == right_args.len()
+                    && left_args
+                        .iter()
+                        .zip(right_args.iter())
+                        .all(|(left, right)| Self::term_alpha_eq(left, right, bound))
+            }
             _ => false,
         }
     }
@@ -2577,6 +2609,8 @@ impl<'a> Lowerer<'a> {
                 .get(left)
                 .map_or(left == right, |renamed| renamed == right),
             (Term::Nat(left), Term::Nat(right)) => left == right,
+            (Term::Str(left), Term::Str(right)) => left == right,
+            (Term::Bool(left), Term::Bool(right)) => left == right,
             (Term::Rat(left_n, left_d), Term::Rat(right_n, right_d)) => {
                 left_n == right_n && left_d == right_d
             }
@@ -2697,6 +2731,23 @@ impl<'a> Lowerer<'a> {
                         .zip(right_args.iter())
                         .all(|(left, right)| left == right)
             }
+            (
+                PropKind::Custom {
+                    name: left_name,
+                    args: left_args,
+                },
+                PropKind::Custom {
+                    name: right_name,
+                    args: right_args,
+                },
+            ) => {
+                left_name == right_name
+                    && left_args.len() == right_args.len()
+                    && left_args
+                        .iter()
+                        .zip(right_args.iter())
+                        .all(|(left, right)| left == right)
+            }
             _ => false,
         }
     }
@@ -2762,6 +2813,10 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|ty| substitute_type(self.types, *ty, subst))
                     .collect(),
+                args: args.clone(),
+            },
+            PropKind::Custom { name, args } => PropKind::Custom {
+                name: name.clone(),
                 args: args.clone(),
             },
         };
@@ -4986,6 +5041,8 @@ fn rel_op(op: BinOp) -> Option<RelOp> {
 fn term_of_ast(ast: &ExprAst) -> Option<Term> {
     match &ast.kind {
         ExprKindAst::Nat(value) => Some(Term::Nat(*value)),
+        ExprKindAst::Str(value) => Some(Term::Str(value.clone())),
+        ExprKindAst::Bool(value) => Some(Term::Bool(*value)),
         ExprKindAst::Rat(value) => {
             let (numerator, denominator) = rat_literal(value)?;
             Some(Term::Rat(numerator, denominator))
@@ -5044,6 +5101,22 @@ fn prop_of_ast(
             })?;
             let ty = resolve_type_in(types, type_names, module, params, ty, diags);
             PropKind::TypeOf { term, ty }
+        }
+        PropAst::Custom { name, args } => {
+            let mut terms = Vec::new();
+            for arg in args {
+                let Some(term) = term_of_ast(arg) else {
+                    diags.push(
+                        Diagnostic::error("E-CANNOT-PROVE", "自定义命题实参不是项").with_span(span),
+                    );
+                    return None;
+                };
+                terms.push(term);
+            }
+            PropKind::Custom {
+                name: name.clone(),
+                args: terms,
+            }
         }
         PropAst::And(lhs, rhs) => PropKind::And(
             Box::new(prop_of_ast(
@@ -5601,6 +5674,7 @@ fn is_subtype_with(
         (Type::Prim(Prim::Nat), Type::Prim(Prim::Int))
         | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
         | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat)) => true,
+        (_, Type::Prim(Prim::Any)) => true,
         (Type::Dict(a), Type::Dict(b)) => a == b,
         _ => false,
     }

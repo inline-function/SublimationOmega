@@ -1,0 +1,9 @@
+fun g(a: Nat, b: Nat): <a ∈ b> {
+    axiom a ∈ b
+}
+
+fun main(): IO[Null] {
+    g(1, 2)
+    ∴ 1 ∈ 3
+    print("ok")
+}

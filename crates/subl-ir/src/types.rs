@@ -10,6 +10,9 @@ pub enum Prim {
     Str,
     Bool,
     Null,
+    /// Top type: every value inhabits `Any`, but no operation is available on it
+    /// without narrowing.
+    Any,
 }
 
 impl Prim {
@@ -21,6 +24,7 @@ impl Prim {
             Prim::Str => "Str",
             Prim::Bool => "Bool",
             Prim::Null => "Null",
+            Prim::Any => "Any",
         }
     }
 }
@@ -109,8 +113,8 @@ pub struct TraitDef {
     pub members: Vec<TraitMember>,
 }
 
-/// Interned type table. The first six entries are always the primitive types,
-/// in a fixed order, so `TypeId` output stays deterministic.
+/// Interned type table. The primitive types are always the first entries, in a
+/// fixed order, so `TypeId` output stays deterministic.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TypeTable {
     pub types: Vec<Type>,
@@ -136,6 +140,7 @@ impl TypeTable {
             Prim::Str,
             Prim::Bool,
             Prim::Null,
+            Prim::Any,
         ] {
             table.types.push(Type::Prim(prim));
         }

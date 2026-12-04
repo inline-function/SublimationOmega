@@ -105,6 +105,7 @@ fn prove_depth(
         PropKind::False => facts_inconsistent(facts, self_term),
         PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, depth),
         PropKind::Companion { .. } => facts.iter().any(|fact| fact.kind == goal.kind),
+        PropKind::Custom { .. } => facts.iter().any(|fact| fact.kind == goal.kind),
         PropKind::And(lhs, rhs) => {
             prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
                 && prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
@@ -269,6 +270,11 @@ fn collect_terms(prop: &Prop, out: &mut Vec<Term>) {
                 collect_term(arg, out);
             }
         }
+        PropKind::Custom { args, .. } => {
+            for arg in args {
+                collect_term(arg, out);
+            }
+        }
         PropKind::Atom(_) | PropKind::True | PropKind::False => {}
     }
 }
@@ -280,7 +286,12 @@ fn collect_term(term: &Term, out: &mut Vec<Term>) {
             collect_term(lhs, out);
             collect_term(rhs, out);
         }
-        Term::Nat(_) | Term::Rat(_, _) | Term::Var(_) | Term::SelfValue => {}
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Var(_)
+        | Term::SelfValue => {}
     }
 }
 
@@ -374,6 +385,13 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
                     .map(|arg| subst_named_term(arg, name, term))
                     .collect(),
             },
+            PropKind::Custom { name: callee, args } => PropKind::Custom {
+                name: callee.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| subst_named_term(arg, name, term))
+                    .collect(),
+            },
         },
         span: prop.span,
     }
@@ -382,7 +400,12 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
 fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
     match term {
         Term::Var(variable) if variable == name => replacement.clone(),
-        Term::Var(_) | Term::Nat(_) | Term::Rat(_, _) | Term::SelfValue => term.clone(),
+        Term::Var(_)
+        | Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::SelfValue => term.clone(),
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_named_term(lhs, name, replacement)),
             Box::new(subst_named_term(rhs, name, replacement)),
@@ -508,7 +531,8 @@ fn negate_nnf(prop: &Prop) -> Option<Prop> {
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
         | PropKind::Iff(_, _)
-        | PropKind::Companion { .. } => return None,
+        | PropKind::Companion { .. }
+        | PropKind::Custom { .. } => return None,
     };
     Some(Prop {
         kind,
@@ -573,6 +597,7 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
         | PropKind::Companion { .. }
+        | PropKind::Custom { .. }
         | PropKind::Iff(_, _) => None,
     }
 }
@@ -751,6 +776,7 @@ fn certificates_for(
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
         | PropKind::Companion { .. }
+        | PropKind::Custom { .. }
         | PropKind::Iff(_, _) => None,
     };
     if direct.is_some() {
@@ -1064,6 +1090,7 @@ fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> 
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
         | PropKind::Companion { .. }
+        | PropKind::Custom { .. }
         | PropKind::Iff(_, _) => None,
     }
 }
@@ -1084,6 +1111,7 @@ pub fn linarith_prove(
 fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
     match term {
         Term::Nat(value) => Some(*value as i128),
+        Term::Str(_) | Term::Bool(_) => None,
         Term::Rat(numerator, denominator) => {
             if *denominator != 0 && *numerator % *denominator == 0 {
                 Some((*numerator / *denominator) as i128)
@@ -1685,6 +1713,7 @@ impl RationalLinear {
 fn to_rational(term: &Term) -> Option<RationalLinear> {
     match term {
         Term::Nat(value) => Some(RationalLinear::integer(i128::from(*value))),
+        Term::Str(_) | Term::Bool(_) => None,
         Term::Rat(numerator, denominator) => Some(RationalLinear {
             coeffs: BTreeMap::new(),
             constant: Fraction::new(i128::from(*numerator), i128::from(*denominator))?,
@@ -1839,6 +1868,10 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 type_args: type_args.clone(),
                 args: args.iter().map(|arg| subst_term(arg, self_term)).collect(),
             },
+            PropKind::Custom { name: callee, args } => PropKind::Custom {
+                name: callee.clone(),
+                args: args.iter().map(|arg| subst_term(arg, self_term)).collect(),
+            },
         },
         span: prop.span,
     }
@@ -1848,6 +1881,8 @@ pub fn subst_term(term: &Term, self_term: &Term) -> Term {
     match term {
         Term::SelfValue => self_term.clone(),
         Term::Nat(value) => Term::Nat(*value),
+        Term::Str(value) => Term::Str(value.clone()),
+        Term::Bool(value) => Term::Bool(*value),
         Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
         Term::Var(name) => Term::Var(name.clone()),
         Term::Add(lhs, rhs) => Term::Add(
@@ -1874,6 +1909,8 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
         Term::Var(name) => map.get(name).cloned().unwrap_or_else(|| term.clone()),
         Term::SelfValue => term.clone(),
         Term::Nat(value) => Term::Nat(*value),
+        Term::Str(value) => Term::Str(value.clone()),
+        Term::Bool(value) => Term::Bool(*value),
         Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term_with(lhs, map)),
@@ -1967,6 +2004,10 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
             } => PropKind::Companion {
                 name: callee.clone(),
                 type_args: type_args.clone(),
+                args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
+            },
+            PropKind::Custom { name: callee, args } => PropKind::Custom {
+                name: callee.clone(),
                 args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
             },
         },

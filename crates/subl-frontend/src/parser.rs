@@ -130,6 +130,10 @@ pub enum PropAst {
         expr: ExprAst,
         ty: TypeAst,
     },
+    Custom {
+        name: String,
+        args: Vec<ExprAst>,
+    },
     And(Box<PropAst>, Box<PropAst>),
     Or(Box<PropAst>, Box<PropAst>),
     Implies(Box<PropAst>, Box<PropAst>),
@@ -807,20 +811,22 @@ impl Parser {
         ) {
             return None;
         }
-        let ret = self.parse_type()?;
-
-        let post = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
-            let prop = self.parse_prop()?;
-            if !self.expect(
-                |kind| matches!(kind, TokenKind::Gt),
-                "E-PARSE-EXPECTED-GT",
-                "后件后期望 `>`",
-            ) {
-                return None;
-            }
-            Some(prop)
+        let (ret, post) = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+            let angle_span = self.tokens[self.pos].span;
+            let post = self.parse_angle_prop()?;
+            let ret = TypeAst {
+                kind: TypeKindAst::Prim(Prim::Null),
+                span: angle_span,
+            };
+            (ret, Some(post))
         } else {
-            None
+            let ret = self.parse_type()?;
+            let post = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                Some(self.parse_angle_prop()?)
+            } else {
+                None
+            };
+            (ret, post)
         };
 
         let errors_before_body = self.recovered_errors;
@@ -2110,6 +2116,74 @@ impl Parser {
         }
     }
 
+    fn try_parse_custom_prop(&mut self) -> Option<PropAst> {
+        let save = self.pos;
+        let diag_len = self.diags.len();
+        let result = self.parse_custom_prop_inner();
+        if result.is_none() {
+            self.pos = save;
+            self.diags.truncate(diag_len);
+        }
+        result
+    }
+
+    fn parse_custom_prop_inner(&mut self) -> Option<PropAst> {
+        self.skip_trivia();
+        let token = self.tokens.get(self.pos)?.clone();
+        let name = match &token.kind {
+            TokenKind::Ident(name) => name.clone(),
+            _ => return None,
+        };
+        let next = self.tokens.get(self.pos + 1)?;
+        if !matches!(next.kind, TokenKind::Lt) || next.span.start != token.span.end {
+            return None;
+        }
+        self.pos += 2;
+        let mut args = Vec::new();
+        self.skip_trivia();
+        if !self.at(|kind| matches!(kind, TokenKind::Gt)) {
+            loop {
+                args.push(self.parse_prop_expr()?);
+                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+            }
+        }
+        if !self.eat(|kind| matches!(kind, TokenKind::Gt)) {
+            return None;
+        }
+        Some(PropAst::Custom { name, args })
+    }
+
+    fn parse_angle_prop(&mut self) -> Option<PropAst> {
+        if !self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            return None;
+        }
+        let prop = self.parse_prop()?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::Gt),
+            "E-PARSE-EXPECTED-GT",
+            "命题后期望 `>`",
+        ) {
+            return None;
+        }
+        Some(prop)
+    }
+
+    fn eat_op(&mut self) -> Option<String> {
+        self.skip_trivia();
+        if let Some(Token {
+            kind: TokenKind::Op(name),
+            ..
+        }) = self.tokens.get(self.pos)
+        {
+            let name = name.clone();
+            self.pos += 1;
+            return Some(name);
+        }
+        None
+    }
+
     fn parse_prop_atom(&mut self) -> Option<PropAst> {
         let quantifier = if self.eat(|kind| matches!(kind, TokenKind::Forall)) {
             Some(true)
@@ -2173,6 +2247,10 @@ impl Parser {
             });
         }
 
+        if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+            return self.parse_angle_prop();
+        }
+
         if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
             let inner = self.in_nesting(|parser| parser.parse_prop())?;
             if !self.expect(
@@ -2185,6 +2263,10 @@ impl Parser {
             return Some(inner);
         }
 
+        if let Some(custom) = self.try_parse_custom_prop() {
+            return Some(custom);
+        }
+
         if self.eat(|kind| matches!(kind, TokenKind::True)) {
             return Some(PropAst::True);
         }
@@ -2193,6 +2275,13 @@ impl Parser {
         }
 
         let lhs = self.parse_prop_expr()?;
+        if let Some(op) = self.eat_op() {
+            let rhs = self.parse_prop_expr()?;
+            return Some(PropAst::Custom {
+                name: op,
+                args: vec![lhs, rhs],
+            });
+        }
         if let Some(op) = self.eat_relation() {
             let rhs = self.parse_prop_expr()?;
             return Some(PropAst::Rel { op, lhs, rhs });
@@ -2294,6 +2383,27 @@ impl Parser {
                 self.pos += 1;
                 Some(ExprAst {
                     kind: ExprKindAst::Rat(value),
+                    span: token.span,
+                })
+            }
+            TokenKind::Str(value) => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Str(value),
+                    span: token.span,
+                })
+            }
+            TokenKind::True => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Bool(true),
+                    span: token.span,
+                })
+            }
+            TokenKind::False => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Bool(false),
                     span: token.span,
                 })
             }
@@ -3067,6 +3177,7 @@ fn primitive(name: &str) -> Option<Prim> {
         "Str" => Prim::Str,
         "Bool" => Prim::Bool,
         "Null" => Prim::Null,
+        "Any" => Prim::Any,
         _ => return None,
     })
 }

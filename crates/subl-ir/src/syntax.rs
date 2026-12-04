@@ -84,6 +84,10 @@ pub enum TokenKind {
     Top,
     Bottom,
 
+    /// User-defined infix proposition symbol, e.g. `∈`. Only meaningful in
+    /// proposition position; there is no operator overloading for values.
+    Op(String),
+
     Newline,
     Whitespace,
     Comment,

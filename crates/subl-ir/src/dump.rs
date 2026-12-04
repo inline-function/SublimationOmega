@@ -634,6 +634,10 @@ fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
                 args.iter().map(term_text).collect::<Vec<_>>().join(",")
             )
         }
+        PropKind::Custom { name, args } => format!(
+            "{name}<{}>",
+            args.iter().map(term_text).collect::<Vec<_>>().join(",")
+        ),
         PropKind::Forall { name, ty, body } => format!(
             "∀ {} : {}. {}",
             name,
@@ -677,6 +681,8 @@ pub fn term_text(term: &Term) -> String {
             }
         }
         Term::Var(name) => name.clone(),
+        Term::Str(value) => format!("{value:?}"),
+        Term::Bool(value) => value.to_string(),
         Term::SelfValue => "$".to_string(),
         Term::Add(lhs, rhs) => format!("({} + {})", term_text(lhs), term_text(rhs)),
         Term::Sub(lhs, rhs) => format!("({} - {})", term_text(lhs), term_text(rhs)),

@@ -1,0 +1,11 @@
+fun f(a: Any): <p<a>> {
+    axiom p<a>
+}
+
+fun main(): IO[Null] {
+    f(1)
+    ∴ p<1>
+    f("ok")
+    ∴ p<"ok">
+    print("done")
+}
