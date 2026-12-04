@@ -1,0 +1,4 @@
+fun f(n: Nat): Nat = g(n)
+fun g(n: Nat): Nat = f(n)
+
+fun main(): IO[Null] = print("x")

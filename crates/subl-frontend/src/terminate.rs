@@ -1,0 +1,547 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use subl_ir::{
+    BinOp, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FunDef, Hir, MethodResolution,
+    Pattern, Prim, Term, Type, TypeId, TypeTable,
+};
+
+/// Structural-recursion termination checker.
+///
+/// The rule is deliberately small:
+/// - direct self-recursion must have a structurally smaller argument
+///   (a constructor field, or `n - k` where `n` is a numeric parameter),
+/// - mutual recursion is rejected,
+/// - calls through function parameters are ignored (they are not recursion).
+pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
+    let defs: Vec<&FunDef> = hir
+        .defs
+        .iter()
+        .map(|def| {
+            let Def::Fun(fun) = def;
+            fun
+        })
+        .collect();
+
+    let mut def_index: BTreeMap<DefId, usize> = BTreeMap::new();
+    for (index, fun) in defs.iter().enumerate() {
+        def_index.insert(fun.id, index);
+    }
+
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); defs.len()];
+    for (index, fun) in defs.iter().enumerate() {
+        collect_edges(fun.body, hir, &def_index, &mut adj[index]);
+    }
+
+    let sccs = tarjan(&adj);
+    let mut checker = Checker { hir, types, diags };
+
+    for scc in sccs {
+        if scc.len() > 1 {
+            let names = scc
+                .iter()
+                .map(|index| defs[*index].name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let span = defs[scc[0]].span;
+            checker.diags.push(
+                Diagnostic::error("E-MUTUAL-RECURSION", format!("暂不支持互递归：{names}"))
+                    .with_span(span),
+            );
+            continue;
+        }
+
+        let index = scc[0];
+        if adj[index].contains(&index) {
+            checker.analyze(defs[index]);
+        }
+    }
+}
+
+struct Checker<'a> {
+    hir: &'a Hir,
+    types: &'a TypeTable,
+    diags: &'a mut Vec<Diagnostic>,
+}
+
+impl<'a> Checker<'a> {
+    fn analyze(&mut self, fun: &FunDef) {
+        let param_count = fun
+            .params
+            .iter()
+            .take_while(|param| !matches!(self.types.get(param.ty), Type::Dict(_)))
+            .count();
+        let mut smaller: Vec<BTreeSet<Term>> = vec![BTreeSet::new(); param_count];
+        self.walk(fun.body, &mut smaller, fun.id, &fun.params[..param_count]);
+    }
+
+    fn walk(
+        &mut self,
+        id: ExprId,
+        smaller: &mut [BTreeSet<Term>],
+        current: DefId,
+        params: &[subl_ir::Param],
+    ) {
+        let kind = self.hir.expr(id).kind.clone();
+        match kind {
+            ExprKind::Call { callee, args } => {
+                if let Callee::Def(def) = callee {
+                    if def == current && !has_decreasing_arg(&args, smaller, self.hir) {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-NOT-TERMINATING",
+                                "递归调用没有在结构上递减的实参",
+                            )
+                            .with_span(self.hir.expr(id).span),
+                        );
+                    }
+                }
+                for arg in args {
+                    self.walk(arg, smaller, current, params);
+                }
+            }
+            ExprKind::MethodCall {
+                receiver,
+                args,
+                resolution,
+                ..
+            } => {
+                if let MethodResolution::Extension(def) = resolution {
+                    if def == current {
+                        let mut actuals = vec![receiver];
+                        actuals.extend(args.iter().copied());
+                        if !has_decreasing_arg(&actuals, smaller, self.hir) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-NOT-TERMINATING",
+                                    "扩展函数递归调用没有在结构上递减的实参",
+                                )
+                                .with_span(self.hir.expr(id).span),
+                            );
+                        }
+                    }
+                }
+                self.walk(receiver, smaller, current, params);
+                for arg in args {
+                    self.walk(arg, smaller, current, params);
+                }
+            }
+            ExprKind::Apply { func, args } => {
+                self.walk(func, smaller, current, params);
+                for arg in args {
+                    self.walk(arg, smaller, current, params);
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.walk(cond, smaller, current, params);
+                let mut then_smaller = smaller.to_vec();
+                augment_condition(cond, true, &mut then_smaller, params, self.hir, self.types);
+                self.walk(then_branch, &mut then_smaller, current, params);
+
+                if let Some(branch) = else_branch {
+                    let mut else_smaller = smaller.to_vec();
+                    augment_condition(cond, false, &mut else_smaller, params, self.hir, self.types);
+                    self.walk(branch, &mut else_smaller, current, params);
+                }
+            }
+            ExprKind::When { scrutinee, arms } => {
+                self.walk(scrutinee, smaller, current, params);
+                for arm in arms {
+                    let mut arm_smaller = smaller.to_vec();
+                    augment_pattern(scrutinee, &arm.pattern, &mut arm_smaller, params, self.hir);
+                    self.walk(arm.body, &mut arm_smaller, current, params);
+                }
+            }
+            ExprKind::Block { stmts, value } => {
+                for stmt in &stmts {
+                    let var = match &self.hir.expr(*stmt).kind {
+                        ExprKind::VarDecl { name, value } => Some((name.clone(), *value)),
+                        _ => None,
+                    };
+                    if let Some((name, value)) = var {
+                        self.walk(value, smaller, current, params);
+                        if let Some(term) = hir_term(self.hir, self.hir.expr(value)) {
+                            for set in smaller.iter_mut() {
+                                if set.contains(&term) {
+                                    set.insert(Term::Var(name.clone()));
+                                }
+                            }
+                        }
+                    } else {
+                        self.walk(*stmt, smaller, current, params);
+                    }
+                }
+                if let Some(value) = value {
+                    self.walk(value, smaller, current, params);
+                }
+            }
+            ExprKind::With {
+                receiver,
+                body,
+                returns_receiver: _,
+            } => {
+                self.walk(receiver, smaller, current, params);
+                let mut body_smaller = smaller.to_vec();
+                if let Some(term) = hir_term(self.hir, self.hir.expr(receiver)) {
+                    for set in body_smaller.iter_mut() {
+                        if set.contains(&term) {
+                            set.insert(Term::Var("self".to_string()));
+                        }
+                    }
+                }
+                self.walk(body, &mut body_smaller, current, params);
+            }
+            ExprKind::Lambda { body, .. } => {
+                self.walk(body, smaller, current, params);
+            }
+            ExprKind::BinOp { lhs, rhs, .. } => {
+                self.walk(lhs, smaller, current, params);
+                self.walk(rhs, smaller, current, params);
+            }
+            ExprKind::Struct { args, .. } => {
+                for arg in args {
+                    self.walk(arg, smaller, current, params);
+                }
+            }
+            ExprKind::Field { receiver, .. } => {
+                self.walk(receiver, smaller, current, params);
+            }
+            ExprKind::Then { first, rest } => {
+                self.walk(first, smaller, current, params);
+                self.walk(rest, smaller, current, params);
+            }
+            ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
+                self.walk(value, smaller, current, params);
+            }
+            ExprKind::DictCall { args, .. } => {
+                for arg in args {
+                    self.walk(arg, smaller, current, params);
+                }
+            }
+            ExprKind::DictLit { .. }
+            | ExprKind::Axiom { .. }
+            | ExprKind::Prove { .. }
+            | ExprKind::VarDecl { .. }
+            | ExprKind::Str(_)
+            | ExprKind::Nat(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Null
+            | ExprKind::Var(_) => {}
+        }
+    }
+}
+
+fn has_decreasing_arg(actuals: &[ExprId], smaller: &[BTreeSet<Term>], hir: &Hir) -> bool {
+    smaller.iter().enumerate().any(|(index, set)| {
+        actuals
+            .get(index)
+            .and_then(|id| hir_term(hir, hir.expr(*id)))
+            .is_some_and(|term| set.contains(&term))
+    })
+}
+
+fn augment_condition(
+    cond: ExprId,
+    then_branch: bool,
+    smaller: &mut [BTreeSet<Term>],
+    params: &[subl_ir::Param],
+    hir: &Hir,
+    types: &TypeTable,
+) {
+    let ExprKind::BinOp { op, lhs, rhs } = &hir.expr(cond).kind else {
+        return;
+    };
+
+    let Some((name, constant, flipped)) = var_and_constant(hir.expr(*lhs), hir.expr(*rhs)) else {
+        return;
+    };
+    let op = if flipped { flip_binop(*op) } else { *op };
+
+    let count = match (op, then_branch) {
+        (BinOp::Eq, false) if constant == 0 => 1,
+        (BinOp::Ne, true) if constant == 0 => 1,
+        (BinOp::Gt, true) => constant + 1,
+        (BinOp::Ge, true) => constant,
+        (BinOp::Lt, false) => constant,
+        (BinOp::Le, false) => constant + 1,
+        _ => 0,
+    };
+
+    if count > 0 {
+        add_predecessors(&name, count, smaller, params, types);
+    }
+}
+
+fn var_and_constant(lhs: &subl_ir::Expr, rhs: &subl_ir::Expr) -> Option<(String, u64, bool)> {
+    match (&lhs.kind, &rhs.kind) {
+        (ExprKind::Var(name), ExprKind::Nat(value)) => Some((name.clone(), *value, false)),
+        (ExprKind::Nat(value), ExprKind::Var(name)) => Some((name.clone(), *value, true)),
+        _ => None,
+    }
+}
+
+fn flip_binop(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        other => other,
+    }
+}
+
+fn add_predecessors(
+    name: &str,
+    count: u64,
+    smaller: &mut [BTreeSet<Term>],
+    params: &[subl_ir::Param],
+    types: &TypeTable,
+) {
+    let targets: Vec<usize> = (0..smaller.len())
+        .filter(|index| {
+            params
+                .get(*index)
+                .is_some_and(|param| param.name == name && is_numeric(types, param.ty))
+                || smaller[*index].contains(&Term::Var(name.to_string()))
+        })
+        .collect();
+
+    if targets.is_empty() {
+        return;
+    }
+
+    for distance in 1..=count.min(64) {
+        let term = Term::Sub(
+            Box::new(Term::Var(name.to_string())),
+            Box::new(Term::Nat(distance)),
+        );
+        for index in &targets {
+            smaller[*index].insert(term.clone());
+        }
+    }
+}
+
+fn augment_pattern(
+    scrutinee: ExprId,
+    pattern: &Pattern,
+    smaller: &mut [BTreeSet<Term>],
+    params: &[subl_ir::Param],
+    hir: &Hir,
+) {
+    let Some(Term::Var(name)) = hir_term(hir, hir.expr(scrutinee)) else {
+        return;
+    };
+
+    let targets: Vec<usize> = (0..smaller.len())
+        .filter(|index| {
+            params.get(*index).is_some_and(|param| param.name == name)
+                || smaller[*index].contains(&Term::Var(name.clone()))
+        })
+        .collect();
+
+    if targets.is_empty() {
+        return;
+    }
+
+    match pattern {
+        Pattern::Is { bindings, .. } => {
+            for binding in bindings {
+                for index in &targets {
+                    smaller[*index].insert(Term::Var(binding.name.clone()));
+                }
+            }
+        }
+        Pattern::Bind(binding) => {
+            // A binding without a constructor does not imply a smaller value.
+            let _ = binding;
+        }
+        _ => {}
+    }
+}
+
+fn is_numeric(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(ty),
+        Type::Prim(Prim::Nat) | Type::Prim(Prim::Int) | Type::Prim(Prim::Rat)
+    )
+}
+
+fn hir_term(hir: &Hir, expr: &subl_ir::Expr) -> Option<Term> {
+    match &expr.kind {
+        ExprKind::Nat(value) => Some(Term::Nat(*value)),
+        ExprKind::Var(name) => Some(Term::Var(name.clone())),
+        ExprKind::BinOp { op, lhs, rhs } => {
+            let lhs = hir_term(hir, hir.expr(*lhs))?;
+            let rhs = hir_term(hir, hir.expr(*rhs))?;
+            Some(match op {
+                BinOp::Add => Term::Add(Box::new(lhs), Box::new(rhs)),
+                BinOp::Sub => Term::Sub(Box::new(lhs), Box::new(rhs)),
+                BinOp::Mul => Term::Mul(Box::new(lhs), Box::new(rhs)),
+                BinOp::Div => Term::Div(Box::new(lhs), Box::new(rhs)),
+                _ => return None,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out: &mut Vec<usize>) {
+    let kind = hir.expr(id).kind.clone();
+    match kind {
+        ExprKind::Call { callee, args } => {
+            if let Callee::Def(def) = callee {
+                if let Some(index) = def_index.get(&def) {
+                    out.push(*index);
+                }
+            }
+            for arg in args {
+                collect_edges(arg, hir, def_index, out);
+            }
+        }
+        ExprKind::MethodCall {
+            receiver,
+            args,
+            resolution,
+            ..
+        } => {
+            if let MethodResolution::Extension(def) = resolution {
+                if let Some(index) = def_index.get(&def) {
+                    out.push(*index);
+                }
+            }
+            collect_edges(receiver, hir, def_index, out);
+            for arg in args {
+                collect_edges(arg, hir, def_index, out);
+            }
+        }
+        ExprKind::Apply { func, args } => {
+            collect_edges(func, hir, def_index, out);
+            for arg in args {
+                collect_edges(arg, hir, def_index, out);
+            }
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_edges(cond, hir, def_index, out);
+            collect_edges(then_branch, hir, def_index, out);
+            if let Some(branch) = else_branch {
+                collect_edges(branch, hir, def_index, out);
+            }
+        }
+        ExprKind::When { scrutinee, arms } => {
+            collect_edges(scrutinee, hir, def_index, out);
+            for arm in arms {
+                collect_edges(arm.body, hir, def_index, out);
+            }
+        }
+        ExprKind::Block { stmts, value } => {
+            for stmt in stmts {
+                collect_edges(stmt, hir, def_index, out);
+            }
+            if let Some(value) = value {
+                collect_edges(value, hir, def_index, out);
+            }
+        }
+        ExprKind::With { receiver, body, .. } => {
+            collect_edges(receiver, hir, def_index, out);
+            collect_edges(body, hir, def_index, out);
+        }
+        ExprKind::Lambda { body, .. } => collect_edges(body, hir, def_index, out),
+        ExprKind::BinOp { lhs, rhs, .. } => {
+            collect_edges(lhs, hir, def_index, out);
+            collect_edges(rhs, hir, def_index, out);
+        }
+        ExprKind::Struct { args, .. } => {
+            for arg in args {
+                collect_edges(arg, hir, def_index, out);
+            }
+        }
+        ExprKind::VarDecl { value, .. } => collect_edges(value, hir, def_index, out),
+        ExprKind::Field { receiver, .. } => collect_edges(receiver, hir, def_index, out),
+        ExprKind::Then { first, rest } => {
+            collect_edges(first, hir, def_index, out);
+            collect_edges(rest, hir, def_index, out);
+        }
+        ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
+            collect_edges(value, hir, def_index, out);
+        }
+        ExprKind::DictCall { args, .. } => {
+            for arg in args {
+                collect_edges(arg, hir, def_index, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn tarjan(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut index = vec![None; adj.len()];
+    let mut low = vec![0usize; adj.len()];
+    let mut on_stack = vec![false; adj.len()];
+    let mut stack = Vec::new();
+    let mut next = 0usize;
+    let mut out = Vec::new();
+
+    for node in 0..adj.len() {
+        if index[node].is_none() {
+            strongconnect(
+                node,
+                adj,
+                &mut index,
+                &mut low,
+                &mut on_stack,
+                &mut stack,
+                &mut next,
+                &mut out,
+            );
+        }
+    }
+
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn strongconnect(
+    node: usize,
+    adj: &[Vec<usize>],
+    index: &mut [Option<usize>],
+    low: &mut [usize],
+    on_stack: &mut [bool],
+    stack: &mut Vec<usize>,
+    next: &mut usize,
+    out: &mut Vec<Vec<usize>>,
+) {
+    index[node] = Some(*next);
+    low[node] = *next;
+    *next += 1;
+    stack.push(node);
+    on_stack[node] = true;
+
+    for &neighbor in &adj[node] {
+        if index[neighbor].is_none() {
+            strongconnect(neighbor, adj, index, low, on_stack, stack, next, out);
+            low[node] = low[node].min(low[neighbor]);
+        } else if on_stack[neighbor] {
+            low[node] = low[node].min(index[neighbor].unwrap());
+        }
+    }
+
+    if low[node] == index[node].unwrap() {
+        let mut scc = Vec::new();
+        loop {
+            let member = stack.pop().unwrap();
+            on_stack[member] = false;
+            scc.push(member);
+            if member == node {
+                break;
+            }
+        }
+        out.push(scc);
+    }
+}

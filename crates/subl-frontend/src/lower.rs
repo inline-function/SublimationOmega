@@ -435,6 +435,8 @@ pub fn lower(
         }
     }
 
+    crate::terminate::check(&hir, &types, &mut diags);
+
     let mut header = Header::new();
     header.source_hash = source_hash;
     header.entry = entry;

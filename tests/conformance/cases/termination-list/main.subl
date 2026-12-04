@@ -1,0 +1,10 @@
+struct Nil
+struct Cons(head: Nat, tail: List)
+type List = Nil | Cons
+
+fun total(xs: List): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> h + total(t)
+}
+
+fun main(): IO[Null] = print(toStr(total(Cons(1, Cons(2, Nil)))))
