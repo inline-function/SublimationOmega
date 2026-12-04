@@ -92,6 +92,8 @@ pub struct TypeParamAst {
 pub struct ParamAst {
     pub name: String,
     pub ty: TypeAst,
+    /// Lambda parameters may omit `: T` and be inferred from the expected type.
+    pub inferred: bool,
 }
 
 pub struct TypeAst {
@@ -889,7 +891,11 @@ impl Parser {
                     return None;
                 }
                 let ty = self.parse_type()?;
-                params.push(ParamAst { name, ty });
+                params.push(ParamAst {
+                    name,
+                    ty,
+                    inferred: false,
+                });
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
@@ -1862,15 +1868,23 @@ impl Parser {
                     }
                     _ => self.parse_ident()?.0,
                 };
-                if !self.expect(
-                    |kind| matches!(kind, TokenKind::Colon),
-                    "E-PARSE-EXPECTED-COLON",
-                    "lambda 形参后期望 `:`",
-                ) {
-                    return None;
-                }
-                let ty = self.parse_type()?;
-                params.push(ParamAst { name, ty });
+                let (ty, inferred) = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+                    (self.parse_type()?, false)
+                } else {
+                    let span = self
+                        .tokens
+                        .get(self.pos.saturating_sub(1))
+                        .map(|token| token.span)
+                        .unwrap_or_else(|| Span::new(self.file, 0, 0));
+                    (
+                        TypeAst {
+                            kind: TypeKindAst::Named("__infer".to_string(), Vec::new()),
+                            span,
+                        },
+                        true,
+                    )
+                };
+                params.push(ParamAst { name, ty, inferred });
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }

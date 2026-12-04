@@ -1,0 +1,7 @@
+fun identity[T](x: T): T = x
+
+fun take(k: (forall [T] (T) => T) => Nat): Nat = k(identity)
+
+fun main(): IO[Null] {
+    print(toStr(take({ (h) => h[Nat]("s") })))
+}

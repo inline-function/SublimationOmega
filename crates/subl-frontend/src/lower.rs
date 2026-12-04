@@ -1222,6 +1222,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn expr(&mut self, ast: &ExprAst) -> ExprId {
+        self.expr_expected(ast, None)
+    }
+
+    fn expr_expected(&mut self, ast: &ExprAst, expected: Option<TypeId>) -> ExprId {
         match &ast.kind {
             ExprKindAst::Str(value) => {
                 self.hir
@@ -1281,7 +1285,9 @@ impl<'a> Lowerer<'a> {
                 method,
                 args,
             } => self.lower_method_call(receiver, method, args, ast.span),
-            ExprKindAst::Lambda { params, body } => self.lower_lambda(params, body, ast.span),
+            ExprKindAst::Lambda { params, body } => {
+                self.lower_lambda(params, body, ast.span, expected)
+            }
             ExprKindAst::With {
                 receiver,
                 body,
@@ -1471,10 +1477,9 @@ impl<'a> Lowerer<'a> {
         args: &[ExprAst],
         span: subl_ir::Span,
     ) -> ExprId {
-        let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-
         if let Some(sig) = self.resolve_sig(callee) {
             if sig.is_root {
+                let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
                 if !sig.dict_params.is_empty() {
                     self.diags.push(
                         Diagnostic::error("E-ROOT-CONSTRAINED", "`@root` 函数暂不支持 trait 约束")
@@ -1499,7 +1504,30 @@ impl<'a> Lowerer<'a> {
                     span,
                 );
             }
-            let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+            let (mut arg_ids, subst) = if !sig.type_params.is_empty() && type_args.is_empty() {
+                let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+                let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                (arg_ids, subst)
+            } else {
+                let subst = if type_args.is_empty() {
+                    BTreeMap::new()
+                } else {
+                    self.build_substitution(&sig, type_args, &[], span)
+                };
+                let expected_params: Vec<TypeId> = sig
+                    .params
+                    .iter()
+                    .map(|ty| self.substitute(*ty, &subst))
+                    .collect();
+                let arg_ids = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        self.expr_expected(arg, expected_params.get(index).copied())
+                    })
+                    .collect();
+                (arg_ids, subst)
+            };
             let params: Vec<TypeId> = sig
                 .params
                 .iter()
@@ -1541,6 +1569,7 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(info) = self.resolve_struct(callee) {
+            let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
             let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
             if !type_args.is_empty() {
                 if type_args.len() != info.type_params.len() {
@@ -1629,6 +1658,7 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(builtin) = self.builtins.get(callee).cloned() {
+            let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
             self.coerce_args(&mut arg_ids, &builtin.params, span);
             return self.hir.add_expr(
                 ExprKind::Call {
@@ -1641,13 +1671,14 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(ty) = self.locals.get(callee).copied() {
-            let ty = if let Type::Forall {
+            if let Type::Forall {
                 params: bound,
                 body,
             } = self.types.get(ty).clone()
             {
                 if type_args.is_empty() {
-                    match self.types.get(body).clone() {
+                    let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+                    let call_ty = match self.types.get(body).clone() {
                         Type::Fun {
                             params: body_params,
                             ..
@@ -1678,58 +1709,64 @@ impl<'a> Lowerer<'a> {
                             );
                             ty
                         }
-                    }
-                } else {
-                    if type_args.len() != bound.len() {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "E-ARITY",
-                                format!(
-                                    "`{callee}` 期望 {} 个类型实参，实际 {} 个",
-                                    bound.len(),
-                                    type_args.len()
-                                ),
-                            )
-                            .with_span(span),
-                        );
-                    }
-                    let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
-                    for ((index, _), ast) in bound.iter().zip(type_args.iter()) {
-                        let arg = resolve_type_in(
-                            self.types,
-                            self.type_names,
-                            &self.current_module,
-                            &self.type_params_map,
-                            ast,
-                            self.diags,
-                        );
-                        subst.insert(*index, arg);
-                    }
-                    self.substitute(body, &subst)
+                    };
+                    return self.lower_local_apply(callee, call_ty, arg_ids, span);
                 }
-            } else {
-                ty
-            };
 
-            if let Type::Fun { params, ret } = self.types.get(ty).clone() {
-                self.coerce_args(&mut arg_ids, &params, span);
-                let func = self
-                    .hir
-                    .add_expr(ExprKind::Var(callee.to_string()), ty, span);
-                return self.hir.add_expr(
-                    ExprKind::Apply {
-                        func,
-                        args: arg_ids,
-                    },
-                    ret,
-                    span,
-                );
+                if type_args.len() != bound.len() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-ARITY",
+                            format!(
+                                "`{callee}` 期望 {} 个类型实参，实际 {} 个",
+                                bound.len(),
+                                type_args.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                }
+                let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+                for ((index, _), ast) in bound.iter().zip(type_args.iter()) {
+                    let arg = resolve_type_in(
+                        self.types,
+                        self.type_names,
+                        &self.current_module,
+                        &self.type_params_map,
+                        ast,
+                        self.diags,
+                    );
+                    subst.insert(*index, arg);
+                }
+                let call_ty = self.substitute(body, &subst);
+                let expected_params = match self.types.get(call_ty).clone() {
+                    Type::Fun { params, .. } => params,
+                    _ => Vec::new(),
+                };
+                let arg_ids: Vec<ExprId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        self.expr_expected(arg, expected_params.get(index).copied())
+                    })
+                    .collect();
+                return self.lower_local_apply(callee, call_ty, arg_ids, span);
+            }
+
+            if let Type::Fun { params, .. } = self.types.get(ty).clone() {
+                let arg_ids: Vec<ExprId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| self.expr_expected(arg, params.get(index).copied()))
+                    .collect();
+                return self.lower_local_apply(callee, ty, arg_ids, span);
             }
         }
 
         self.diags.push(
             Diagnostic::error("E-NAME-UNKNOWN", format!("未知函数 `{callee}`")).with_span(span),
         );
+        let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
         self.hir.add_expr(
             ExprKind::Call {
                 callee: Callee::Builtin(callee.to_string()),
@@ -1738,6 +1775,33 @@ impl<'a> Lowerer<'a> {
             self.io_null,
             span,
         )
+    }
+
+    fn lower_local_apply(
+        &mut self,
+        callee: &str,
+        ty: TypeId,
+        mut arg_ids: Vec<ExprId>,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        if let Type::Fun { params, ret } = self.types.get(ty).clone() {
+            self.coerce_args(&mut arg_ids, &params, span);
+            let func = self
+                .hir
+                .add_expr(ExprKind::Var(callee.to_string()), ty, span);
+            self.hir.add_expr(
+                ExprKind::Apply {
+                    func,
+                    args: arg_ids,
+                },
+                ret,
+                span,
+            )
+        } else {
+            self.diags
+                .push(Diagnostic::error("E-NOT-CALLABLE", "该值不是函数").with_span(span));
+            self.error_expr(span)
+        }
     }
 
     fn build_substitution(
@@ -2713,9 +2777,6 @@ impl<'a> Lowerer<'a> {
                     .with_span(decl.span),
             );
         }
-        let value = self.expr(&decl.value);
-        let value_ty = self.type_of(value);
-
         let (value, ty) = match &decl.ty {
             Some(annotation) => {
                 let expected = resolve_type_in(
@@ -2726,10 +2787,16 @@ impl<'a> Lowerer<'a> {
                     annotation,
                     self.diags,
                 );
+                let value = self.expr_expected(&decl.value, Some(expected));
+                let value_ty = self.type_of(value);
                 let value = self.coerce(value, value_ty, expected, decl.span);
                 (value, expected)
             }
-            None => (value, value_ty),
+            None => {
+                let value = self.expr(&decl.value);
+                let value_ty = self.type_of(value);
+                (value, value_ty)
+            }
         };
 
         if decl.name != "_" {
@@ -2745,18 +2812,48 @@ impl<'a> Lowerer<'a> {
         )
     }
 
-    fn lower_lambda(&mut self, params: &[ParamAst], body: &ExprAst, span: subl_ir::Span) -> ExprId {
+    fn lower_lambda(
+        &mut self,
+        params: &[ParamAst],
+        body: &ExprAst,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
+        let expected_params = expected.and_then(|ty| match self.types.get(ty).clone() {
+            Type::Fun { params, .. } => Some(params),
+            _ => None,
+        });
         let mut seen_bindings = BTreeSet::new();
         let mut lowered = Vec::new();
         for (index, param) in params.iter().enumerate() {
-            let ty = resolve_type_in(
-                self.types,
-                self.type_names,
-                &self.current_module,
-                &self.type_params_map,
-                &param.ty,
-                self.diags,
-            );
+            let ty = if param.inferred {
+                match expected_params
+                    .as_ref()
+                    .and_then(|params| params.get(index))
+                    .copied()
+                {
+                    Some(ty) => ty,
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-LAMBDA-PARAM-TYPE",
+                                format!("无法推断 lambda 参数 `{}` 的类型", param.name),
+                            )
+                            .with_span(span),
+                        );
+                        self.null_ty
+                    }
+                }
+            } else {
+                resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.current_module,
+                    &self.type_params_map,
+                    &param.ty,
+                    self.diags,
+                )
+            };
             let name = if param.name == "_" {
                 format!("__wild_{index}")
             } else {
