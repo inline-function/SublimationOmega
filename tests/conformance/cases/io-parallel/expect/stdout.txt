@@ -1,0 +1,4 @@
+alpha
+beta
+read-error
+both-error

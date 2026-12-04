@@ -2,6 +2,8 @@ struct Ok[T](value: T)
 struct Err[E](error: E)
 type Result[T, E] = Ok[T] | Err[E]
 
+struct StrPair(first: Str, second: Str)
+
 struct ResOk(value: Nat)
 struct ResErr(message: Str)
 type NatResult = ResOk | ResErr

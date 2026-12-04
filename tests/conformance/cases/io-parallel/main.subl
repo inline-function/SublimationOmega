@@ -1,0 +1,36 @@
+fun showPair(p: stdlib.StrPair): IO[Null] {
+    print(p.first)
+    print(p.second)
+}
+
+fun main(): IO[Null] {
+    var w1 <- stdlib.writeFileResult("alpha.txt", "alpha")
+    var w2 <- stdlib.writeFileResult("beta.txt", "beta")
+
+    var ok <- stdlib.par2Result(
+        stdlib.readFileResult("alpha.txt"),
+        stdlib.readFileResult("beta.txt")
+    )
+    when(ok) {
+        is stdlib.Ok(pair) -> showPair(pair)
+        is stdlib.Err(e) -> print("unexpected")
+    }
+
+    var one <- stdlib.par2Result(
+        stdlib.readFileResult("alpha.txt"),
+        stdlib.readFileResult("missing-one.txt")
+    )
+    when(one) {
+        is stdlib.Ok(pair) -> print("unexpected")
+        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "read-error" else "empty-error")
+    }
+
+    var both <- stdlib.par2Result(
+        stdlib.readFileResult("missing-a.txt"),
+        stdlib.readFileResult("missing-b.txt")
+    )
+    when(both) {
+        is stdlib.Ok(pair) -> print("unexpected")
+        is stdlib.Err(e) -> print("both-error")
+    }
+}

@@ -14,5 +14,6 @@
 @root fun writeFile(path: Str, contents: Str): IO[Null]
 @root fun readFileResult(path: Str): IO[Result[Str, Str]]
 @root fun writeFileResult(path: Str, contents: Str): IO[Result[Null, Str]]
+@root fun par2Result(a: IO[Result[Str, Str]], b: IO[Result[Str, Str]]): IO[Result[StrPair, Str]]
 @root fun now(): IO[Int]
 @root fun rand(): IO[Rat]

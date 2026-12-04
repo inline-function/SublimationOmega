@@ -144,6 +144,7 @@
 - [x] M6 异步 IO 运行时（Promise thunk + top-level await）
 - [x] M6 IO Result 错误通道 `readFileResult` / `writeFileResult`
 - [x] M6 泛型 `Result[T, E]` 与失败读写传播
+- [x] M6 并发 IO 组合子 `par2Result`（并行读取 + Result 聚合）
 - [x] M6 bind/do 与真实 stdin/文件读写
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
