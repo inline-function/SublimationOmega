@@ -1102,6 +1102,10 @@ impl<'a> Lowerer<'a> {
                 body,
                 returns_receiver,
             } => self.lower_with(receiver, body, *returns_receiver, ast.span),
+            ExprKindAst::Do(body) => {
+                let body = self.expr(body);
+                self.ensure_io(body, ast.span)
+            }
         }
     }
 
@@ -2530,6 +2534,70 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    fn lower_bind_stmt(
+        &mut self,
+        decl: &VarDeclAst,
+        rest_stmts: &[StmtAst],
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let action = self.expr(&decl.value);
+        let action_ty = self.type_of(action);
+        let inner = match self.types.get(action_ty).clone() {
+            Type::Io(inner) => inner,
+            _ => {
+                self.diags.push(
+                    Diagnostic::error("E-IO-EXPECTED", "`<-` 右侧必须是 `IO[T]`")
+                        .with_span(decl.span),
+                );
+                self.null_ty
+            }
+        };
+
+        let bind_ty = match &decl.ty {
+            Some(annotation) => {
+                let expected = resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.current_module,
+                    &self.type_params_map,
+                    annotation,
+                    self.diags,
+                );
+                if !is_subtype(self.types, inner, expected) {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "`<-` 绑定类型不匹配")
+                            .with_span(decl.span),
+                    );
+                }
+                expected
+            }
+            None => inner,
+        };
+        self.locals.insert(decl.name.clone(), bind_ty);
+
+        let rest = if rest_stmts.is_empty() {
+            self.null_expr(span)
+        } else {
+            self.lower_block(rest_stmts, span)
+        };
+        let rest = self.ensure_io(rest, span);
+        let rest_ty = self.type_of(rest);
+        let result_ty = match self.types.get(rest_ty) {
+            Type::Io(inner) => *inner,
+            _ => self.null_ty,
+        };
+        let io_ty = self.types.io(result_ty);
+        self.hir.add_expr(
+            ExprKind::Bind {
+                action,
+                param: decl.name.clone(),
+                rest,
+            },
+            io_ty,
+            decl.span,
+        )
+    }
+
     fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
         let saved = self.locals.clone();
         let saved_facts = self.facts.clone();
@@ -2543,6 +2611,10 @@ impl<'a> Lowerer<'a> {
             let last = index + 1 == len;
             match stmt {
                 StmtAst::Var(decl) => {
+                    if decl.bind {
+                        value = Some(self.lower_bind_stmt(decl, &stmts[index + 1..], span));
+                        break;
+                    }
                     let id = self.lower_var_decl(decl);
                     if let Some(term) = term_of_ast(&decl.value) {
                         self.facts.push(Prop {

@@ -57,11 +57,14 @@ primType       = "Nat" | "Int" | "Rat" | "Str" | "Bool" | "Null" ;
 
 expr           = ifExpr
                | whenExpr
+               | doExpr
                | lambda
                | block
                | varExpr
                | proofChain
                | binary ;
+
+doExpr         = "do" block ;
 
 ifExpr         = "if" "(" expr ")" expr [ "else" expr ] ;
 whenExpr       = "when" "(" expr ")" "{" { arm [ ";" ] } "}" ;
@@ -69,8 +72,9 @@ arm            = pattern ( "->" expr | ":>" block ) ;
 lambda         = "{" [ lambdaParams "=>" ] expr "}" ;
 lambdaParams   = pattern { "," pattern } ;
 block          = "{" { stmt } "}" ;
-stmt           = varExpr | expr ;
+stmt           = varExpr | bindVar | expr ;
 varExpr        = "var" pattern [ ":" type ] "=" expr ;
+bindVar        = "var" ident [ ":" type ] "<-" expr ;
 proofChain     = "∵" prop "∴" prop ;
 
 (* Pratt / precedence table lives in the type checker chapter.

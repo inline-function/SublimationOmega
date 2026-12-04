@@ -216,6 +216,10 @@ impl<'a> Checker<'a> {
             ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
                 self.walk(value, smaller, current, params);
             }
+            ExprKind::Bind { action, rest, .. } => {
+                self.walk(action, smaller, current, params);
+                self.walk(rest, smaller, current, params);
+            }
             ExprKind::DictCall { args, .. } => {
                 for arg in args {
                     self.walk(arg, smaller, current, params);
@@ -471,6 +475,10 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
         }
         ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
             collect_edges(value, hir, def_index, out);
+        }
+        ExprKind::Bind { action, rest, .. } => {
+            collect_edges(action, hir, def_index, out);
+            collect_edges(rest, hir, def_index, out);
         }
         ExprKind::DictCall { args, .. } => {
             for arg in args {

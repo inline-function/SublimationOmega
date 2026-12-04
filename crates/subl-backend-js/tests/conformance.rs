@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use subl_ir::Severity;
 
@@ -67,10 +68,34 @@ fn run_case(case: &Path) {
     subl_backend_js::emit(&ir, &out_dir)
         .unwrap_or_else(|error| panic!("{name}: backend failed: {error:#}"));
 
-    let output = Command::new("node")
+    let mut command = Command::new("node");
+    command
         .arg(out_dir.join("main.mjs"))
-        .output()
-        .unwrap_or_else(|error| panic!("{name}: failed to run node: {error}"));
+        .current_dir(&out_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let stdin_path = case.join("stdin.txt");
+    let output = if stdin_path.exists() {
+        command.stdin(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .unwrap_or_else(|error| panic!("{name}: failed to spawn node: {error}"));
+        let input = fs::read(&stdin_path)
+            .unwrap_or_else(|error| panic!("{name}: failed to read stdin.txt: {error}"));
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(&input)
+                .unwrap_or_else(|error| panic!("{name}: failed to write stdin: {error}"));
+        }
+        child
+            .wait_with_output()
+            .unwrap_or_else(|error| panic!("{name}: failed to wait for node: {error}"))
+    } else {
+        command
+            .output()
+            .unwrap_or_else(|error| panic!("{name}: failed to run node: {error}"))
+    };
 
     assert!(
         output.status.success(),

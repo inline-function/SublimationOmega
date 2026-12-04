@@ -292,6 +292,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "if" => TokenKind::If,
         "else" => TokenKind::Else,
         "when" => TokenKind::When,
+        "do" => TokenKind::Do,
         "is" => TokenKind::Is,
         "with" => TokenKind::With,
         "apply" => TokenKind::Apply,

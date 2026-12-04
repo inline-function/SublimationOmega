@@ -185,6 +185,7 @@ pub enum ExprKindAst {
         body: Box<ExprAst>,
         returns_receiver: bool,
     },
+    Do(Box<ExprAst>),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -206,6 +207,8 @@ pub enum StmtAst {
 pub struct VarDeclAst {
     pub name: String,
     pub ty: Option<TypeAst>,
+    /// `var x <- action` binds the result of an `IO` action.
+    pub bind: bool,
     pub value: ExprAst,
     pub span: Span,
 }
@@ -1354,6 +1357,25 @@ impl Parser {
             }
             TokenKind::If => self.parse_if(),
             TokenKind::When => self.parse_when(),
+            TokenKind::Do => {
+                self.pos += 1;
+                if !self.at(|kind| matches!(kind, TokenKind::LBrace)) {
+                    self.error("E-PARSE-EXPECTED-BLOCK", "`do` 后期望块");
+                    return None;
+                }
+                let block = self.parse_block()?;
+                let span = block.ast.span;
+                let node = self.add_expr_node(start, block.end, SyntaxKind::Expr);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Do(Box::new(block.ast)),
+                        span,
+                    },
+                    node,
+                    start,
+                    end: block.end,
+                })
+            }
             TokenKind::With => self.parse_with(),
             TokenKind::LBrace => {
                 if self.is_lambda_ahead() {
@@ -2211,11 +2233,25 @@ impl Parser {
         } else {
             None
         };
-        if !self.expect(
-            |kind| matches!(kind, TokenKind::Eq),
-            "E-PARSE-EXPECTED-EQ",
-            "`var` 后期望 `=`",
-        ) {
+        let bind = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Minus),
+                "E-PARSE-EXPECTED-BIND-ARROW",
+                "`<-` 中缺少 `-`",
+            ) {
+                return None;
+            }
+            true
+        } else {
+            false
+        };
+        if !bind
+            && !self.expect(
+                |kind| matches!(kind, TokenKind::Eq),
+                "E-PARSE-EXPECTED-EQ",
+                "`var` 后期望 `=` 或 `<-`",
+            )
+        {
             return None;
         }
         let value = self.parse_expr()?;
@@ -2223,6 +2259,7 @@ impl Parser {
         Some(VarDeclAst {
             name,
             ty,
+            bind,
             value: value.ast,
             span,
         })

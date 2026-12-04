@@ -90,6 +90,11 @@ pub enum ExprKind {
     Pure {
         value: ExprId,
     },
+    Bind {
+        action: ExprId,
+        param: String,
+        rest: ExprId,
+    },
     With {
         receiver: ExprId,
         body: ExprId,

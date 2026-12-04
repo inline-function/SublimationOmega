@@ -26,6 +26,7 @@ pub enum TokenKind {
     Else,
     When,
     Is,
+    Do,
     With,
     Apply,
     Run,

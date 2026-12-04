@@ -39,6 +39,7 @@
 - [x] 泛型函数与约束 `[T: Show]`
 - [x] lambda 与函数类型、`with` / `apply` / `run`
 - [x] 块内 IO 语句序列（`then` / `pure`）
+- [x] `var x <- action` IO bind 与 `do { ... }` 块
 - [x] 错误恢复：顶层错误跳到下一个声明，CST 保留 `Error` 节点
 - [x] 语句级恢复：块内坏语句跳到下一个语句，保留同一函数其余语句
 - [x] 含恢复错误的函数跳过降级，避免级联类型错误
@@ -121,13 +122,15 @@
 - [x] set / map / axioms 模块
 - [x] 顶层 `axiom` 与全局事实
 - [x] 更多 `@root` 原语：字符串/数学/JSON/IO/时间/随机
+- [x] 真实 `readLine` / `readFile` / `writeFile` 根原语
+- [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
-- [ ] 完整 IO 原语（`readLine` / `readFile` 目前为确定桩）
 - [ ] 联合与字典运行时
 - [ ] conformance 套件
 
 ## M6–M8
 
+- [x] M6 同步 IO bind/do 与真实 stdin/文件读写
 - [ ] M6 IO 异步运行时
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）

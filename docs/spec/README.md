@@ -91,6 +91,8 @@ map  : IO[T].((T) => U) => IO[U]
 ```
 
 - `print`、`readLine`、`readFile`、`writeFile`、`now`、`rand` 都是 `@root`，返回 `IO[...]`
+- `var x <- action` 绑定 IO 结果；`do { ... }` 把块提升为 IO
+- `readLine` 读取 stdin，`readFile`/`writeFile` 走真实文件系统
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
 - 没有 `panic`；失败用 `Result`
 - async 不是语言特性：M6 只让运行时异步执行 IO
