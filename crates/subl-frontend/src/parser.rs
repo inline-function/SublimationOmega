@@ -10,6 +10,7 @@ pub struct Ast {
     pub funs: Vec<FunAst>,
     pub structs: Vec<StructAst>,
     pub unions: Vec<UnionAst>,
+    pub aliases: Vec<AliasAst>,
     pub traits: Vec<TraitAst>,
     pub axioms: Vec<AxiomAst>,
 }
@@ -36,7 +37,17 @@ pub struct FieldAst {
 pub struct UnionAst {
     pub module: String,
     pub name: String,
-    pub members: Vec<String>,
+    pub type_params: Vec<TypeParamAst>,
+    /// Member constructor types, e.g. `Some[T]`.
+    pub members: Vec<TypeAst>,
+    pub span: Span,
+}
+
+pub struct AliasAst {
+    pub module: String,
+    pub name: String,
+    pub type_params: Vec<TypeParamAst>,
+    pub target: TypeAst,
     pub span: Span,
 }
 
@@ -522,10 +533,11 @@ impl Parser {
         self.pos += 1; // `type`
 
         let (name, _, _) = self.parse_ident()?;
-        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
-            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型类型参数");
-            self.skip_bracketed();
-        }
+        let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.in_nesting(|parser| parser.parse_type_params())?
+        } else {
+            Vec::new()
+        };
         if !self.expect(
             |kind| matches!(kind, TokenKind::Eq),
             "E-PARSE-EXPECTED-EQ",
@@ -534,28 +546,49 @@ impl Parser {
             return None;
         }
 
-        let mut members = Vec::new();
-        loop {
-            let ty = self.parse_type()?;
-            match ty.kind {
-                TypeKindAst::Named(member, args) if args.is_empty() => members.push(member),
-                _ => self.error("E-UNION-MEMBER", "联合成员必须是类型名"),
+        let first = self.parse_type()?;
+        let end;
+        let span;
+        if self.eat(|kind| matches!(kind, TokenKind::Pipe)) {
+            let mut members = Vec::new();
+            match &first.kind {
+                TypeKindAst::Named(..) => members.push(first),
+                _ => self.error("E-UNION-MEMBER", "联合成员必须是构造子类型"),
             }
-            if !self.eat(|kind| matches!(kind, TokenKind::Pipe)) {
-                break;
+            loop {
+                let member = self.parse_type()?;
+                match &member.kind {
+                    TypeKindAst::Named(..) => members.push(member),
+                    _ => self.error("E-UNION-MEMBER", "联合成员必须是构造子类型"),
+                }
+                if !self.eat(|kind| matches!(kind, TokenKind::Pipe)) {
+                    break;
+                }
             }
+            end = self.pos;
+            span = self.span_range(start, end);
+            let node = self.add_node(SyntaxKind::UnionDecl, span, self.raw_children(start, end));
+            self.ast.unions.push(UnionAst {
+                module: String::new(),
+                name,
+                type_params,
+                members,
+                span,
+            });
+            Some(node)
+        } else {
+            end = self.pos;
+            span = self.span_range(start, end);
+            let node = self.add_node(SyntaxKind::AliasDecl, span, self.raw_children(start, end));
+            self.ast.aliases.push(AliasAst {
+                module: String::new(),
+                name,
+                type_params,
+                target: first,
+                span,
+            });
+            Some(node)
         }
-
-        let end = self.pos;
-        let span = self.span_range(start, end);
-        let node = self.add_node(SyntaxKind::UnionDecl, span, self.raw_children(start, end));
-        self.ast.unions.push(UnionAst {
-            module: String::new(),
-            name,
-            members,
-            span,
-        });
-        Some(node)
     }
 
     fn parse_trait(&mut self) -> Option<NodeId> {
@@ -2544,29 +2577,6 @@ impl Parser {
         let result = f(self);
         self.in_block -= 1;
         result
-    }
-
-    fn skip_bracketed(&mut self) {
-        self.skip_trivia();
-        if !self.at_raw(|kind| matches!(kind, TokenKind::LBracket)) {
-            return;
-        }
-        let mut depth = 0usize;
-        while let Some(token) = self.tokens.get(self.pos) {
-            match &token.kind {
-                TokenKind::LBracket => depth += 1,
-                TokenKind::RBracket => {
-                    depth -= 1;
-                    self.pos += 1;
-                    if depth == 0 {
-                        return;
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            self.pos += 1;
-        }
     }
 
     fn expect(&mut self, pred: impl Fn(&TokenKind) -> bool, code: &str, message: &str) -> bool {

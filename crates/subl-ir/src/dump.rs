@@ -70,10 +70,24 @@ pub fn dump(ir: &IrFile) -> String {
         let members = def
             .members
             .iter()
-            .map(|member| ir.symbols.get(*member).name.as_str())
+            .map(|member| {
+                let mut text = String::new();
+                write_type(&ir.types, &ir.symbols, *member, &mut text);
+                text
+            })
             .collect::<Vec<_>>()
             .join(" | ");
-        writeln!(out, "  [{}] {} = {members}", def.id.0, def.name).unwrap();
+        let params = format_type_params(&def.type_params);
+        writeln!(out, "  [{}] {}{} = {members}", def.id.0, def.name, params).unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "aliases:").unwrap();
+    for def in &ir.types.aliases {
+        let mut target = String::new();
+        write_type(&ir.types, &ir.symbols, def.target, &mut target);
+        let params = format_type_params(&def.type_params);
+        writeln!(out, "  [{}] {}{} = {target}", def.id.0, def.name, params).unwrap();
     }
 
     writeln!(out).unwrap();
@@ -563,6 +577,24 @@ pub fn type_name(types: &TypeTable, symbols: &SymbolTable, id: TypeId) -> String
     let mut out = String::new();
     write_type(types, symbols, id, &mut out);
     out
+}
+
+fn format_type_params(params: &[crate::TypeParamDef]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let rendered = params
+        .iter()
+        .map(|param| {
+            if param.kind == Kind::Constructor {
+                format!("{}[_]", param.name)
+            } else {
+                param.name.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{rendered}]")
 }
 
 fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut String) {

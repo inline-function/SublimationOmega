@@ -1,0 +1,16 @@
+struct Box[T](value: T)
+
+type IntBox = Box[Nat]
+type Pair[T] = Box[T]
+type Handler = (Nat) => Nat
+
+fun double(n: Nat): Nat = n * 2
+
+fun main(): IO[Null] {
+    var a: IntBox = Box(3)
+    var b: Pair[Nat] = Box(4)
+    var h: Handler = double
+    print(toStr(a.value))
+    print(toStr(b.value))
+    print(toStr(h(5)))
+}

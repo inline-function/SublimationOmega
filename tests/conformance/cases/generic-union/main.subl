@@ -1,0 +1,24 @@
+struct Some[T](value: T)
+struct None
+
+type Option[T] = Some[T] | None
+type MaybeNat = Option[Nat]
+
+fun unwrapOr(o: MaybeNat, d: Nat): Nat = when(o) {
+    is Some(v) -> v
+    None -> d
+}
+
+fun describe(o: Option[Str]): Str = when(o) {
+    is Some(s) -> s
+    None -> "none"
+}
+
+fun main(): IO[Null] {
+    var a: Option[Nat] = Some(3)
+    var b: Option[Nat] = None
+    print(toStr(unwrapOr(a, 0)))
+    print(toStr(unwrapOr(b, 7)))
+    print(describe(Some("hi")))
+    print(describe(None))
+}

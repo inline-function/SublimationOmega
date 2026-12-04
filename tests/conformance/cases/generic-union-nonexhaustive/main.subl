@@ -1,0 +1,10 @@
+struct Some[T](value: T)
+struct None
+
+type Option[T] = Some[T] | None
+
+fun bad(o: Option[Nat]): Nat = when(o) {
+    is Some(v) -> v
+}
+
+fun main(): IO[Null] = print("x")

@@ -48,7 +48,8 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 类型参数、泛型扩展函数、真正的多态 `Functor[F[_]].map`，以及
 嵌套模块（`tool.deep.f`）、递归 `.settings` mount、模块作用域类型名、
 模块级 axiom、限定构造子模式、`.subs` 脚本模式、顶层与语句级解析错误恢复、
-量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile。
+量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile、
+泛型联合类型与泛型类型别名。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

@@ -122,6 +122,9 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         for decl in &mut file_ast.unions {
             decl.module = file.module.clone();
         }
+        for decl in &mut file_ast.aliases {
+            decl.module = file.module.clone();
+        }
         for decl in &mut file_ast.traits {
             decl.module = file.module.clone();
         }
@@ -131,6 +134,7 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         ast.funs.extend(file_ast.funs);
         ast.structs.extend(file_ast.structs);
         ast.unions.extend(file_ast.unions);
+        ast.aliases.extend(file_ast.aliases);
         ast.traits.extend(file_ast.traits);
         ast.axioms.extend(file_ast.axioms);
         diags.extend(parsed.diags);

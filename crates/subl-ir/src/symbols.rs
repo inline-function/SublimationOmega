@@ -21,6 +21,7 @@ pub enum SymbolKind {
     Fun,
     Struct,
     Union,
+    Alias,
     Trait,
     Axiom,
     Theorem,

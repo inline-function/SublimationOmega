@@ -120,6 +120,7 @@ pub fn lower(
     let mut type_names: BTreeMap<String, TypeId> = BTreeMap::new();
     let mut struct_ids: BTreeMap<String, DefId> = BTreeMap::new();
     let mut union_ids: BTreeMap<String, DefId> = BTreeMap::new();
+    let mut alias_ids: BTreeMap<String, DefId> = BTreeMap::new();
     let mut trait_ids: BTreeMap<String, DefId> = BTreeMap::new();
 
     for decl in &ast.structs {
@@ -155,8 +156,45 @@ pub fn lower(
         }
         let id = symbols.add(&key, mangle(&key), SymbolKind::Union, decl.span);
         let ty = types.add_union(id, &key);
+        if let Some(def) = types.union_def_mut(id) {
+            def.type_params = decl
+                .type_params
+                .iter()
+                .map(|param| TypeParamDef {
+                    name: param.name.clone(),
+                    kind: param.kind,
+                    constraint: None,
+                })
+                .collect();
+        }
         type_names.insert(key.clone(), ty);
         union_ids.insert(key, id);
+    }
+
+    for decl in &ast.aliases {
+        let key = qualified(&decl.module, &decl.name);
+        if type_names.contains_key(&key) {
+            diags.push(
+                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{key}`"))
+                    .with_span(decl.span),
+            );
+            continue;
+        }
+        let id = symbols.add(&key, mangle(&key), SymbolKind::Alias, decl.span);
+        let ty = types.add_alias(id, &key);
+        if let Some(def) = types.alias_def_mut(id) {
+            def.type_params = decl
+                .type_params
+                .iter()
+                .map(|param| TypeParamDef {
+                    name: param.name.clone(),
+                    kind: param.kind,
+                    constraint: None,
+                })
+                .collect();
+        }
+        type_names.insert(key.clone(), ty);
+        alias_ids.insert(key, id);
     }
 
     for decl in &ast.traits {
@@ -211,21 +249,53 @@ pub fn lower(
         let Some(id) = union_ids.get(&key).copied() else {
             continue;
         };
+        let mut params_map: TypeParams = BTreeMap::new();
+        for (index, param) in decl.type_params.iter().enumerate() {
+            params_map.insert(param.name.clone(), (index as u32, param.kind));
+        }
         let mut members = Vec::new();
         for member in &decl.members {
-            match scoped_get(&struct_ids, &decl.module, member) {
-                Some(member_id) => members.push(*member_id),
-                None => diags.push(
-                    Diagnostic::error(
-                        "E-TYPE-UNKNOWN",
-                        format!("联合成员 `{member}` 必须是已声明的 struct"),
-                    )
-                    .with_span(decl.span),
+            let ty = resolve_type_in(
+                &mut types,
+                &type_names,
+                &decl.module,
+                &params_map,
+                member,
+                &mut diags,
+            );
+            match type_head_def(&types, ty) {
+                Some(member_id) if types.struct_def(member_id).is_some() => members.push(ty),
+                _ => diags.push(
+                    Diagnostic::error("E-UNION-MEMBER", "联合成员必须是已声明的 struct")
+                        .with_span(decl.span),
                 ),
             }
         }
         if let Some(def) = types.union_def_mut(id) {
             def.members = members;
+        }
+    }
+
+    // ── Pass 2.5: type aliases ──
+    for decl in &ast.aliases {
+        let key = qualified(&decl.module, &decl.name);
+        let Some(id) = alias_ids.get(&key).copied() else {
+            continue;
+        };
+        let mut params_map: TypeParams = BTreeMap::new();
+        for (index, param) in decl.type_params.iter().enumerate() {
+            params_map.insert(param.name.clone(), (index as u32, param.kind));
+        }
+        let target = resolve_type_in(
+            &mut types,
+            &type_names,
+            &decl.module,
+            &params_map,
+            &decl.target,
+            &mut diags,
+        );
+        if let Some(def) = types.alias_def_mut(id) {
+            def.target = target;
         }
     }
 
@@ -754,10 +824,6 @@ fn resolve_type_in(
                 .map(|arg| resolve_type_in(types, type_names, module, params, arg, diags))
                 .collect();
 
-            if resolved_args.is_empty() {
-                return base;
-            }
-
             let Type::Named { def, .. } = types.get(base).clone() else {
                 diags.push(
                     Diagnostic::error("E-TYPE-UNKNOWN", format!("`{name}` 不是命名类型"))
@@ -765,6 +831,32 @@ fn resolve_type_in(
                 );
                 return base;
             };
+
+            if let Some(alias) = types.alias_def(def).cloned() {
+                if alias.type_params.len() != resolved_args.len() {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-GENERIC-ARITY",
+                            format!(
+                                "类型别名 `{name}` 期望 {} 个类型实参，实际 {} 个",
+                                alias.type_params.len(),
+                                resolved_args.len()
+                            ),
+                        )
+                        .with_span(ast.span),
+                    );
+                }
+                let subst: BTreeMap<u32, TypeId> = resolved_args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| (index as u32, *arg))
+                    .collect();
+                return substitute_type(types, alias.target, &subst);
+            }
+
+            if resolved_args.is_empty() {
+                return base;
+            }
 
             if let Some(struct_def) = types.struct_def(def) {
                 if struct_def.type_params.len() != resolved_args.len() {
@@ -780,9 +872,23 @@ fn resolve_type_in(
                         .with_span(ast.span),
                     );
                 }
-            } else if types.trait_def(def).is_some() || types.union_def(def).is_some() {
+            } else if let Some(union) = types.union_def(def) {
+                if union.type_params.len() != resolved_args.len() {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-GENERIC-ARITY",
+                            format!(
+                                "联合类型 `{name}` 期望 {} 个类型实参，实际 {} 个",
+                                union.type_params.len(),
+                                resolved_args.len()
+                            ),
+                        )
+                        .with_span(ast.span),
+                    );
+                }
+            } else if types.trait_def(def).is_some() {
                 diags.push(
-                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "泛型 trait / 联合类型暂不支持")
+                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "泛型 trait 类型暂不支持")
                         .with_span(ast.span),
                 );
             }
@@ -2797,14 +2903,25 @@ impl<'a> Lowerer<'a> {
         self.hir.add_expr(ExprKind::Null, null, span)
     }
 
+    fn union_member_defs(&self, ty: TypeId) -> Option<Vec<DefId>> {
+        let Type::Named { def, .. } = self.types.get(ty) else {
+            return None;
+        };
+        let union = self.types.union_def(*def)?;
+        Some(
+            union
+                .members
+                .iter()
+                .filter_map(|member| type_head_def(self.types, *member))
+                .collect(),
+        )
+    }
+
     fn lower_when(&mut self, scrutinee: &ExprAst, arms: &[ArmAst], span: subl_ir::Span) -> ExprId {
         let scrutinee_id = self.expr(scrutinee);
         let scrutinee_ty = self.type_of(scrutinee_id);
 
-        let union_members = self
-            .types
-            .union_of_type(scrutinee_ty)
-            .map(|union| union.members.clone());
+        let union_members = self.union_member_defs(scrutinee_ty);
         let scrutinee_struct = self.types.struct_of_type(scrutinee_ty).map(|def| def.id);
 
         let mut covered: BTreeSet<DefId> = BTreeSet::new();
@@ -2929,7 +3046,7 @@ impl<'a> Lowerer<'a> {
                 }
 
                 let mut lowered = Vec::new();
-                let args = self.type_args_of(scrutinee_ty);
+                let args = self.pattern_member_args(scrutinee_ty, info.def);
                 let subst: BTreeMap<u32, TypeId> = args
                     .iter()
                     .enumerate()
@@ -2981,6 +3098,30 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn pattern_member_args(&mut self, scrutinee_ty: TypeId, member_def: DefId) -> Vec<TypeId> {
+        let Type::Named { def, args } = self.types.get(scrutinee_ty).clone() else {
+            return Vec::new();
+        };
+        if def == member_def {
+            return args;
+        }
+        let Some(union) = self.types.union_def(def).cloned() else {
+            return Vec::new();
+        };
+        let union_subst: BTreeMap<u32, TypeId> = args
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| (index as u32, *arg))
+            .collect();
+        for member in &union.members {
+            if type_head_def(self.types, *member) == Some(member_def) {
+                let member_ty = self.substitute(*member, &union_subst);
+                return self.type_args_of(member_ty);
+            }
+        }
+        Vec::new()
+    }
+
     fn check_pattern_member(&mut self, def: DefId, scrutinee_ty: TypeId, span: subl_ir::Span) {
         if let Type::Named {
             def: scrutinee_def, ..
@@ -2988,6 +3129,15 @@ impl<'a> Lowerer<'a> {
         {
             if *scrutinee_def == def {
                 return;
+            }
+            if let Some(union) = self.types.union_def(*scrutinee_def) {
+                if union
+                    .members
+                    .iter()
+                    .any(|member| type_head_def(self.types, *member) == Some(def))
+                {
+                    return;
+                }
             }
         }
 
@@ -3253,6 +3403,47 @@ fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
 }
 
 fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
+    is_subtype_with(types, actual, &BTreeMap::new(), expected, &BTreeMap::new())
+}
+
+fn resolve_subst_type(types: &TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
+    let mut current = ty;
+    for _ in 0..8 {
+        let Type::Param(index) = types.get(current) else {
+            break;
+        };
+        let Some(next) = subst.get(index).copied() else {
+            break;
+        };
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+fn union_substitution(
+    types: &TypeTable,
+    args: &[TypeId],
+    outer: &BTreeMap<u32, TypeId>,
+) -> BTreeMap<u32, TypeId> {
+    args.iter()
+        .enumerate()
+        .map(|(index, arg)| (index as u32, resolve_subst_type(types, *arg, outer)))
+        .collect()
+}
+
+fn is_subtype_with(
+    types: &TypeTable,
+    actual: TypeId,
+    actual_subst: &BTreeMap<u32, TypeId>,
+    expected: TypeId,
+    expected_subst: &BTreeMap<u32, TypeId>,
+) -> bool {
+    let actual = resolve_subst_type(types, actual, actual_subst);
+    let expected = resolve_subst_type(types, expected, expected_subst);
+
     if actual == expected {
         return true;
     }
@@ -3263,68 +3454,131 @@ fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
         return alpha_eq(types, actual, expected, &BTreeMap::new());
     }
 
-    if let (
-        Type::Named {
-            def: actual_def,
-            args: actual_args,
-        },
-        Type::Named {
-            def: expected_def,
-            args: expected_args,
-        },
-    ) = (types.get(actual), types.get(expected))
-    {
-        if actual_def == expected_def && actual_args.len() == expected_args.len() {
-            return actual_args
-                .iter()
-                .zip(expected_args.iter())
-                .all(|(actual, expected)| is_subtype(types, *actual, *expected));
-        }
-    }
+    match (types.get(actual), types.get(expected)) {
+        (
+            Type::Named {
+                def: actual_def,
+                args: actual_args,
+            },
+            Type::Named {
+                def: expected_def,
+                args: expected_args,
+            },
+        ) => {
+            let actual_union = types.union_def(*actual_def);
+            let expected_union = types.union_def(*expected_def);
 
-    if let Type::Named { def, .. } = types.get(expected) {
-        if let Some(union) = types.union_def(*def) {
-            return union.members.iter().any(|member| {
-                let Some(member_ty) = types.type_of_def(*member) else {
-                    return false;
-                };
-                actual == member_ty || is_subtype(types, actual, member_ty)
-            });
-        }
-    }
-
-    if let Type::Named {
-        def: actual_def, ..
-    } = types.get(actual)
-    {
-        if let Some(actual_union) = types.union_def(*actual_def) {
-            if let Type::Named {
-                def: expected_def, ..
-            } = types.get(expected)
-            {
-                if let Some(expected_union) = types.union_def(*expected_def) {
-                    return actual_union.members.iter().all(|member| {
-                        let Some(member_ty) = types.type_of_def(*member) else {
-                            return false;
-                        };
-                        expected_union.members.iter().any(|other| {
-                            let Some(other_ty) = types.type_of_def(*other) else {
-                                return false;
-                            };
-                            member_ty == other_ty || is_subtype(types, member_ty, other_ty)
-                        })
+            if let (Some(actual_union), Some(expected_union)) = (actual_union, expected_union) {
+                if actual_def == expected_def && actual_args.len() == expected_args.len() {
+                    return actual_args.iter().zip(expected_args.iter()).all(|(a, e)| {
+                        is_subtype_with(types, *a, actual_subst, *e, expected_subst)
                     });
                 }
+                let actual_subst = union_substitution(types, actual_args, actual_subst);
+                let expected_subst = union_substitution(types, expected_args, expected_subst);
+                return actual_union.members.iter().all(|actual_member| {
+                    expected_union.members.iter().any(|expected_member| {
+                        is_subtype_with(
+                            types,
+                            *actual_member,
+                            &actual_subst,
+                            *expected_member,
+                            &expected_subst,
+                        )
+                    })
+                });
             }
-        }
-    }
 
-    matches!(
-        (types.get(actual), types.get(expected)),
+            if actual_def == expected_def && actual_args.len() == expected_args.len() {
+                return actual_args
+                    .iter()
+                    .zip(expected_args.iter())
+                    .all(|(a, e)| is_subtype_with(types, *a, actual_subst, *e, expected_subst));
+            }
+
+            if let Some(expected_union) = expected_union {
+                let expected_subst = union_substitution(types, expected_args, expected_subst);
+                return expected_union.members.iter().any(|member| {
+                    is_subtype_with(types, actual, actual_subst, *member, &expected_subst)
+                });
+            }
+
+            if let Some(actual_union) = actual_union {
+                let actual_subst = union_substitution(types, actual_args, actual_subst);
+                return actual_union.members.iter().all(|member| {
+                    is_subtype_with(types, *member, &actual_subst, expected, expected_subst)
+                });
+            }
+
+            false
+        }
+        (Type::Io(actual), Type::Io(expected)) => {
+            is_subtype_with(types, *actual, actual_subst, *expected, expected_subst)
+        }
+        (
+            Type::Fun {
+                params: actual_params,
+                ret: actual_ret,
+            },
+            Type::Fun {
+                params: expected_params,
+                ret: expected_ret,
+            },
+        ) => {
+            actual_params.len() == expected_params.len()
+                && actual_params
+                    .iter()
+                    .zip(expected_params.iter())
+                    .all(|(a, e)| is_subtype_with(types, *e, expected_subst, *a, actual_subst))
+                && is_subtype_with(
+                    types,
+                    *actual_ret,
+                    actual_subst,
+                    *expected_ret,
+                    expected_subst,
+                )
+        }
+        (
+            Type::App {
+                func: actual_func,
+                args: actual_args,
+            },
+            Type::App {
+                func: expected_func,
+                args: expected_args,
+            },
+        ) => {
+            is_subtype_with(
+                types,
+                *actual_func,
+                actual_subst,
+                *expected_func,
+                expected_subst,
+            ) && actual_args.len() == expected_args.len()
+                && actual_args
+                    .iter()
+                    .zip(expected_args.iter())
+                    .all(|(a, e)| is_subtype_with(types, *a, actual_subst, *e, expected_subst))
+        }
+        (Type::Union(actual_members), Type::Union(expected_members)) => {
+            actual_members.iter().all(|actual_member| {
+                expected_members.iter().any(|expected_member| {
+                    is_subtype_with(
+                        types,
+                        *actual_member,
+                        actual_subst,
+                        *expected_member,
+                        expected_subst,
+                    )
+                })
+            })
+        }
         (Type::Prim(Prim::Nat), Type::Prim(Prim::Int))
-            | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
-            | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat))
-    )
+        | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
+        | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat)) => true,
+        (Type::Dict(a), Type::Dict(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn alpha_eq(
@@ -3568,6 +3822,75 @@ fn scoped_get<'a, T>(map: &'a BTreeMap<String, T>, module: &str, name: &str) -> 
 
 fn lookup_type(type_names: &BTreeMap<String, TypeId>, module: &str, name: &str) -> Option<TypeId> {
     scoped_get(type_names, module, name).copied()
+}
+
+fn type_head_def(types: &TypeTable, ty: TypeId) -> Option<DefId> {
+    match types.get(ty) {
+        Type::Named { def, .. } => Some(*def),
+        Type::App { func, .. } => match types.get(*func) {
+            Type::Named { def, .. } => Some(*def),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
+    match types.get(ty).clone() {
+        Type::Param(index) => subst.get(&index).copied().unwrap_or(ty),
+        Type::Io(inner) => {
+            let inner = substitute_type(types, inner, subst);
+            types.io(inner)
+        }
+        Type::Fun { params, ret } => {
+            let params = params
+                .into_iter()
+                .map(|param| substitute_type(types, param, subst))
+                .collect();
+            let ret = substitute_type(types, ret, subst);
+            types.intern(Type::Fun { params, ret })
+        }
+        Type::Named { def, args } => {
+            let args = args
+                .into_iter()
+                .map(|arg| substitute_type(types, arg, subst))
+                .collect();
+            types.intern(Type::Named { def, args })
+        }
+        Type::App { func, args } => {
+            let func = substitute_type(types, func, subst);
+            let args: Vec<TypeId> = args
+                .into_iter()
+                .map(|arg| substitute_type(types, arg, subst))
+                .collect();
+            if let Type::Named {
+                def,
+                args: existing,
+            } = types.get(func).clone()
+            {
+                if existing.is_empty() {
+                    return types.intern(Type::Named { def, args });
+                }
+            }
+            types.intern(Type::App { func, args })
+        }
+        Type::Forall { params, body } => {
+            let mut inner = subst.clone();
+            for (index, _) in &params {
+                inner.remove(index);
+            }
+            let body = substitute_type(types, body, &inner);
+            types.intern(Type::Forall { params, body })
+        }
+        Type::Union(members) => {
+            let members = members
+                .into_iter()
+                .map(|member| substitute_type(types, member, subst))
+                .collect();
+            types.intern(Type::Union(members))
+        }
+        Type::Prim(_) | Type::Dict(_) => ty,
+    }
 }
 
 fn module_path(ast: &ExprAst) -> Option<String> {

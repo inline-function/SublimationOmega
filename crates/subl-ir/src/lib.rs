@@ -33,7 +33,7 @@ pub use span::Span;
 pub use symbols::{DefInfo, SymbolKind, SymbolTable};
 pub use syntax::{CstNode, Element, Syntax, SyntaxKind, Token, TokenKind};
 pub use types::{
-    FieldDef, Kind, Prim, StructDef, TraitDef, TraitMember, Type, TypeTable, UnionDef,
+    AliasDef, FieldDef, Kind, Prim, StructDef, TraitDef, TraitMember, Type, TypeTable, UnionDef,
 };
 
 include!(concat!(env!("OUT_DIR"), "/schema.rs"));

@@ -104,6 +104,7 @@ pub enum SyntaxKind {
     FunDecl,
     StructDecl,
     UnionDecl,
+    AliasDecl,
     TraitDecl,
     AxiomDecl,
     ParamList,

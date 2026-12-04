@@ -77,7 +77,17 @@ pub struct StructDef {
 pub struct UnionDef {
     pub id: DefId,
     pub name: String,
-    pub members: Vec<DefId>,
+    pub type_params: Vec<TypeParamDef>,
+    /// Member types, possibly containing the union's type parameters.
+    pub members: Vec<TypeId>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AliasDef {
+    pub id: DefId,
+    pub name: String,
+    pub type_params: Vec<TypeParamDef>,
+    pub target: TypeId,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -105,6 +115,7 @@ pub struct TypeTable {
     pub types: Vec<Type>,
     pub structs: Vec<StructDef>,
     pub unions: Vec<UnionDef>,
+    pub aliases: Vec<AliasDef>,
     pub traits: Vec<TraitDef>,
 }
 
@@ -114,6 +125,7 @@ impl TypeTable {
             types: Vec::new(),
             structs: Vec::new(),
             unions: Vec::new(),
+            aliases: Vec::new(),
             traits: Vec::new(),
         };
         for prim in [
@@ -174,7 +186,23 @@ impl TypeTable {
         self.unions.push(UnionDef {
             id,
             name: name.into(),
+            type_params: Vec::new(),
             members: Vec::new(),
+        });
+        ty
+    }
+
+    pub fn add_alias(&mut self, id: DefId, name: impl Into<String>) -> TypeId {
+        let ty = self.intern(Type::Named {
+            def: id,
+            args: Vec::new(),
+        });
+        let null = self.prim(Prim::Null);
+        self.aliases.push(AliasDef {
+            id,
+            name: name.into(),
+            type_params: Vec::new(),
+            target: null,
         });
         ty
     }
@@ -208,6 +236,14 @@ impl TypeTable {
 
     pub fn union_def_mut(&mut self, id: DefId) -> Option<&mut UnionDef> {
         self.unions.iter_mut().find(|def| def.id == id)
+    }
+
+    pub fn alias_def(&self, id: DefId) -> Option<&AliasDef> {
+        self.aliases.iter().find(|def| def.id == id)
+    }
+
+    pub fn alias_def_mut(&mut self, id: DefId) -> Option<&mut AliasDef> {
+        self.aliases.iter_mut().find(|def| def.id == id)
     }
 
     pub fn trait_def(&self, id: DefId) -> Option<&TraitDef> {
