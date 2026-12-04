@@ -1,0 +1,29 @@
+fun readOr(path: Str, fallback: Str): IO[Str] {
+    var r <- stdlib.readFileResult(path)
+    when(r) {
+        is stdlib.Ok(s) -> s
+        is stdlib.Err(e) -> fallback
+    }
+}
+
+fun writeStatus(path: Str): IO[Str] {
+    var r <- stdlib.writeFileResult(path, "hello")
+    when(r) {
+        is stdlib.Ok(v) -> "wrote"
+        is stdlib.Err(e) -> "write-error"
+    }
+}
+
+fun main(): IO[Null] {
+    var status <- writeStatus("payload.txt")
+    print(status)
+
+    var good <- readOr("payload.txt", "missing")
+    print(good)
+
+    var bad <- readOr("missing-file.txt", "fallback")
+    print(bad)
+
+    var failed <- writeStatus("missing-dir/payload.txt")
+    print(failed)
+}

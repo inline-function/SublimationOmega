@@ -12,5 +12,7 @@
 @root fun readLine(): IO[Str]
 @root fun readFile(path: Str): IO[Str]
 @root fun writeFile(path: Str, contents: Str): IO[Null]
+@root fun readFileResult(path: Str): IO[Result[Str, Str]]
+@root fun writeFileResult(path: Str, contents: Str): IO[Result[Null, Str]]
 @root fun now(): IO[Int]
 @root fun rand(): IO[Rat]

@@ -1,0 +1,4 @@
+wrote
+hello
+fallback
+write-error
