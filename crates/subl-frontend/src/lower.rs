@@ -88,6 +88,7 @@ struct StructInfo {
     ty: TypeId,
     type_params: Vec<String>,
     fields: Vec<FieldDef>,
+    pre: Vec<Prop>,
 }
 
 #[derive(Clone)]
@@ -514,6 +515,26 @@ pub fn lower(
                 .struct_def(def)
                 .map(|def| def.type_params.clone())
                 .unwrap_or_default();
+            let mut params_map: BTreeMap<String, (u32, Kind)> = BTreeMap::new();
+            for (index, param) in decl.type_params.iter().enumerate() {
+                params_map.insert(param.name.clone(), (index as u32, param.kind));
+            }
+            let pre = decl
+                .pre
+                .as_ref()
+                .and_then(|ast| {
+                    prop_of_ast(
+                        ast,
+                        decl.span,
+                        &mut types,
+                        &type_names,
+                        &decl.module,
+                        &params_map,
+                        &mut diags,
+                    )
+                })
+                .into_iter()
+                .collect();
             Some((
                 key,
                 StructInfo {
@@ -521,6 +542,7 @@ pub fn lower(
                     ty,
                     type_params,
                     fields,
+                    pre,
                 },
             ))
         })
@@ -1762,7 +1784,23 @@ impl<'a> Lowerer<'a> {
                 })
             };
 
-            return self.hir.add_expr(
+            let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
+            for (field, arg) in info.fields.iter().zip(args.iter()) {
+                if let Some(term) = term_of_ast(arg) {
+                    param_map.insert(field.name.clone(), term);
+                }
+            }
+            for pre in &info.pre {
+                let goal = subst_prop_with(pre, &param_map);
+                if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
+                    self.diags.push(
+                        Diagnostic::error("E-CANNOT-PROVE", "无法证明结构体构造上文")
+                            .with_span(span),
+                    );
+                }
+            }
+
+            let result = self.hir.add_expr(
                 ExprKind::Struct {
                     def: info.def,
                     args: arg_ids,
@@ -1770,6 +1808,10 @@ impl<'a> Lowerer<'a> {
                 ty,
                 span,
             );
+            for pre in &info.pre {
+                self.facts.push(subst_prop_with(pre, &param_map));
+            }
+            return result;
         }
 
         let local_forall = self
@@ -2123,10 +2165,181 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    fn find_theorem(&self, form: &Prop) -> Option<&TheoremInfo> {
-        self.theorems
-            .iter()
-            .find(|theorem| Self::prop_alpha_eq(&theorem.form, form))
+    fn find_theorem(&self, form: &Prop) -> Option<(TheoremInfo, BTreeMap<String, String>)> {
+        for theorem in self.theorems {
+            let mut renaming = BTreeMap::new();
+            Self::collect_binder_renaming(&theorem.form, form, &mut renaming);
+            if Self::prop_alpha_eq(&theorem.form, form) {
+                return Some((theorem.clone(), renaming));
+            }
+        }
+        None
+    }
+
+    fn collect_binder_renaming(left: &Prop, right: &Prop, renaming: &mut BTreeMap<String, String>) {
+        match (&left.kind, &right.kind) {
+            (
+                PropKind::Forall {
+                    name: left_name,
+                    body: left_body,
+                    ..
+                },
+                PropKind::Forall {
+                    name: right_name,
+                    body: right_body,
+                    ..
+                },
+            )
+            | (
+                PropKind::Exists {
+                    name: left_name,
+                    body: left_body,
+                    ..
+                },
+                PropKind::Exists {
+                    name: right_name,
+                    body: right_body,
+                    ..
+                },
+            )
+            | (
+                PropKind::ForallProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ForallProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            )
+            | (
+                PropKind::ExistsProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ExistsProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            ) => {
+                renaming.insert(left_name.clone(), right_name.clone());
+                Self::collect_binder_renaming(left_body, right_body, renaming);
+            }
+            (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
+            | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b))
+            | (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+                Self::collect_binder_renaming(left_a, right_a, renaming);
+                Self::collect_binder_renaming(left_b, right_b, renaming);
+            }
+            (PropKind::Not(left), PropKind::Not(right)) => {
+                Self::collect_binder_renaming(left, right, renaming);
+            }
+            _ => {}
+        }
+    }
+
+    fn rename_prop_with(prop: &Prop, renaming: &BTreeMap<String, String>) -> Prop {
+        let kind = match &prop.kind {
+            PropKind::Atom(name) => {
+                PropKind::Atom(renaming.get(name).cloned().unwrap_or_else(|| name.clone()))
+            }
+            PropKind::True => PropKind::True,
+            PropKind::False => PropKind::False,
+            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+                op: *op,
+                lhs: Self::rename_term_with(lhs, renaming),
+                rhs: Self::rename_term_with(rhs, renaming),
+            },
+            PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+                term: Self::rename_term_with(term, renaming),
+                ty: *ty,
+            },
+            PropKind::And(lhs, rhs) => PropKind::And(
+                Box::new(Self::rename_prop_with(lhs, renaming)),
+                Box::new(Self::rename_prop_with(rhs, renaming)),
+            ),
+            PropKind::Or(lhs, rhs) => PropKind::Or(
+                Box::new(Self::rename_prop_with(lhs, renaming)),
+                Box::new(Self::rename_prop_with(rhs, renaming)),
+            ),
+            PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(Self::rename_prop_with(lhs, renaming)),
+                Box::new(Self::rename_prop_with(rhs, renaming)),
+            ),
+            PropKind::Not(inner) => {
+                PropKind::Not(Box::new(Self::rename_prop_with(inner, renaming)))
+            }
+            PropKind::Companion { name, args } => PropKind::Companion {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| Self::rename_term_with(arg, renaming))
+                    .collect(),
+            },
+            PropKind::Forall { name, ty, body } => {
+                let mut inner = renaming.clone();
+                inner.remove(name);
+                PropKind::Forall {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(Self::rename_prop_with(body, &inner)),
+                }
+            }
+            PropKind::Exists { name, ty, body } => {
+                let mut inner = renaming.clone();
+                inner.remove(name);
+                PropKind::Exists {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(Self::rename_prop_with(body, &inner)),
+                }
+            }
+            PropKind::ForallProp { name, body } => {
+                let mut inner = renaming.clone();
+                inner.remove(name);
+                PropKind::ForallProp {
+                    name: name.clone(),
+                    body: Box::new(Self::rename_prop_with(body, &inner)),
+                }
+            }
+            PropKind::ExistsProp { name, body } => {
+                let mut inner = renaming.clone();
+                inner.remove(name);
+                PropKind::ExistsProp {
+                    name: name.clone(),
+                    body: Box::new(Self::rename_prop_with(body, &inner)),
+                }
+            }
+        };
+        Prop {
+            kind,
+            span: prop.span,
+        }
+    }
+
+    fn rename_term_with(term: &Term, renaming: &BTreeMap<String, String>) -> Term {
+        match term {
+            Term::Var(name) => {
+                Term::Var(renaming.get(name).cloned().unwrap_or_else(|| name.clone()))
+            }
+            Term::Nat(_) | Term::Rat(_, _) | Term::SelfValue => term.clone(),
+            Term::Add(lhs, rhs) => Term::Add(
+                Box::new(Self::rename_term_with(lhs, renaming)),
+                Box::new(Self::rename_term_with(rhs, renaming)),
+            ),
+            Term::Sub(lhs, rhs) => Term::Sub(
+                Box::new(Self::rename_term_with(lhs, renaming)),
+                Box::new(Self::rename_term_with(rhs, renaming)),
+            ),
+            Term::Mul(lhs, rhs) => Term::Mul(
+                Box::new(Self::rename_term_with(lhs, renaming)),
+                Box::new(Self::rename_term_with(rhs, renaming)),
+            ),
+            Term::Div(lhs, rhs) => Term::Div(
+                Box::new(Self::rename_term_with(lhs, renaming)),
+                Box::new(Self::rename_term_with(rhs, renaming)),
+            ),
+        }
     }
 
     fn prop_alpha_eq(left: &Prop, right: &Prop) -> bool {
@@ -3552,7 +3765,7 @@ impl<'a> Lowerer<'a> {
 
                     let mut proven = true;
                     if let Some(form_prop) = form_prop.clone() {
-                        if let Some(theorem) = self.find_theorem(&form_prop).cloned() {
+                        if let Some((theorem, renaming)) = self.find_theorem(&form_prop) {
                             for premise in &premise_props {
                                 if !verify_goal(
                                     self.certificates,
@@ -3568,7 +3781,8 @@ impl<'a> Lowerer<'a> {
                                     );
                                 }
                             }
-                            if !Self::prop_alpha_eq(&conclusion_prop, &theorem.post) {
+                            let expected = Self::rename_prop_with(&theorem.post, &renaming);
+                            if !Self::prop_alpha_eq(&conclusion_prop, &expected) {
                                 proven = false;
                                 self.diags.push(
                                     Diagnostic::error(

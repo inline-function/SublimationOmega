@@ -4,6 +4,6 @@ fun refl(n: Int): Null<(n = n)> {
 }
 
 fun main(): IO[Null] {
-    ∵ ∀ k : Int. (k = k), ∴ (n = n)
+    ∵ ∀ k : Int. (k = k), ∴ (k = k)
     print("ok")
 }

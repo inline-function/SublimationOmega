@@ -1,0 +1,7 @@
+struct Positive(n: Int)<n > 0>
+
+fun main(): IO[Null] {
+    var n: Int = 0
+    var p = Positive(n)
+    print("x")
+}

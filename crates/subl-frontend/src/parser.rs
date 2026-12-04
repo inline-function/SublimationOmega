@@ -26,6 +26,7 @@ pub struct StructAst {
     pub name: String,
     pub type_params: Vec<TypeParamAst>,
     pub fields: Vec<FieldAst>,
+    pub pre: Option<PropAst>,
     pub span: Span,
 }
 
@@ -525,6 +526,20 @@ impl Parser {
             Vec::new()
         };
 
+        let pre = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            let prop = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Gt),
+                "E-PARSE-EXPECTED-GT",
+                "结构体上文后期望 `>`",
+            ) {
+                return None;
+            }
+            Some(prop)
+        } else {
+            None
+        };
+
         let end = self.pos;
         let span = self.span_range(start, end);
         let node = self.add_node(SyntaxKind::StructDecl, span, self.raw_children(start, end));
@@ -533,6 +548,7 @@ impl Parser {
             name,
             type_params,
             fields,
+            pre,
             span,
         });
         Some(node)

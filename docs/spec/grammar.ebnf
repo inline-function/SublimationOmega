@@ -13,7 +13,7 @@ item           = structDecl
 
 (* ── declarations ─────────────────────────────────────────────── *)
 
-structDecl     = "struct" ident [ typeParams ] [ "(" [ fieldList ] ")" ] ;
+structDecl     = "struct" ident [ typeParams ] [ "(" [ fieldList ] ")" ] [ "<" prop ">" ] ;
 fieldList      = field { "," field } [ "," ] ;
 field          = ident ":" type [ "=" expr ] ;
 
