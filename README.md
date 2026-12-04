@@ -53,8 +53,9 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 隐式 forall 实例化、rank-N 嵌套 forall、forall 体内参数推断、双向 lambda 参数推断、独立泛型 lambda、impredicative forall 实例化、析取/多不等式 LP 证明、DNF 目标归一化与 Farkas 证书、通配模式绑定、模式/绑定作用域诊断、
 异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]`、列表版 `parAll[A]`、
 并发映射 `parMap[A, B]`、超时与取消 `ioTimeout` / `ioCancelAfter`、
-流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、结构化并发
-（`race2` / `raceAll` / `ioFinally`）、取消信号向子动作传播。
+流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、stdin/网络流句柄、
+`withStream` 自动关闭、结构化并发（`race2` / `raceAll` / `ioScope` /
+`ioFinally`）、取消信号向子动作传播。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

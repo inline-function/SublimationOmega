@@ -174,7 +174,10 @@
 - [x] M6 泛型 `@root`（`ioPure[A]` / `ioOk[A]`）与 `ioFail` / `ioResultFail`
 - [x] M6 bind/do 与真实 stdin/文件读写
 - [x] M6 流式 IO：`Stream` / `Chunk`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
+- [x] M6 stdin/网络流句柄：`openStdin` / `openTcp`
+- [x] M6 `withStream` 自动关闭句柄（正常结束、失败、取消均关闭）
 - [x] M6 结构化并发：`race2` / `raceAll`（胜者取消其余）与 `ioFinally` 清理
+- [x] M6 `ioScope` 层级取消：作用域结束时取消所有子动作
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
 - [x] M8 类型构造子字典与 `trait T[F[_]]`

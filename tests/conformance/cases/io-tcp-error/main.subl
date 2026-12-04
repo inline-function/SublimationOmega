@@ -1,0 +1,10 @@
+fun main(): IO[Null] {
+    var conn <- stdlib.openTcp("invalid.invalid", 80)
+    when(conn) {
+        is stdlib.Ok(s) :> {
+            var closed <- stdlib.closeStream(s)
+            print("unexpected")
+        }
+        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "connect-failed" else "empty-error")
+    }
+}

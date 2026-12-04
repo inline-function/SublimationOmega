@@ -1,5 +1,5 @@
 fun main(): IO[Null] {
-    var raced <- stdlib.race2(stdlib.ioDelay(200, "slow"), stdlib.ioDelay(5, "fast"))
+    var raced <- stdlib.ioScope(stdlib.race2(stdlib.ioDelay(200, "slow"), stdlib.ioDelay(5, "fast")))
     when(raced) {
         is stdlib.Ok(v) -> print(v)
         is stdlib.Err(e) -> print("race-failed")

@@ -103,7 +103,9 @@ map  : IO[T].((T) => U) => IO[U]
 - `ioTimeout[A]` 超时返回 `Err("timeout")`；`ioCancelAfter[A]` 取消可取消动作；`ioDelay[A]` 提供可延迟/可取消动作
 - 取消信号经 `bind` / `then` / `map` 与 `par2` / `parAll` / `parMap` 传递给子动作
 - 流式 IO：`Stream` 句柄、`Chunk(data, eof)`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
+- stdin 与 TCP 流句柄：`openStdin` / `openTcp`；`withStream` 在正常结束、失败或取消时自动关闭
 - 结构化并发：`race2[A]` / `raceAll[A]` 返回首个成功并取消其余；`ioFinally[A]` 保证清理动作执行
+- `ioScope[A]` 建立子任务作用域：作用域结束或被取消时，层级取消所有已注册子动作
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
 - 没有 `panic`；失败用 `Result`
 - async 不是语言特性：M6 只让运行时异步执行 IO

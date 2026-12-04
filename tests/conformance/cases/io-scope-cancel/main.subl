@@ -1,0 +1,14 @@
+fun slow(label: Str): IO[stdlib.Result[Str, Str]] {
+    var value <- stdlib.ioDelay(200, label)
+    print(label)
+    stdlib.ioOk(value)
+}
+
+fun main(): IO[Null] {
+    var actions: stdlib.List[IO[stdlib.Result[Str, Str]]] = stdlib.Cons(
+        slow("late-a"),
+        stdlib.Cons(slow("late-b"), stdlib.Nil)
+    )
+    var cancelled <- stdlib.ioCancelAfter(20, stdlib.ioScope(stdlib.parAll(actions)))
+    print("after")
+}
