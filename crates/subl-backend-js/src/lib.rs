@@ -398,6 +398,75 @@ export const __root = {
       return { __tag: okTag, value: list };
     },
   }),
+  ioDelay: (ms, value) => {
+    let timer = null;
+    let cancelled = false;
+    return {
+      run: () =>
+        new Promise((resolve) => {
+          timer = setTimeout(() => {
+            if (!cancelled) {
+              resolve(value);
+            }
+          }, Number(ms));
+        }),
+      cancel: () => {
+        cancelled = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+      },
+    };
+  },
+  ioTimeout: (ms, action, okTag, errTag) => ({
+    run: async () =>
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (result) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        };
+        const timer = setTimeout(() => {
+          if (settled) {
+            return;
+          }
+          if (typeof action.cancel === "function") {
+            action.cancel();
+          }
+          finish({ __tag: errTag, error: "timeout" });
+        }, Number(ms));
+        try {
+          Promise.resolve(action.run()).then(
+            (value) => finish({ __tag: okTag, value }),
+            (error) => finish({ __tag: errTag, error: String(error) }),
+          );
+        } catch (error) {
+          finish({ __tag: errTag, error: String(error) });
+        }
+      }),
+  }),
+  ioCancelAfter: (ms, action, okTag, errTag) => ({
+    run: async () =>
+      new Promise((resolve) => {
+        if (typeof action.cancel !== "function") {
+          resolve({ __tag: errTag, error: "action is not cancelable" });
+          return;
+        }
+        try {
+          Promise.resolve(action.run()).catch(() => {});
+        } catch {
+          // Cancellation still proceeds.
+        }
+        setTimeout(() => {
+          action.cancel();
+          resolve({ __tag: okTag, value: null });
+        }, Number(ms));
+      }),
+  }),
   now: () => ({ run: async () => BigInt(Date.now()) }),
   rand: () => ({ run: async () => __ratFromDecimal(Math.random().toFixed(6)) }),
 };
@@ -576,6 +645,9 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "par2",
                         "parAll",
                         "parMap",
+                        "ioDelay",
+                        "ioTimeout",
+                        "ioCancelAfter",
                         "now",
                         "rand",
                     ];
@@ -609,6 +681,11 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "ioOk" => {
                             let ok = stdlib_type_tag(ir, "Ok")?;
                             format!("__root.{}({args}, {ok:?})", sanitize(name))
+                        }
+                        "ioTimeout" | "ioCancelAfter" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            format!("__root.{}({args}, {ok:?}, {err:?})", sanitize(name))
                         }
                         "ioResultFail" => {
                             let err = stdlib_type_tag(ir, "Err")?;

@@ -153,6 +153,7 @@
 - [x] M6 泛型 `par2[A, B]`：输入 `IO[Result[A, Str]]`，自动解包并聚合 `Pair[A, B]`
 - [x] M6 列表并发 `parAll[A]`：`List[IO[Result[A, Str]]]` → `Result[List[A], Str]`
 - [x] M6 并发映射 `parMap[A, B]`：`List[A]` + `(A) => IO[Result[B, Str]]` → `Result[List[B], Str]`
+- [x] M6 超时与取消 `ioTimeout[A]` / `ioCancelAfter[A]` / `ioDelay[A]`
 - [x] M6 泛型递归 `List[T]` / `Cons[T]` / `Nil`
 - [x] M6 `par2Plain[A, B]` 保留普通 `IO[A]` 并发
 - [x] M6 泛型 `@root`（`ioPure[A]` / `ioOk[A]`）与 `ioFail` / `ioResultFail`

@@ -23,5 +23,8 @@
 @root fun par2[A, B](a: IO[Result[A, Str]], b: IO[Result[B, Str]]): IO[Result[Pair[A, B], Str]]
 @root fun parAll[A](actions: List[IO[Result[A, Str]]]): IO[Result[List[A], Str]]
 @root fun parMap[A, B](xs: List[A], f: (A) => IO[Result[B, Str]]): IO[Result[List[B], Str]]
+@root fun ioDelay[A](ms: Nat, value: A): IO[A]
+@root fun ioTimeout[A](ms: Nat, action: IO[A]): IO[Result[A, Str]]
+@root fun ioCancelAfter[A](ms: Nat, action: IO[A]): IO[Result[Null, Str]]
 @root fun now(): IO[Int]
 @root fun rand(): IO[Rat]
