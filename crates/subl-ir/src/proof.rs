@@ -28,6 +28,11 @@ pub struct FarkasTerm {
 pub struct FarkasCertificate {
     pub terms: Vec<FarkasTerm>,
     pub contradiction: i128,
+    /// True when the contradiction relies on integer divisibility rather than
+    /// pure linear infeasibility.
+    pub integer: bool,
+    /// Optional case label for disjunctive case analysis.
+    pub case: Option<String>,
     pub span: Span,
 }
 

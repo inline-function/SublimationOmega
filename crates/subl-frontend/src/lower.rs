@@ -20,12 +20,16 @@ fn verify_goal(
     if !prove(facts, goal, self_term, nat_ty) {
         return false;
     }
-    if let Some((terms, contradiction)) = farkas_certificate(facts, goal, self_term) {
-        certificates.push(FarkasCertificate {
-            terms,
-            contradiction,
-            span: goal.span,
-        });
+    if let Some(proofs) = farkas_certificates(facts, goal, self_term) {
+        for proof in proofs {
+            certificates.push(FarkasCertificate {
+                terms: proof.terms,
+                contradiction: proof.contradiction,
+                integer: proof.integer,
+                case: proof.case,
+                span: goal.span,
+            });
+        }
     }
     true
 }
@@ -34,7 +38,7 @@ use crate::parser::{
     ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
     TypeKindAst, VarDeclAst,
 };
-use crate::prove::{farkas_certificate, prove, subst_prop_with};
+use crate::prove::{farkas_certificates, prove, subst_prop_with};
 
 #[derive(Clone)]
 struct FunSig {

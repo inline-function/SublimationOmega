@@ -157,21 +157,30 @@ pub fn dump(ir: &IrFile) -> String {
     writeln!(out).unwrap();
     writeln!(out, "certificates:").unwrap();
     for (index, certificate) in ir.proofs.certificates.iter().enumerate() {
-        let terms = certificate
-            .terms
-            .iter()
-            .map(|term| {
-                let source = match term.source {
-                    FarkasSource::Fact(fact) => format!("fact{fact}"),
-                    FarkasSource::GoalNegation => "goal".to_string(),
-                };
-                format!("{}{}", term.coefficient, source)
-            })
-            .collect::<Vec<_>>()
-            .join(" + ");
+        let terms = if certificate.terms.is_empty() {
+            "integer".to_string()
+        } else {
+            certificate
+                .terms
+                .iter()
+                .map(|term| {
+                    let source = match term.source {
+                        FarkasSource::Fact(fact) => format!("fact{fact}"),
+                        FarkasSource::GoalNegation => "goal".to_string(),
+                    };
+                    format!("{}{}", term.coefficient, source)
+                })
+                .collect::<Vec<_>>()
+                .join(" + ")
+        };
+        let case = certificate
+            .case
+            .as_ref()
+            .map(|case| format!(" case={case}"))
+            .unwrap_or_default();
         writeln!(
             out,
-            "  [{index}] {terms} => {} > 0 @ {}",
+            "  [{index}] {terms} => {} > 0{case} @ {}",
             certificate.contradiction,
             fmt_span(certificate.span)
         )

@@ -111,6 +111,9 @@
 - [x] 多不等式组合矛盾（Farkas 风格线性组合）
 - [x] DNF 归一化目标（析取之下的合取子句）
 - [x] 显式 Farkas 乘子证书（`factN` / `goal` 系数 + 矛盾常数）
+- [x] 整数整除矛盾证书（`2 * n = 1` 不可满足，标记 `integer`）
+- [x] 等式/不等目标证书（`Eq` 分解为 `Le` + `Ge`，`Ne` 尝试两侧）
+- [x] 析取分情况证书（每个分支独立乘子 + `case=factN.left/right` 标签）
 - [x] 多变量线性算术（Fourier–Motzkin 消元）
 - [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
 - [x] forall 目标直接证明、forall 事实实例化

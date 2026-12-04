@@ -448,6 +448,10 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let mut expanded = facts.to_vec();
     expanded.extend(instantiate_quantified_facts(facts, &goal));
 
+    if integer_contradiction(&expanded, self_term).is_some() {
+        return true;
+    }
+
     for fact in &expanded {
         if subst_self(fact, self_term).kind == goal.kind {
             return true;
@@ -466,6 +470,9 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
 }
 
 fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
+    if integer_contradiction(facts, self_term).is_some() {
+        return true;
+    }
     let mut system = Vec::new();
     for (index, fact) in facts.iter().enumerate() {
         collect_inequalities(
@@ -487,14 +494,162 @@ fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
     )
 }
 
-/// Attempt to build an explicit Farkas multiplier certificate for a goal that is
-/// proved by linear arithmetic. Returns `None` when the goal is not a direct
-/// linear contradiction/relation.
-pub fn farkas_certificate(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FarkasProof {
+    pub terms: Vec<FarkasTerm>,
+    pub contradiction: i128,
+    pub integer: bool,
+    pub case: Option<String>,
+}
+
+/// Build explicit certificates for a goal proved by arithmetic and case
+/// analysis. Integer contradictions use divisibility rather than a linear
+/// multiplier combination.
+pub fn farkas_certificates(
     facts: &[Prop],
     goal: &Prop,
     self_term: Option<&Term>,
-) -> Option<(Vec<FarkasTerm>, i128)> {
+) -> Option<Vec<FarkasProof>> {
+    certificates_for(facts, goal, self_term, 0)
+}
+
+fn certificates_for(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    depth: usize,
+) -> Option<Vec<FarkasProof>> {
+    if depth > 16 {
+        return None;
+    }
+
+    if let Some(proof) = integer_contradiction(facts, self_term) {
+        return Some(vec![proof]);
+    }
+
+    let direct = match &goal.kind {
+        PropKind::True => Some(Vec::new()),
+        PropKind::False => direct_farkas(facts, goal, self_term).map(|proof| vec![proof]),
+        PropKind::Rel { op, lhs, rhs } => match op {
+            RelOp::Eq => {
+                let le = Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Le,
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    },
+                    span: goal.span,
+                };
+                let ge = Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Ge,
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    },
+                    span: goal.span,
+                };
+                let mut proofs = certificates_for(facts, &le, self_term, depth + 1)?;
+                proofs.extend(certificates_for(facts, &ge, self_term, depth + 1)?);
+                Some(proofs)
+            }
+            RelOp::Ne => {
+                let lt = Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Lt,
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    },
+                    span: goal.span,
+                };
+                let gt = Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Gt,
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    },
+                    span: goal.span,
+                };
+                certificates_for(facts, &lt, self_term, depth + 1)
+                    .or_else(|| certificates_for(facts, &gt, self_term, depth + 1))
+            }
+            _ => direct_farkas(facts, goal, self_term).map(|proof| vec![proof]),
+        },
+        PropKind::And(lhs, rhs) => {
+            let mut proofs = certificates_for(facts, lhs, self_term, depth + 1)?;
+            proofs.extend(certificates_for(facts, rhs, self_term, depth + 1)?);
+            Some(proofs)
+        }
+        PropKind::Or(lhs, rhs) => certificates_for(facts, lhs, self_term, depth + 1)
+            .map(|mut proofs| {
+                label_case(&mut proofs, "left");
+                proofs
+            })
+            .or_else(|| {
+                certificates_for(facts, rhs, self_term, depth + 1).map(|mut proofs| {
+                    label_case(&mut proofs, "right");
+                    proofs
+                })
+            }),
+        PropKind::Implies(premise, conclusion) => {
+            let mut extended = facts.to_vec();
+            extended.push((**premise).clone());
+            certificates_for(&extended, conclusion, self_term, depth + 1)
+        }
+        PropKind::Not(inner) => match &inner.kind {
+            PropKind::Rel { op, lhs, rhs } => {
+                let negated = Prop {
+                    kind: PropKind::Rel {
+                        op: negate(*op),
+                        lhs: lhs.clone(),
+                        rhs: rhs.clone(),
+                    },
+                    span: goal.span,
+                };
+                certificates_for(facts, &negated, self_term, depth + 1)
+            }
+            PropKind::Not(inner) => certificates_for(facts, inner, self_term, depth + 1),
+            _ => None,
+        },
+        PropKind::Atom(_)
+        | PropKind::TypeOf { .. }
+        | PropKind::Forall { .. }
+        | PropKind::Exists { .. } => None,
+    };
+    if direct.is_some() {
+        return direct;
+    }
+
+    // Disjunctive case certificate: every branch must produce its own proof.
+    for (index, fact) in facts.iter().enumerate() {
+        if let PropKind::Or(lhs, rhs) = &fact.kind {
+            let mut left = facts.to_vec();
+            left[index] = (**lhs).clone();
+            let mut right = facts.to_vec();
+            right[index] = (**rhs).clone();
+            let left_proof = certificates_for(&left, goal, self_term, depth + 1);
+            let right_proof = certificates_for(&right, goal, self_term, depth + 1);
+            if let (Some(mut left_proof), Some(mut right_proof)) = (left_proof, right_proof) {
+                label_case(&mut left_proof, &format!("fact{index}.left"));
+                label_case(&mut right_proof, &format!("fact{index}.right"));
+                left_proof.extend(right_proof);
+                return Some(left_proof);
+            }
+        }
+    }
+
+    None
+}
+
+fn label_case(proofs: &mut [FarkasProof], label: &str) {
+    for proof in proofs {
+        proof.case = Some(match proof.case.take() {
+            Some(inner) => format!("{label}/{inner}"),
+            None => label.to_string(),
+        });
+    }
+}
+
+fn direct_farkas(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> Option<FarkasProof> {
     let goal = subst_self(goal, self_term);
     let extra = match &goal.kind {
         PropKind::False => Inequality {
@@ -520,8 +675,8 @@ pub fn farkas_certificate(
         );
     }
     match infeasible(system, extra) {
-        Infeasibility::Infeasible(contradiction) => Some((
-            contradiction
+        Infeasibility::Infeasible(contradiction) => Some(FarkasProof {
+            terms: contradiction
                 .terms
                 .into_iter()
                 .map(|(source, coefficient)| FarkasTerm {
@@ -529,10 +684,66 @@ pub fn farkas_certificate(
                     coefficient,
                 })
                 .collect(),
-            contradiction.constant,
-        )),
+            contradiction: contradiction.constant,
+            integer: false,
+            case: None,
+        }),
         Infeasibility::Feasible | Infeasibility::Unknown => None,
     }
+}
+
+fn integer_contradiction(facts: &[Prop], self_term: Option<&Term>) -> Option<FarkasProof> {
+    let mut atoms = Vec::new();
+    for fact in facts {
+        flatten_conjuncts(fact, &mut atoms);
+    }
+    for atom in atoms {
+        let atom = subst_self(&atom, self_term);
+        let PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs,
+        } = &atom.kind
+        else {
+            continue;
+        };
+        let Some(diff) = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone()))) else {
+            continue;
+        };
+        if diff.coeffs.len() != 1 {
+            continue;
+        }
+        let Some(coefficient) = diff.coeffs.values().next().copied() else {
+            continue;
+        };
+        if coefficient == 0 {
+            continue;
+        }
+        let target = -diff.constant;
+        if target % coefficient != 0 {
+            return Some(FarkasProof {
+                terms: Vec::new(),
+                contradiction: 1,
+                integer: true,
+                case: None,
+            });
+        }
+    }
+    None
+}
+
+/// Compatibility helper: return the first certificate seed.
+pub fn farkas_certificate(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+) -> Option<(Vec<FarkasTerm>, i128)> {
+    farkas_certificates(facts, goal, self_term).and_then(|proofs| {
+        proofs
+            .into_iter()
+            .next()
+            .map(|proof| (proof.terms, proof.contradiction))
+    })
 }
 
 fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
@@ -1529,5 +1740,52 @@ mod tests {
         assert!(terms
             .iter()
             .any(|term| matches!(term.source, FarkasSource::GoalNegation)));
+    }
+
+    #[test]
+    fn integer_parity_contradiction_has_certificate() {
+        let facts = vec![rel(RelOp::Eq, mul(Term::Nat(2), v("n")), Term::Nat(1))];
+        let goal = Prop {
+            kind: PropKind::False,
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&facts, &goal, None, TypeId(0)));
+        let proofs = farkas_certificates(&facts, &goal, None).expect("integer certificate");
+        assert!(proofs.iter().any(|proof| proof.integer));
+    }
+
+    #[test]
+    fn integer_parity_satisfiable_is_not_proven() {
+        let facts = vec![rel(RelOp::Eq, mul(Term::Nat(2), v("n")), Term::Nat(2))];
+        let goal = Prop {
+            kind: PropKind::False,
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!prove(&facts, &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn disjunctive_case_has_branch_certificates() {
+        let fact = Prop {
+            kind: PropKind::Or(
+                Box::new(rel(RelOp::Le, v("x"), Term::Nat(0))),
+                Box::new(rel(RelOp::Ge, v("x"), Term::Nat(1))),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let goal = Prop {
+            kind: PropKind::Or(
+                Box::new(rel(RelOp::Lt, v("x"), Term::Nat(1))),
+                Box::new(rel(RelOp::Gt, v("x"), Term::Nat(0))),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&[fact.clone()], &goal, None, TypeId(0)));
+        let proofs = farkas_certificates(&[fact], &goal, None).expect("case certificates");
+        assert_eq!(proofs.len(), 2);
+        assert!(proofs.iter().all(|proof| proof
+            .case
+            .as_deref()
+            .is_some_and(|case| case.contains("fact0"))));
     }
 }
