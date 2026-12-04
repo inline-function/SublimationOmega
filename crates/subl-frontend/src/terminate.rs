@@ -178,6 +178,21 @@ impl<'a> Checker<'a> {
                     self.walk(value, smaller, current, params);
                 }
             }
+            ExprKind::ProofIf {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.walk(then_branch, smaller, current, params);
+                if let Some(branch) = else_branch {
+                    self.walk(branch, smaller, current, params);
+                }
+            }
+            ExprKind::ProofWhen { arms, .. } => {
+                for (_, body) in arms {
+                    self.walk(body, smaller, current, params);
+                }
+            }
             ExprKind::With {
                 receiver,
                 body,
@@ -231,6 +246,7 @@ impl<'a> Checker<'a> {
             ExprKind::DictLit { .. }
             | ExprKind::Axiom { .. }
             | ExprKind::Prove { .. }
+            | ExprKind::Assert { .. }
             | ExprKind::FunRef { .. }
             | ExprKind::VarDecl { .. }
             | ExprKind::Str(_)

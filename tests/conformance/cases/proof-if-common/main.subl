@@ -1,0 +1,12 @@
+fun main(): IO[Null] {
+    axiom p
+    if[p] {
+        axiom q
+        ∴ q
+    } else {
+        axiom q
+        ∴ q
+    }
+    ∴ q
+    print("ok")
+}

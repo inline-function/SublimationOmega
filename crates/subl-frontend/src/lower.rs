@@ -45,6 +45,7 @@ struct FunSig {
     id: DefId,
     module: String,
     is_root: bool,
+    is_theorem: bool,
     root_key: String,
     params: Vec<TypeId>,
     ret: TypeId,
@@ -60,6 +61,13 @@ struct DictParamInfo {
     name: String,
     trait_id: DefId,
     type_param: u32,
+}
+
+#[derive(Clone)]
+struct TheoremInfo {
+    name: String,
+    form: Prop,
+    post: Prop,
 }
 
 #[derive(Clone)]
@@ -732,6 +740,7 @@ pub fn lower(
                     id,
                     module: fun.module.clone(),
                     is_root: fun.is_root,
+                    is_theorem: fun.is_theorem,
                     root_key: fun.name.clone(),
                     params,
                     ret,
@@ -746,6 +755,45 @@ pub fn lower(
     }
 
     // ── Pass 5: bodies ──
+    let theorem_forms: Vec<TheoremInfo> = sigs
+        .values()
+        .filter(|sig| sig.is_theorem)
+        .map(|sig| {
+            let span = sig
+                .post
+                .first()
+                .map(|prop| prop.span)
+                .or_else(|| sig.pre.first().map(|prop| prop.span))
+                .unwrap_or_else(|| subl_ir::Span::new(subl_ir::FileId(0), 0, 0));
+            let post = sig.post.first().cloned().unwrap_or(Prop {
+                kind: PropKind::True,
+                span,
+            });
+            let mut form = post.clone();
+            if let Some(pre) = sig.pre.first() {
+                form = Prop {
+                    kind: PropKind::Implies(Box::new(pre.clone()), Box::new(form)),
+                    span,
+                };
+            }
+            for (name, ty) in sig.param_names.iter().zip(sig.params.iter()).rev() {
+                form = Prop {
+                    kind: PropKind::Forall {
+                        name: name.clone(),
+                        ty: *ty,
+                        body: Box::new(form),
+                    },
+                    span,
+                };
+            }
+            TheoremInfo {
+                name: qualified(&sig.module, &sig.root_key),
+                form,
+                post,
+            }
+        })
+        .collect();
+
     let mut entry = None;
     {
         let mut lowerer = Lowerer {
@@ -771,7 +819,9 @@ pub fn lower(
             props: &mut props,
             certificates: &mut certificates,
             facts: Vec::new(),
+            last_facts: Vec::new(),
             global_facts: &global_facts,
+            theorems: &theorem_forms,
             current_module: String::new(),
             module_names: &module_names,
         };
@@ -1019,7 +1069,9 @@ struct Lowerer<'a> {
     props: &'a mut Vec<Prop>,
     certificates: &'a mut Vec<FarkasCertificate>,
     facts: Vec<Prop>,
+    last_facts: Vec<Prop>,
     global_facts: &'a [Prop],
+    theorems: &'a [TheoremInfo],
     current_module: String,
     module_names: &'a BTreeSet<String>,
 }
@@ -1093,7 +1145,9 @@ impl<'a> Lowerer<'a> {
             .map(|prop| self.intern_prop(prop))
             .collect();
 
-        let kind = if fun.name == "main" {
+        let kind = if fun.is_theorem {
+            FunKind::Theorem
+        } else if fun.name == "main" {
             FunKind::Main
         } else {
             FunKind::Normal
@@ -2020,6 +2074,110 @@ impl<'a> Lowerer<'a> {
         id
     }
 
+    fn prop_from_ast(&mut self, ast: &PropAst, span: subl_ir::Span) -> Prop {
+        prop_of_ast(
+            ast,
+            span,
+            self.types,
+            self.type_names,
+            &self.current_module,
+            &self.type_params_map,
+            self.diags,
+        )
+        .unwrap_or(Prop {
+            kind: PropKind::True,
+            span,
+        })
+    }
+
+    fn find_theorem(&self, form: &Prop) -> Option<&TheoremInfo> {
+        self.theorems
+            .iter()
+            .find(|theorem| Self::prop_eq_ignore_span(&theorem.form, form))
+    }
+
+    fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
+        match (&left.kind, &right.kind) {
+            (PropKind::Atom(a), PropKind::Atom(b)) => a == b,
+            (PropKind::True, PropKind::True) | (PropKind::False, PropKind::False) => true,
+            (
+                PropKind::Rel {
+                    op: left_op,
+                    lhs: left_lhs,
+                    rhs: left_rhs,
+                },
+                PropKind::Rel {
+                    op: right_op,
+                    lhs: right_lhs,
+                    rhs: right_rhs,
+                },
+            ) => left_op == right_op && left_lhs == right_lhs && left_rhs == right_rhs,
+            (
+                PropKind::TypeOf {
+                    term: left_term,
+                    ty: left_ty,
+                },
+                PropKind::TypeOf {
+                    term: right_term,
+                    ty: right_ty,
+                },
+            ) => left_term == right_term && left_ty == right_ty,
+            (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
+            | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b)) => {
+                Self::prop_eq_ignore_span(left_a, right_a)
+                    && Self::prop_eq_ignore_span(left_b, right_b)
+            }
+            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+                Self::prop_eq_ignore_span(left_a, right_a)
+                    && Self::prop_eq_ignore_span(left_b, right_b)
+            }
+            (PropKind::Not(left), PropKind::Not(right)) => Self::prop_eq_ignore_span(left, right),
+            (
+                PropKind::Forall {
+                    name: left_name,
+                    ty: left_ty,
+                    body: left_body,
+                },
+                PropKind::Forall {
+                    name: right_name,
+                    ty: right_ty,
+                    body: right_body,
+                },
+            )
+            | (
+                PropKind::Exists {
+                    name: left_name,
+                    ty: left_ty,
+                    body: left_body,
+                },
+                PropKind::Exists {
+                    name: right_name,
+                    ty: right_ty,
+                    body: right_body,
+                },
+            ) => {
+                left_name == right_name
+                    && left_ty == right_ty
+                    && Self::prop_eq_ignore_span(left_body, right_body)
+            }
+            _ => false,
+        }
+    }
+
+    fn common_props(left: &[Prop], right: &[Prop], base: &[Prop]) -> Vec<Prop> {
+        left.iter()
+            .filter(|prop| {
+                !base
+                    .iter()
+                    .any(|base_prop| Self::prop_eq_ignore_span(base_prop, prop))
+                    && right
+                        .iter()
+                        .any(|other| Self::prop_eq_ignore_span(other, prop))
+            })
+            .cloned()
+            .collect()
+    }
+
     fn check_post_body(&mut self, body: &ExprAst, goals: &[Prop]) {
         if goals.is_empty() {
             return;
@@ -2049,6 +2207,7 @@ impl<'a> Lowerer<'a> {
             }
             ExprKindAst::Block(stmts) => {
                 let saved = self.facts.clone();
+                let mut checked_term = false;
                 for (index, stmt) in stmts.iter().enumerate() {
                     match stmt {
                         StmtAst::Axiom { prop, span } => {
@@ -2077,9 +2236,20 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                         StmtAst::Expr(expr) if index + 1 == stmts.len() => {
+                            checked_term = true;
                             self.check_post_body(expr, goals);
                         }
                         _ => {}
+                    }
+                }
+                if !checked_term {
+                    for goal in goals {
+                        if !verify_goal(self.certificates, &self.facts, goal, None, self.nat_ty) {
+                            self.diags.push(
+                                Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
+                                    .with_span(goal.span),
+                            );
+                        }
                     }
                 }
                 self.facts = saved;
@@ -3145,42 +3315,124 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 StmtAst::Prove {
-                    premise,
+                    form,
+                    premises,
                     conclusion,
                     span: prove_span,
                 } => {
-                    let premise_prop = prop_of_ast(
-                        premise,
-                        *prove_span,
-                        self.types,
-                        self.type_names,
-                        &self.current_module,
-                        &self.type_params_map,
-                        self.diags,
-                    )
-                    .unwrap_or(Prop {
-                        kind: PropKind::True,
-                        span: *prove_span,
-                    });
-                    let conclusion_prop = prop_of_ast(
-                        conclusion,
-                        *prove_span,
-                        self.types,
-                        self.type_names,
-                        &self.current_module,
-                        &self.type_params_map,
-                        self.diags,
-                    )
-                    .unwrap_or(Prop {
-                        kind: PropKind::False,
-                        span: *prove_span,
-                    });
+                    let form_prop = form
+                        .as_ref()
+                        .map(|form| self.prop_from_ast(form, *prove_span));
+                    let premise_props: Vec<Prop> = premises
+                        .iter()
+                        .map(|premise| self.prop_from_ast(premise, *prove_span))
+                        .collect();
+                    let conclusion_prop = self.prop_from_ast(conclusion, *prove_span);
 
-                    let mut facts = self.facts.clone();
-                    facts.push(premise_prop.clone());
+                    let mut proven = true;
+                    if let Some(form_prop) = form_prop.clone() {
+                        if let Some(theorem) = self.find_theorem(&form_prop).cloned() {
+                            for premise in &premise_props {
+                                if !verify_goal(
+                                    self.certificates,
+                                    &self.facts,
+                                    premise,
+                                    None,
+                                    self.nat_ty,
+                                ) {
+                                    proven = false;
+                                    self.diags.push(
+                                        Diagnostic::error("E-CANNOT-PROVE", "无法证明定理前提")
+                                            .with_span(*prove_span),
+                                    );
+                                }
+                            }
+                            if !Self::prop_eq_ignore_span(&conclusion_prop, &theorem.post) {
+                                proven = false;
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-THEOREM-CONCLUSION",
+                                        format!("`{}` 的结论不匹配", theorem.name),
+                                    )
+                                    .with_span(*prove_span),
+                                );
+                            }
+                        } else if let PropKind::Implies(required, result) = &form_prop.kind {
+                            let mut facts = self.facts.clone();
+                            facts.extend(premise_props.clone());
+                            if !verify_goal(self.certificates, &facts, required, None, self.nat_ty)
+                            {
+                                proven = false;
+                                self.diags.push(
+                                    Diagnostic::error("E-CANNOT-PROVE", "无法证明形式的前提")
+                                        .with_span(*prove_span),
+                                );
+                            }
+                            if !Self::prop_eq_ignore_span(&conclusion_prop, result) {
+                                proven = false;
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-THEOREM-CONCLUSION",
+                                        "`∴` 后的结论与形式的后件不匹配",
+                                    )
+                                    .with_span(*prove_span),
+                                );
+                            }
+                        } else {
+                            proven = false;
+                            self.diags.push(
+                                Diagnostic::error("E-THEOREM-NOT-FOUND", "找不到匹配的定理形式")
+                                    .with_span(*prove_span),
+                            );
+                        }
+                    } else {
+                        let mut facts = self.facts.clone();
+                        facts.extend(premise_props.clone());
+                        if !verify_goal(
+                            self.certificates,
+                            &facts,
+                            &conclusion_prop,
+                            None,
+                            self.nat_ty,
+                        ) {
+                            proven = false;
+                            self.diags.push(
+                                Diagnostic::error("E-CANNOT-PROVE", "无法证明 `∴` 后的结论")
+                                    .with_span(*prove_span),
+                            );
+                        }
+                    }
+
+                    let form_id = form_prop
+                        .as_ref()
+                        .map(|prop| self.intern_prop(prop.clone()));
+                    let premise_ids: Vec<PropId> = premise_props
+                        .iter()
+                        .map(|prop| self.intern_prop(prop.clone()))
+                        .collect();
+                    let conclusion_id = self.intern_prop(conclusion_prop.clone());
+                    if proven {
+                        self.facts.push(conclusion_prop);
+                    }
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::Prove {
+                            form: form_id,
+                            premises: premise_ids,
+                            conclusion: conclusion_id,
+                            proven,
+                        },
+                        self.null_ty,
+                        *prove_span,
+                    ));
+                }
+                StmtAst::Assert {
+                    conclusion,
+                    span: assert_span,
+                } => {
+                    let conclusion_prop = self.prop_from_ast(conclusion, *assert_span);
                     let proven = verify_goal(
                         self.certificates,
-                        &facts,
+                        &self.facts,
                         &conclusion_prop,
                         None,
                         self.nat_ty,
@@ -3188,26 +3440,130 @@ impl<'a> Lowerer<'a> {
                     if !proven {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明 `∴` 后的结论")
-                                .with_span(*prove_span),
+                                .with_span(*assert_span),
                         );
                     }
-
-                    let premise_id = self.intern_prop(premise_prop);
                     let conclusion_id = self.intern_prop(conclusion_prop.clone());
                     if proven {
                         self.facts.push(conclusion_prop);
                     }
-                    let null = self.types.prim(Prim::Null);
-                    let expr = self.hir.add_expr(
-                        ExprKind::Prove {
-                            premise: premise_id,
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::Assert {
                             conclusion: conclusion_id,
                             proven,
                         },
-                        null,
-                        *prove_span,
-                    );
-                    lowered.push(expr);
+                        self.null_ty,
+                        *assert_span,
+                    ));
+                }
+                StmtAst::IfProof {
+                    cond,
+                    then_block,
+                    else_block,
+                    span: proof_span,
+                } => {
+                    let cond_prop = self.prop_from_ast(cond, *proof_span);
+                    let cond_id = self.intern_prop(cond_prop.clone());
+                    let base = self.facts.clone();
+
+                    self.facts = base.clone();
+                    self.facts.push(cond_prop.clone());
+                    let then_expr = self.lower_block(then_block, *proof_span);
+                    let then_facts = self.last_facts.clone();
+
+                    let (else_expr, else_facts) = if let Some(else_block) = else_block {
+                        self.facts = base.clone();
+                        self.facts.push(Prop {
+                            kind: PropKind::Not(Box::new(cond_prop.clone())),
+                            span: *proof_span,
+                        });
+                        let expr = self.lower_block(else_block, *proof_span);
+                        (Some(expr), self.last_facts.clone())
+                    } else {
+                        self.facts = base.clone();
+                        self.facts.push(Prop {
+                            kind: PropKind::Not(Box::new(cond_prop.clone())),
+                            span: *proof_span,
+                        });
+                        (None, self.facts.clone())
+                    };
+
+                    self.facts = base.clone();
+                    let common = Self::common_props(&then_facts, &else_facts, &base);
+                    if common.is_empty() {
+                        self.diags.push(Diagnostic {
+                            code: "W-NO-COMMON-PROP".to_string(),
+                            severity: subl_ir::Severity::Warning,
+                            message: "非真即假语句没有共同命题".to_string(),
+                            span: Some(*proof_span),
+                            notes: Vec::new(),
+                        });
+                    } else {
+                        self.facts.extend(common.clone());
+                    }
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::ProofIf {
+                            condition: cond_id,
+                            then_branch: then_expr,
+                            else_branch: else_expr,
+                            proven: !common.is_empty(),
+                        },
+                        self.null_ty,
+                        *proof_span,
+                    ));
+                }
+                StmtAst::WhenProof {
+                    scrutinee,
+                    arms,
+                    span: proof_span,
+                } => {
+                    let condition_prop = self.prop_from_ast(scrutinee, *proof_span);
+                    let condition_id = self.intern_prop(condition_prop.clone());
+                    let base = self.facts.clone();
+                    let mut lowered_arms = Vec::new();
+                    let mut common: Option<Vec<Prop>> = None;
+                    for arm in arms {
+                        let arm_prop = self.prop_from_ast(&arm.condition, arm.span);
+                        let arm_id = self.intern_prop(arm_prop.clone());
+                        self.facts = base.clone();
+                        self.facts.push(arm_prop);
+                        let expr = self.lower_block(&arm.body, arm.span);
+                        let arm_facts = self.last_facts.clone();
+                        common = Some(match common {
+                            None => arm_facts
+                                .into_iter()
+                                .filter(|prop| {
+                                    !base
+                                        .iter()
+                                        .any(|base_prop| Self::prop_eq_ignore_span(base_prop, prop))
+                                })
+                                .collect(),
+                            Some(previous) => Self::common_props(&previous, &arm_facts, &base),
+                        });
+                        lowered_arms.push((arm_id, expr));
+                    }
+                    self.facts = base.clone();
+                    let common = common.unwrap_or_default();
+                    if common.is_empty() {
+                        self.diags.push(Diagnostic {
+                            code: "W-NO-COMMON-PROP".to_string(),
+                            severity: subl_ir::Severity::Warning,
+                            message: "分类讨论没有共同命题".to_string(),
+                            span: Some(*proof_span),
+                            notes: Vec::new(),
+                        });
+                    } else {
+                        self.facts.extend(common.clone());
+                    }
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::ProofWhen {
+                            condition: condition_id,
+                            arms: lowered_arms,
+                            proven: !common.is_empty(),
+                        },
+                        self.null_ty,
+                        *proof_span,
+                    ));
                 }
                 StmtAst::Expr(expr) => {
                     let id = self.expr(expr);
@@ -3255,6 +3611,7 @@ impl<'a> Lowerer<'a> {
         };
 
         self.ext_scopes.pop();
+        self.last_facts = self.facts.clone();
         self.locals = saved;
         self.facts = saved_facts;
         self.hir.add_expr(

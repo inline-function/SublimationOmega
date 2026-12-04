@@ -366,17 +366,66 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             writeln!(out, "{pad}axiom {} : {ty}", prop_text(ir, *prop)).unwrap();
         }
         ExprKind::Prove {
-            premise,
+            form,
+            premises,
             conclusion,
+            proven,
+        } => {
+            let form_text = form
+                .map(|form| prop_text(ir, form))
+                .unwrap_or_else(|| "-".to_string());
+            let premise_text = premises
+                .iter()
+                .map(|premise| prop_text(ir, *premise))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                out,
+                "{pad}prove [{form_text}] ({premise_text}) ∴ {} (proven={proven}) : {ty}",
+                prop_text(ir, *conclusion)
+            )
+            .unwrap();
+        }
+        ExprKind::Assert { conclusion, proven } => {
+            writeln!(
+                out,
+                "{pad}assert ∴ {} (proven={proven}) : {ty}",
+                prop_text(ir, *conclusion)
+            )
+            .unwrap();
+        }
+        ExprKind::ProofIf {
+            condition,
+            then_branch,
+            else_branch,
             proven,
         } => {
             writeln!(
                 out,
-                "{pad}prove {} ∴ {} (proven={proven}) : {ty}",
-                prop_text(ir, *premise),
-                prop_text(ir, *conclusion)
+                "{pad}proof-if {} (proven={proven}) : {ty}",
+                prop_text(ir, *condition)
             )
             .unwrap();
+            dump_expr(ir, *then_branch, indent + 2, out);
+            if let Some(else_branch) = else_branch {
+                dump_expr(ir, *else_branch, indent + 2, out);
+            }
+        }
+        ExprKind::ProofWhen {
+            condition,
+            arms,
+            proven,
+        } => {
+            writeln!(
+                out,
+                "{pad}proof-when {} (proven={proven}) : {ty}",
+                prop_text(ir, *condition)
+            )
+            .unwrap();
+            for (arm, body) in arms {
+                writeln!(out, "{pad}  case {}:", prop_text(ir, *arm)).unwrap();
+                dump_expr(ir, *body, indent + 4, out);
+            }
         }
         ExprKind::Var(name) => {
             writeln!(out, "{pad}var {name} : {ty}").unwrap();

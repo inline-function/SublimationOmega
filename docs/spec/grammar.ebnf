@@ -8,6 +8,7 @@ item           = structDecl
                | typeDecl
                | traitDecl
                | funDecl
+               | theoremDecl
                | axiomDecl ;
 
 (* ── declarations ─────────────────────────────────────────────── *)
@@ -74,10 +75,16 @@ arm            = pattern ( "->" expr | ":>" block ) ;
 lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>" ] expr "}" ;
 lambdaParams   = pattern { "," pattern } ;
 block          = "{" { stmt } "}" ;
-stmt           = varExpr | bindVar | expr ;
+stmt           = varExpr | bindVar | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | expr ;
 varExpr        = "var" pattern [ ":" type ] "=" expr ;
 bindVar        = "var" ident [ ":" type ] "<-" expr ;
-proofChain     = "∵" prop "∴" prop ;
+theoremDecl    = "@theorem" "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]
+                 [ ":" type [ "<" prop ">" ] ] ( "=" expr | block ) ;
+axiomStmt      = "axiom" prop ;
+assertStmt     = "∴" prop ;
+proofChain     = "∵" prop { "," prop } "∴" prop ;
+ifProof        = "if" "[" prop "]" block [ "else" block ] ;
+whenProof      = "when" "[" prop "]" "{" { prop "->" block [ ";" ] } "}" ;
 
 (* Pratt / precedence table lives in the type checker chapter.
    Notable operators:  is  ==  !=  <  <=  >  >=  &&  ||  +  -  *  /

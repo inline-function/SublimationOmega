@@ -1,0 +1,15 @@
+fun main(): IO[Null] {
+    axiom p
+    when[p ∨ q] {
+        p -> {
+            axiom r
+            ∴ r
+        }
+        q -> {
+            axiom r
+            ∴ r
+        }
+    }
+    ∴ r
+    print("ok")
+}

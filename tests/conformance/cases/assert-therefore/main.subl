@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    axiom p
+    ∴ p
+    print("ok")
+}

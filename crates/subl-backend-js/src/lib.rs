@@ -3,8 +3,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use subl_ir::{
-    BinOp, Callee, Def, DefId, ExprId, ExprKind, IrFile, MethodResolution, Pattern, StructDef,
-    TraitMember,
+    BinOp, Callee, Def, DefId, ExprId, ExprKind, FunKind, IrFile, MethodResolution, Pattern,
+    StructDef, TraitMember,
 };
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
@@ -1217,6 +1217,9 @@ pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
 
     for def in &ir.hir.defs {
         let Def::Fun(fun) = def;
+        if fun.kind == FunKind::Theorem {
+            continue;
+        }
         let name = ir.symbols.get(fun.id).mangled.clone();
         let params = fun
             .params
@@ -1328,7 +1331,11 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 format!("(() => {{ const self = {receiver}; return {body}; }})()")
             }
         }
-        ExprKind::Axiom { .. } | ExprKind::Prove { .. } => "null".to_string(),
+        ExprKind::Axiom { .. }
+        | ExprKind::Prove { .. }
+        | ExprKind::Assert { .. }
+        | ExprKind::ProofIf { .. }
+        | ExprKind::ProofWhen { .. } => "null".to_string(),
         ExprKind::Var(name) => sanitize(name),
         ExprKind::Call { callee, args } => {
             let args = args

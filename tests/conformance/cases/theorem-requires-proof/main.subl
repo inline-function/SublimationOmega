@@ -1,0 +1,6 @@
+@theorem
+fun bad(n: Int): Null<False> {
+    axiom True
+}
+
+fun main(): IO[Null] = print("x")

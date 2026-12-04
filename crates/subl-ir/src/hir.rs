@@ -108,8 +108,24 @@ pub enum ExprKind {
         prop: PropId,
     },
     Prove {
-        premise: PropId,
+        form: Option<PropId>,
+        premises: Vec<PropId>,
         conclusion: PropId,
+        proven: bool,
+    },
+    Assert {
+        conclusion: PropId,
+        proven: bool,
+    },
+    ProofIf {
+        condition: PropId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+        proven: bool,
+    },
+    ProofWhen {
+        condition: PropId,
+        arms: Vec<(PropId, ExprId)>,
         proven: bool,
     },
     Call {

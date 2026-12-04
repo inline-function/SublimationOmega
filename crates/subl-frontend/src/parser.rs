@@ -70,6 +70,7 @@ pub struct FunSigAst {
 pub struct FunAst {
     pub module: String,
     pub is_root: bool,
+    pub is_theorem: bool,
     /// Set when statement-level recovery skipped part of this function's body.
     pub has_errors: bool,
     pub type_params: Vec<TypeParamAst>,
@@ -214,10 +215,32 @@ pub enum StmtAst {
         span: Span,
     },
     Prove {
-        premise: PropAst,
+        form: Option<PropAst>,
+        premises: Vec<PropAst>,
         conclusion: PropAst,
         span: Span,
     },
+    Assert {
+        conclusion: PropAst,
+        span: Span,
+    },
+    IfProof {
+        cond: PropAst,
+        then_block: Vec<StmtAst>,
+        else_block: Option<Vec<StmtAst>>,
+        span: Span,
+    },
+    WhenProof {
+        scrutinee: PropAst,
+        arms: Vec<ProofArmAst>,
+        span: Span,
+    },
+}
+
+pub struct ProofArmAst {
+    pub condition: PropAst,
+    pub body: Vec<StmtAst>,
+    pub span: Span,
 }
 
 pub struct VarDeclAst {
@@ -403,6 +426,7 @@ impl Parser {
                 self.ast.funs.push(FunAst {
                     module: String::new(),
                     is_root: false,
+                    is_theorem: false,
                     has_errors: !errors.is_empty(),
                     type_params: Vec::new(),
                     receiver: None,
@@ -421,23 +445,25 @@ impl Parser {
             }
 
             let node = if self.at(|kind| matches!(kind, TokenKind::Fun)) {
-                self.parse_fun_decl(false).map(|(node, fun)| {
+                self.parse_fun_decl(false, false).map(|(node, fun)| {
                     self.ast.funs.push(fun);
                     node
                 })
             } else if self.at(|kind| matches!(kind, TokenKind::At)) {
                 self.pos += 1;
-                if !self.expect(
-                    |kind| matches!(kind, TokenKind::Root),
-                    "E-PARSE-EXPECTED-ROOT",
-                    "`@` 后只支持 `root`",
-                ) {
-                    None
-                } else {
-                    self.parse_fun_decl(true).map(|(node, fun)| {
+                if self.eat(|kind| matches!(kind, TokenKind::Root)) {
+                    self.parse_fun_decl(true, false).map(|(node, fun)| {
                         self.ast.funs.push(fun);
                         node
                     })
+                } else if self.eat(|kind| matches!(kind, TokenKind::Theorem)) {
+                    self.parse_fun_decl(false, true).map(|(node, fun)| {
+                        self.ast.funs.push(fun);
+                        node
+                    })
+                } else {
+                    self.error("E-PARSE-EXPECTED-ROOT", "`@` 后只支持 `root` 或 `theorem`");
+                    None
                 }
             } else if self.at(|kind| matches!(kind, TokenKind::Struct)) {
                 self.parse_struct()
@@ -699,7 +725,7 @@ impl Parser {
         Some(members)
     }
 
-    fn parse_fun_decl(&mut self, is_root: bool) -> Option<(NodeId, FunAst)> {
+    fn parse_fun_decl(&mut self, is_root: bool, is_theorem: bool) -> Option<(NodeId, FunAst)> {
         let start = self.pos;
         if !self.eat(|kind| matches!(kind, TokenKind::Fun)) {
             self.error("E-PARSE-EXPECTED-FUN", "期望 `fun`");
@@ -803,6 +829,7 @@ impl Parser {
             FunAst {
                 module: String::new(),
                 is_root,
+                is_theorem,
                 has_errors,
                 type_params,
                 receiver,
@@ -2328,7 +2355,7 @@ impl Parser {
             return Some(StmtAst::Var(self.parse_var()?));
         }
         if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
-            let (_, fun) = self.parse_fun_decl(false)?;
+            let (_, fun) = self.parse_fun_decl(false, false)?;
             return Some(StmtAst::Fun(fun));
         }
         if self.at_raw(|kind| matches!(kind, TokenKind::Axiom)) {
@@ -2338,10 +2365,38 @@ impl Parser {
             let span = self.span_range(start, self.pos);
             return Some(StmtAst::Axiom { prop, span });
         }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Therefore)) {
+            let start = self.pos;
+            self.pos += 1;
+            let conclusion = self.parse_prop()?;
+            let span = self.span_range(start, self.pos);
+            return Some(StmtAst::Assert { conclusion, span });
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::If)) && self.bracket_statement_ahead() {
+            return self.parse_if_proof();
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::When)) && self.bracket_statement_ahead() {
+            return self.parse_when_proof();
+        }
         if self.at_raw(|kind| matches!(kind, TokenKind::Because)) {
             let start = self.pos;
             self.pos += 1;
-            let premise = self.parse_prop()?;
+            let first = self.parse_prop()?;
+            let (form, premises) = if self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                let mut premises = Vec::new();
+                self.skip_newlines();
+                while !self.at(|kind| matches!(kind, TokenKind::Therefore)) {
+                    premises.push(self.parse_prop()?);
+                    if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                        break;
+                    }
+                    self.skip_newlines();
+                }
+                (Some(first), premises)
+            } else {
+                (None, vec![first])
+            };
+            self.skip_newlines();
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Therefore),
                 "E-PARSE-EXPECTED-THEREFORE",
@@ -2352,12 +2407,141 @@ impl Parser {
             let conclusion = self.parse_prop()?;
             let span = self.span_range(start, self.pos);
             return Some(StmtAst::Prove {
-                premise,
+                form,
+                premises,
                 conclusion,
                 span,
             });
         }
         Some(StmtAst::Expr(self.parse_expr()?.ast))
+    }
+
+    fn bracket_statement_ahead(&mut self) -> bool {
+        let save = self.pos;
+        self.pos += 1;
+        self.skip_trivia();
+        let result = self.at_raw(|kind| matches!(kind, TokenKind::LBracket));
+        self.pos = save;
+        result
+    }
+
+    fn parse_proof_block(&mut self) -> Option<Vec<StmtAst>> {
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LBrace),
+            "E-PARSE-EXPECTED-LBRACE",
+            "证明分支后期望 `{`",
+        ) {
+            return None;
+        }
+        let mut errors = Vec::new();
+        let stmts = self.in_block_scope(|parser| parser.parse_statements(&mut errors))?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBrace),
+            "E-PARSE-EXPECTED-RBRACE",
+            "证明分支后期望 `}`",
+        ) {
+            return None;
+        }
+        Some(stmts)
+    }
+
+    fn parse_if_proof(&mut self) -> Option<StmtAst> {
+        let start = self.pos;
+        self.pos += 1;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LBracket),
+            "E-PARSE-EXPECTED-LBRACKET",
+            "`if` 证明语句后期望 `[`",
+        ) {
+            return None;
+        }
+        let cond = self.parse_prop()?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBracket),
+            "E-PARSE-EXPECTED-RBRACKET",
+            "`if[...]` 条件后期望 `]`",
+        ) {
+            return None;
+        }
+        let then_block = self.parse_proof_block()?;
+        let else_block = if self.eat(|kind| matches!(kind, TokenKind::Else)) {
+            Some(self.parse_proof_block()?)
+        } else {
+            None
+        };
+        let span = self.span_range(start, self.pos);
+        Some(StmtAst::IfProof {
+            cond,
+            then_block,
+            else_block,
+            span,
+        })
+    }
+
+    fn parse_when_proof(&mut self) -> Option<StmtAst> {
+        let start = self.pos;
+        self.pos += 1;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LBracket),
+            "E-PARSE-EXPECTED-LBRACKET",
+            "`when` 证明语句后期望 `[`",
+        ) {
+            return None;
+        }
+        let scrutinee = self.parse_prop()?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBracket),
+            "E-PARSE-EXPECTED-RBRACKET",
+            "`when[...]` 命题后期望 `]`",
+        ) {
+            return None;
+        }
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LBrace),
+            "E-PARSE-EXPECTED-LBRACE",
+            "`when[...]` 后期望 `{`",
+        ) {
+            return None;
+        }
+        let mut arms = Vec::new();
+        loop {
+            self.skip_trivia();
+            while self.eat_separator() {
+                self.skip_trivia();
+            }
+            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) || self.at_eof() {
+                break;
+            }
+            let arm_start = self.pos;
+            let condition = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Arrow),
+                "E-PARSE-EXPECTED-ARROW",
+                "分类讨论分支后期望 `->`",
+            ) {
+                return None;
+            }
+            let body = self.parse_proof_block()?;
+            let span = self.span_range(arm_start, self.pos);
+            arms.push(ProofArmAst {
+                condition,
+                body,
+                span,
+            });
+        }
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBrace),
+            "E-PARSE-EXPECTED-RBRACE",
+            "`when[...]` 后期望 `}`",
+        ) {
+            return None;
+        }
+        let span = self.span_range(start, self.pos);
+        Some(StmtAst::WhenProof {
+            scrutinee,
+            arms,
+            span,
+        })
     }
 
     /// Recover to the next statement boundary inside a block. Returns the end
@@ -2663,6 +2847,17 @@ impl Parser {
             match &token.kind {
                 TokenKind::Whitespace | TokenKind::Comment => self.pos += 1,
                 TokenKind::Newline if self.nesting > 0 || self.in_block == 0 => {
+                    self.pos += 1;
+                }
+                _ => break,
+            }
+        }
+    }
+
+    fn skip_newlines(&mut self) {
+        while let Some(token) = self.tokens.get(self.pos) {
+            match &token.kind {
+                TokenKind::Whitespace | TokenKind::Comment | TokenKind::Newline => {
                     self.pos += 1;
                 }
                 _ => break,
