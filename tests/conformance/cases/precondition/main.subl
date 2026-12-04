@@ -1,0 +1,8 @@
+fun safeDiv(a: Nat, b: Nat)<b ≠ 0>: Nat = a / b
+
+fun main(): IO[Null] {
+    var x = 10
+    var y = 2
+    axiom y ≠ 0
+    print(toStr(safeDiv(x, y)))
+}

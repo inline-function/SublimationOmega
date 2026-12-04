@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use crate::{
-    Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, Span, SymbolTable, Type,
-    TypeId, TypeTable,
+    Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, PropId, PropKind, RelOp,
+    Span, SymbolTable, Term, Type, TypeId, TypeTable,
 };
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
@@ -89,6 +89,18 @@ pub fn dump(ir: &IrFile) -> String {
     }
 
     writeln!(out).unwrap();
+    writeln!(out, "props:").unwrap();
+    for (index, prop) in ir.proofs.props.iter().enumerate() {
+        writeln!(
+            out,
+            "  [{index}] {} @ {}",
+            prop_text(ir, PropId(index as u32)),
+            fmt_span(prop.span)
+        )
+        .unwrap();
+    }
+
+    writeln!(out).unwrap();
     writeln!(out, "symbols:").unwrap();
     for def in &ir.symbols.defs {
         writeln!(
@@ -137,9 +149,21 @@ pub fn dump(ir: &IrFile) -> String {
                         .join(", ");
                     format!("[{names}]")
                 };
+                let pre = fun
+                    .pre
+                    .iter()
+                    .map(|id| prop_text(ir, *id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let post = fun
+                    .post
+                    .iter()
+                    .map(|id| prop_text(ir, *id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 writeln!(
                     out,
-                    "  [{index}] fun {}{type_params}({params}) ({:?}) : {ret} @ {}",
+                    "  [{index}] fun {}{type_params}({params}) ({:?}) : {ret} pre=[{pre}] post=[{post}] @ {}",
                     fun.name,
                     fun.kind,
                     fmt_span(fun.span)
@@ -233,6 +257,22 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             .unwrap();
             dump_expr(ir, *receiver, indent + 2, out);
             dump_expr(ir, *body, indent + 2, out);
+        }
+        ExprKind::Axiom { prop } => {
+            writeln!(out, "{pad}axiom {} : {ty}", prop_text(ir, *prop)).unwrap();
+        }
+        ExprKind::Prove {
+            premise,
+            conclusion,
+            proven,
+        } => {
+            writeln!(
+                out,
+                "{pad}prove {} ∴ {} (proven={proven}) : {ty}",
+                prop_text(ir, *premise),
+                prop_text(ir, *conclusion)
+            )
+            .unwrap();
         }
         ExprKind::Var(name) => {
             writeln!(out, "{pad}var {name} : {ty}").unwrap();
@@ -365,6 +405,66 @@ fn callee_name(callee: &Callee, symbols: &SymbolTable) -> String {
     match callee {
         Callee::Builtin(name) => format!("builtin:{name}"),
         Callee::Def(id) => format!("def:{}", symbols.get(*id).name),
+    }
+}
+
+pub fn prop_text(ir: &IrFile, id: PropId) -> String {
+    let Some(prop) = ir.proofs.props.get(id.index()) else {
+        return "<?>".to_string();
+    };
+    prop_kind_text(ir, prop)
+}
+
+fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
+    match &prop.kind {
+        PropKind::Atom(name) => name.clone(),
+        PropKind::True => "⊤".to_string(),
+        PropKind::False => "⊥".to_string(),
+        PropKind::Rel { op, lhs, rhs } => {
+            format!("{} {} {}", term_text(lhs), rel_text(*op), term_text(rhs))
+        }
+        PropKind::TypeOf { term, ty } => format!(
+            "{} : {}",
+            term_text(term),
+            type_name(&ir.types, &ir.symbols, *ty)
+        ),
+        PropKind::And(lhs, rhs) => {
+            format!("{} ∧ {}", prop_kind_text(ir, lhs), prop_kind_text(ir, rhs))
+        }
+        PropKind::Or(lhs, rhs) => {
+            format!("{} ∨ {}", prop_kind_text(ir, lhs), prop_kind_text(ir, rhs))
+        }
+        PropKind::Implies(premise, conclusion) => {
+            format!(
+                "{} → {}",
+                prop_kind_text(ir, premise),
+                prop_kind_text(ir, conclusion)
+            )
+        }
+        PropKind::Not(inner) => format!("¬{}", prop_kind_text(ir, inner)),
+    }
+}
+
+fn rel_text(op: RelOp) -> &'static str {
+    match op {
+        RelOp::Eq => "=",
+        RelOp::Ne => "≠",
+        RelOp::Lt => "<",
+        RelOp::Le => "≤",
+        RelOp::Gt => ">",
+        RelOp::Ge => "≥",
+    }
+}
+
+pub fn term_text(term: &Term) -> String {
+    match term {
+        Term::Nat(value) => value.to_string(),
+        Term::Var(name) => name.clone(),
+        Term::SelfValue => "$".to_string(),
+        Term::Add(lhs, rhs) => format!("({} + {})", term_text(lhs), term_text(rhs)),
+        Term::Sub(lhs, rhs) => format!("({} - {})", term_text(lhs), term_text(rhs)),
+        Term::Mul(lhs, rhs) => format!("({} * {})", term_text(lhs), term_text(rhs)),
+        Term::Div(lhs, rhs) => format!("({} / {})", term_text(lhs), term_text(rhs)),
     }
 }
 

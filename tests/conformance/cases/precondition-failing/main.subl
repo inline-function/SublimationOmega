@@ -1,0 +1,5 @@
+fun safeDiv(a: Nat, b: Nat)<b ≠ 0>: Nat = a / b
+
+fun call(b: Nat): Nat = safeDiv(10, b)
+
+fun main(): IO[Null] = print(toStr(call(2)))

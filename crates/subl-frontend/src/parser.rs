@@ -1,6 +1,6 @@
 use subl_ir::{
-    BinOp, CstNode, Diagnostic, Element, FileId, NodeId, Prim, Span, SyntaxKind, Token, TokenId,
-    TokenKind,
+    BinOp, CstNode, Diagnostic, Element, FileId, NodeId, Prim, RelOp, Span, SyntaxKind, Token,
+    TokenId, TokenKind,
 };
 
 /// Frontend AST. Declarations are kept separately; resolution happens in
@@ -48,6 +48,8 @@ pub struct FunAst {
     pub name: String,
     pub params: Vec<ParamAst>,
     pub ret: TypeAst,
+    pub pre: Option<PropAst>,
+    pub post: Option<PropAst>,
     pub body: ExprAst,
     pub span: Span,
 }
@@ -77,6 +79,25 @@ pub enum TypeKindAst {
     },
 }
 
+pub enum PropAst {
+    Atom(String),
+    True,
+    False,
+    Rel {
+        op: RelOp,
+        lhs: ExprAst,
+        rhs: ExprAst,
+    },
+    TypeOf {
+        expr: ExprAst,
+        ty: TypeAst,
+    },
+    And(Box<PropAst>, Box<PropAst>),
+    Or(Box<PropAst>, Box<PropAst>),
+    Implies(Box<PropAst>, Box<PropAst>),
+    Not(Box<PropAst>),
+}
+
 pub struct ExprAst {
     pub kind: ExprKindAst,
     pub span: Span,
@@ -86,6 +107,7 @@ pub enum ExprKindAst {
     Str(String),
     Nat(u64),
     Bool(bool),
+    Dollar,
     Var(String),
     Call {
         callee: String,
@@ -127,10 +149,20 @@ pub enum ExprKindAst {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum StmtAst {
     Var(VarDeclAst),
     Expr(ExprAst),
     Fun(FunAst),
+    Axiom {
+        prop: PropAst,
+        span: Span,
+    },
+    Prove {
+        premise: PropAst,
+        conclusion: PropAst,
+        span: Span,
+    },
 }
 
 pub struct VarDeclAst {
@@ -463,6 +495,20 @@ impl Parser {
 
         let params = self.parse_params()?;
 
+        let pre = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            let prop = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Gt),
+                "E-PARSE-EXPECTED-GT",
+                "前件后期望 `>`",
+            ) {
+                return None;
+            }
+            Some(prop)
+        } else {
+            None
+        };
+
         if !self.expect(
             |kind| matches!(kind, TokenKind::Colon),
             "E-PARSE-EXPECTED-COLON",
@@ -471,6 +517,20 @@ impl Parser {
             return None;
         }
         let ret = self.parse_type()?;
+
+        let post = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            let prop = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Gt),
+                "E-PARSE-EXPECTED-GT",
+                "后件后期望 `>`",
+            ) {
+                return None;
+            }
+            Some(prop)
+        } else {
+            None
+        };
 
         let body = if self.eat(|kind| matches!(kind, TokenKind::Eq))
             || self.at(|kind| matches!(kind, TokenKind::LBrace))
@@ -494,6 +554,8 @@ impl Parser {
                 name,
                 params,
                 ret,
+                pre,
+                post,
                 body: body.ast,
                 span,
             },
@@ -884,6 +946,20 @@ impl Parser {
                 Some(ExprNode {
                     ast: ExprAst {
                         kind: ExprKindAst::Bool(value),
+                        span,
+                    },
+                    node,
+                    start,
+                    end: self.pos,
+                })
+            }
+            TokenKind::Dollar => {
+                self.pos += 1;
+                let span = token.span;
+                let node = self.add_expr_node(start, self.pos, SyntaxKind::Expr);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Dollar,
                         span,
                     },
                     node,
@@ -1416,6 +1492,190 @@ impl Parser {
         index
     }
 
+    fn parse_prop(&mut self) -> Option<PropAst> {
+        self.parse_prop_implies()
+    }
+
+    fn parse_prop_implies(&mut self) -> Option<PropAst> {
+        let lhs = self.parse_prop_or()?;
+        if self.eat(|kind| matches!(kind, TokenKind::Implies)) {
+            let rhs = self.parse_prop_implies()?;
+            Some(PropAst::Implies(Box::new(lhs), Box::new(rhs)))
+        } else {
+            Some(lhs)
+        }
+    }
+
+    fn parse_prop_or(&mut self) -> Option<PropAst> {
+        let mut lhs = self.parse_prop_and()?;
+        while self.eat(|kind| matches!(kind, TokenKind::Or)) {
+            let rhs = self.parse_prop_and()?;
+            lhs = PropAst::Or(Box::new(lhs), Box::new(rhs));
+        }
+        Some(lhs)
+    }
+
+    fn parse_prop_and(&mut self) -> Option<PropAst> {
+        let mut lhs = self.parse_prop_not()?;
+        while self.eat(|kind| matches!(kind, TokenKind::And)) {
+            let rhs = self.parse_prop_not()?;
+            lhs = PropAst::And(Box::new(lhs), Box::new(rhs));
+        }
+        Some(lhs)
+    }
+
+    fn parse_prop_not(&mut self) -> Option<PropAst> {
+        if self.eat(|kind| matches!(kind, TokenKind::Not)) {
+            let inner = self.parse_prop_not()?;
+            Some(PropAst::Not(Box::new(inner)))
+        } else {
+            self.parse_prop_atom()
+        }
+    }
+
+    fn parse_prop_atom(&mut self) -> Option<PropAst> {
+        if self.eat(|kind| matches!(kind, TokenKind::True)) {
+            return Some(PropAst::True);
+        }
+        if self.eat(|kind| matches!(kind, TokenKind::False)) {
+            return Some(PropAst::False);
+        }
+
+        let lhs = self.parse_prop_expr()?;
+        if let Some(op) = self.eat_relation() {
+            let rhs = self.parse_prop_expr()?;
+            return Some(PropAst::Rel { op, lhs, rhs });
+        }
+        if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+            let ty = self.parse_type()?;
+            return Some(PropAst::TypeOf { expr: lhs, ty });
+        }
+
+        if let ExprKindAst::Var(name) = lhs.kind {
+            return Some(PropAst::Atom(name));
+        }
+
+        self.error("E-PARSE-EXPECTED-PROP", "期望命题");
+        None
+    }
+
+    fn eat_relation(&mut self) -> Option<RelOp> {
+        if self.eat(|kind| matches!(kind, TokenKind::Eq)) {
+            Some(RelOp::Eq)
+        } else if self.eat(|kind| matches!(kind, TokenKind::NotEq)) {
+            Some(RelOp::Ne)
+        } else if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+            Some(RelOp::Lt)
+        } else if self.eat(|kind| matches!(kind, TokenKind::Le)) {
+            Some(RelOp::Le)
+        } else if self.eat(|kind| matches!(kind, TokenKind::Ge)) {
+            Some(RelOp::Ge)
+        } else {
+            None
+        }
+    }
+
+    fn parse_prop_expr(&mut self) -> Option<ExprAst> {
+        self.parse_prop_add()
+    }
+
+    fn parse_prop_add(&mut self) -> Option<ExprAst> {
+        let mut lhs = self.parse_prop_mul()?;
+        loop {
+            let op = if self.eat(|kind| matches!(kind, TokenKind::Plus)) {
+                Some(BinOp::Add)
+            } else if self.eat(|kind| matches!(kind, TokenKind::Minus)) {
+                Some(BinOp::Sub)
+            } else {
+                None
+            };
+            let Some(op) = op else {
+                break;
+            };
+            let rhs = self.parse_prop_mul()?;
+            lhs = self.make_binop(op, lhs, rhs);
+        }
+        Some(lhs)
+    }
+
+    fn parse_prop_mul(&mut self) -> Option<ExprAst> {
+        let mut lhs = self.parse_prop_primary()?;
+        loop {
+            let op = if self.eat(|kind| matches!(kind, TokenKind::Star)) {
+                Some(BinOp::Mul)
+            } else if self.eat(|kind| matches!(kind, TokenKind::Slash)) {
+                Some(BinOp::Div)
+            } else {
+                None
+            };
+            let Some(op) = op else {
+                break;
+            };
+            let rhs = self.parse_prop_primary()?;
+            lhs = self.make_binop(op, lhs, rhs);
+        }
+        Some(lhs)
+    }
+
+    fn parse_prop_primary(&mut self) -> Option<ExprAst> {
+        self.skip_trivia();
+        let token = self.tokens.get(self.pos)?.clone();
+        match token.kind {
+            TokenKind::Nat(value) => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Nat(value),
+                    span: token.span,
+                })
+            }
+            TokenKind::Ident(name) => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Var(name),
+                    span: token.span,
+                })
+            }
+            TokenKind::Dollar => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Dollar,
+                    span: token.span,
+                })
+            }
+            TokenKind::LParen => {
+                self.pos += 1;
+                let inner = self.parse_prop_expr()?;
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::RParen),
+                    "E-PARSE-EXPECTED-RPAREN",
+                    "命题表达式后期望 `)`",
+                ) {
+                    return None;
+                }
+                Some(inner)
+            }
+            _ => {
+                self.diags.push(
+                    Diagnostic::error("E-PARSE-EXPECTED-PROP-EXPR", "期望命题表达式")
+                        .with_span(token.span),
+                );
+                None
+            }
+        }
+    }
+
+    fn make_binop(&self, op: BinOp, lhs: ExprAst, rhs: ExprAst) -> ExprAst {
+        let span = lhs.span.merge(rhs.span);
+        ExprAst {
+            kind: ExprKindAst::BinOp {
+                op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+            span,
+        }
+    }
+
     fn parse_block(&mut self) -> Option<ExprNode> {
         let start = self.pos;
         self.pos += 1; // `{`
@@ -1461,6 +1721,30 @@ impl Parser {
             } else if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
                 let (_, fun) = self.parse_fun_decl()?;
                 stmts.push(StmtAst::Fun(fun));
+            } else if self.at_raw(|kind| matches!(kind, TokenKind::Axiom)) {
+                let start = self.pos;
+                self.pos += 1;
+                let prop = self.parse_prop()?;
+                let span = self.span_range(start, self.pos);
+                stmts.push(StmtAst::Axiom { prop, span });
+            } else if self.at_raw(|kind| matches!(kind, TokenKind::Because)) {
+                let start = self.pos;
+                self.pos += 1;
+                let premise = self.parse_prop()?;
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::Therefore),
+                    "E-PARSE-EXPECTED-THEREFORE",
+                    "`∵` 后需要 `∴`",
+                ) {
+                    return None;
+                }
+                let conclusion = self.parse_prop()?;
+                let span = self.span_range(start, self.pos);
+                stmts.push(StmtAst::Prove {
+                    premise,
+                    conclusion,
+                    span,
+                });
             } else {
                 stmts.push(StmtAst::Expr(self.parse_expr()?.ast));
             }

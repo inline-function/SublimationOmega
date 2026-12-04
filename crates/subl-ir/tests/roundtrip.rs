@@ -34,6 +34,8 @@ fn sample() -> IrFile {
         span: Span::new(file, 0, 28),
         kind: FunKind::Main,
         type_params: Vec::new(),
+        pre: Vec::new(),
+        post: Vec::new(),
     }));
 
     let mut header = Header::new();

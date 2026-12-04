@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{DefId, ExprId, Span, TypeId};
+use crate::{DefId, ExprId, PropId, Span, TypeId};
 
 /// Resolved, typed, still sugar-preserving high-level IR.
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -44,6 +44,8 @@ pub struct FunDef {
     pub span: Span,
     pub kind: FunKind,
     pub type_params: Vec<TypeParamDef>,
+    pub pre: Vec<PropId>,
+    pub post: Vec<PropId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -91,6 +93,14 @@ pub enum ExprKind {
         receiver: ExprId,
         body: ExprId,
         returns_receiver: bool,
+    },
+    Axiom {
+        prop: PropId,
+    },
+    Prove {
+        premise: PropId,
+        conclusion: PropId,
+        proven: bool,
     },
     Call {
         callee: Callee,

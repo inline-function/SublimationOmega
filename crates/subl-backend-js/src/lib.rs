@@ -132,6 +132,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 format!("(() => {{ const self = {receiver}; return {body}; }})()")
             }
         }
+        ExprKind::Axiom { .. } | ExprKind::Prove { .. } => "null".to_string(),
         ExprKind::Var(name) => sanitize(name),
         ExprKind::Call { callee, args } => {
             let args = args

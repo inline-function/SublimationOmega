@@ -1,13 +1,54 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Span;
+use crate::{PropId, Span, TypeId};
 
 /// Proof-relevant data. The JavaScript backend never reads this section; it is
 /// kept for tooling, diagnostics and future proof terms.
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Proofs {
+    pub props: Vec<Prop>,
     pub facts: Vec<Fact>,
     pub obligations: Vec<Obligation>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Prop {
+    pub kind: PropKind,
+    pub span: Span,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum PropKind {
+    Atom(String),
+    True,
+    False,
+    Rel { op: RelOp, lhs: Term, rhs: Term },
+    TypeOf { term: Term, ty: TypeId },
+    And(Box<Prop>, Box<Prop>),
+    Or(Box<Prop>, Box<Prop>),
+    Implies(Box<Prop>, Box<Prop>),
+    Not(Box<Prop>),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Term {
+    Nat(u64),
+    Var(String),
+    SelfValue,
+    Add(Box<Term>, Box<Term>),
+    Sub(Box<Term>, Box<Term>),
+    Mul(Box<Term>, Box<Term>),
+    Div(Box<Term>, Box<Term>),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -21,4 +62,12 @@ pub struct Obligation {
     pub text: String,
     pub span: Span,
     pub proven: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProofRecord {
+    pub premise: PropId,
+    pub conclusion: PropId,
+    pub proven: bool,
+    pub span: Span,
 }

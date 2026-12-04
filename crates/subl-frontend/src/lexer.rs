@@ -231,6 +231,7 @@ impl<'a> Lexer<'a> {
             ',' => TokenKind::Comma,
             '.' => TokenKind::Dot,
             '@' => TokenKind::At,
+            '$' => TokenKind::Dollar,
             ';' => TokenKind::Semi,
             '_' => TokenKind::Underscore,
             '+' => TokenKind::Plus,

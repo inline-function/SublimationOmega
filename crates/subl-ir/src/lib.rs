@@ -25,7 +25,7 @@ pub use hir::{
 };
 pub use ids::*;
 pub use modules::{Module, Modules, Mount};
-pub use proof::{Fact, Obligation, Proofs};
+pub use proof::{Fact, Obligation, ProofRecord, Proofs, Prop, PropKind, RelOp, Term};
 pub use resolutions::{DictUse, Resolutions, Witness};
 pub use scopes::{Scope, Scopes};
 pub use sources::{SourceFile, Sources};

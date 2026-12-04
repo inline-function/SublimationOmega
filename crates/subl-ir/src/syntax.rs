@@ -50,6 +50,7 @@ pub enum TokenKind {
     Comma,
     Dot,
     At,
+    Dollar,
     Semi,
     Underscore,
 

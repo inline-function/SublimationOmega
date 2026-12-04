@@ -1,0 +1,5 @@
+fun abs(n: Int): Int <$ ≥ 0> = if (n < 0) 0 - n else n
+
+fun needNat(n: Nat): Nat = n
+
+fun main(): IO[Null] = print(toStr(needNat(abs(0 - 5))))

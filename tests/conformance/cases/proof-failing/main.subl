@@ -1,0 +1,6 @@
+fun f(): Null {
+    axiom p
+    ∵ p ∴ q
+}
+
+fun main(): IO[Null] = print("x")

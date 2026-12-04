@@ -29,3 +29,4 @@ define_id!(ModuleId);
 define_id!(ScopeId);
 define_id!(WitnessId);
 define_id!(ProofId);
+define_id!(PropId);
