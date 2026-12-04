@@ -1285,9 +1285,11 @@ impl<'a> Lowerer<'a> {
                 method,
                 args,
             } => self.lower_method_call(receiver, method, args, ast.span),
-            ExprKindAst::Lambda { params, body } => {
-                self.lower_lambda(params, body, ast.span, expected)
-            }
+            ExprKindAst::Lambda {
+                type_params,
+                params,
+                body,
+            } => self.lower_lambda(type_params, params, body, ast.span, expected),
             ExprKindAst::With {
                 receiver,
                 body,
@@ -2814,11 +2816,27 @@ impl<'a> Lowerer<'a> {
 
     fn lower_lambda(
         &mut self,
+        type_params: &[crate::parser::TypeParamAst],
         params: &[ParamAst],
         body: &ExprAst,
         span: subl_ir::Span,
         expected: Option<TypeId>,
     ) -> ExprId {
+        let base = self
+            .type_params_map
+            .values()
+            .map(|(index, _)| *index + 1)
+            .max()
+            .unwrap_or(0);
+        let mut lambda_params_map = self.type_params_map.clone();
+        let mut bound_params = Vec::new();
+        for (offset, param) in type_params.iter().enumerate() {
+            let index = base + offset as u32;
+            lambda_params_map.insert(param.name.clone(), (index, param.kind));
+            bound_params.push((index, param.kind));
+        }
+        let saved_type_params_map = std::mem::replace(&mut self.type_params_map, lambda_params_map);
+
         let expected_params = expected.and_then(|ty| match self.types.get(ty).clone() {
             Type::Fun { params, .. } => Some(params),
             _ => None,
@@ -2883,12 +2901,21 @@ impl<'a> Lowerer<'a> {
             params: lowered.iter().map(|param| param.ty).collect(),
             ret,
         });
+        let ty = if bound_params.is_empty() {
+            fun_ty
+        } else {
+            self.types.intern(Type::Forall {
+                params: bound_params,
+                body: fun_ty,
+            })
+        };
+        self.type_params_map = saved_type_params_map;
         self.hir.add_expr(
             ExprKind::Lambda {
                 params: lowered,
                 body: body_id,
             },
-            fun_ty,
+            ty,
             span,
         )
     }

@@ -192,6 +192,7 @@ pub enum ExprKindAst {
         args: Vec<ExprAst>,
     },
     Lambda {
+        type_params: Vec<TypeParamAst>,
         params: Vec<ParamAst>,
         body: Box<ExprAst>,
     },
@@ -1811,6 +1812,11 @@ impl Parser {
         let start = self.pos;
         self.pos += 1; // `{`
 
+        let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.in_nesting(|parser| parser.parse_type_params())?
+        } else {
+            Vec::new()
+        };
         if !self.expect(
             |kind| matches!(kind, TokenKind::LParen),
             "E-PARSE-EXPECTED-LPAREN",
@@ -1841,6 +1847,7 @@ impl Parser {
         Some(ExprNode {
             ast: ExprAst {
                 kind: ExprKindAst::Lambda {
+                    type_params,
                     params,
                     body: Box::new(body.ast),
                 },
@@ -1908,6 +1915,28 @@ impl Parser {
 
         let mut index = self.pos + 1;
         index = self.skip_trivia_from(index);
+        if matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::LBracket)
+        ) {
+            let mut depth = 0usize;
+            while let Some(token) = self.tokens.get(index) {
+                match token.kind {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => {
+                        depth -= 1;
+                        if depth == 0 {
+                            index += 1;
+                            break;
+                        }
+                    }
+                    TokenKind::Eof => return false,
+                    _ => {}
+                }
+                index += 1;
+            }
+            index = self.skip_trivia_from(index);
+        }
         if !matches!(
             self.tokens.get(index).map(|token| &token.kind),
             Some(TokenKind::LParen)
