@@ -81,13 +81,17 @@
 ## M3 证明 / refinement / 停机
 
 - [x] 命题语法：`axiom`、`∵∴`、前后件、`$`
-- [x] 逻辑项与单变量线性算术证明器
+- [x] 逻辑项与线性算术证明器
+- [x] 多变量线性算术（Fourier–Motzkin 消元）
+- [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
+- [x] forall 目标直接证明、forall 事实实例化
+- [x] exists 目标的有界 witness 搜索、exists 事实 skolem 化
+- [x] Nat 归纳法（base + step，自动尝试）
 - [x] 前件检查（调用点代入实参）
 - [x] 后件检查（`if` 分支事实 + `$ = 表达式`）
 - [x] 后件驱动的 Int → Nat 收窄
 - [x] 结构递归停机检查（Nat 前驱 / 构造子字段）
 - [x] 互递归拒绝（`E-MUTUAL-RECURSION`）
-- [ ] 归纳法与多变量线性算术
 - [ ] 流敏感收窄（`when`/`is`）
 - [ ] 互递归 size-change 分析
 

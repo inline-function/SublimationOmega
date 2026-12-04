@@ -22,12 +22,29 @@ pub enum PropKind {
     Atom(String),
     True,
     False,
-    Rel { op: RelOp, lhs: Term, rhs: Term },
-    TypeOf { term: Term, ty: TypeId },
+    Rel {
+        op: RelOp,
+        lhs: Term,
+        rhs: Term,
+    },
+    TypeOf {
+        term: Term,
+        ty: TypeId,
+    },
     And(Box<Prop>, Box<Prop>),
     Or(Box<Prop>, Box<Prop>),
     Implies(Box<Prop>, Box<Prop>),
     Not(Box<Prop>),
+    Forall {
+        name: String,
+        ty: TypeId,
+        body: Box<Prop>,
+    },
+    Exists {
+        name: String,
+        ty: TypeId,
+        body: Box<Prop>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

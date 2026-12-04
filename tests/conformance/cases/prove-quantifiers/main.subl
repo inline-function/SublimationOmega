@@ -1,0 +1,19 @@
+axiom ∀ n : Nat. n >= 0
+
+fun nonneg(x: Nat)<x >= 0>: Nat = x
+
+fun useNonneg(n: Nat): Nat = nonneg(n)
+
+fun hasWitness()<∃ k : Nat. k + 1 = 2>: Null {
+    axiom True
+}
+
+fun allZero()<forall n : Nat. n + 0 = n>: Null {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    print(toStr(useNonneg(3)))
+    hasWitness()
+    allZero()
+}

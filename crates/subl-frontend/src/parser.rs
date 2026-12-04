@@ -119,6 +119,16 @@ pub enum PropAst {
     Or(Box<PropAst>, Box<PropAst>),
     Implies(Box<PropAst>, Box<PropAst>),
     Not(Box<PropAst>),
+    Forall {
+        name: String,
+        ty: TypeAst,
+        body: Box<PropAst>,
+    },
+    Exists {
+        name: String,
+        ty: TypeAst,
+        body: Box<PropAst>,
+    },
 }
 
 pub struct ExprAst {
@@ -1867,6 +1877,46 @@ impl Parser {
     }
 
     fn parse_prop_atom(&mut self) -> Option<PropAst> {
+        let quantifier = if self.eat(|kind| matches!(kind, TokenKind::Forall)) {
+            Some(true)
+        } else if self.eat(|kind| matches!(kind, TokenKind::Exists)) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(is_forall) = quantifier {
+            let (name, _, _) = self.parse_ident()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Colon),
+                "E-PARSE-EXPECTED-COLON",
+                "量词变量后期望 `:`",
+            ) {
+                return None;
+            }
+            let ty = self.parse_type()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Dot),
+                "E-PARSE-EXPECTED-DOT",
+                "量词类型后期望 `.`",
+            ) {
+                return None;
+            }
+            let body = self.parse_prop()?;
+            return Some(if is_forall {
+                PropAst::Forall {
+                    name,
+                    ty,
+                    body: Box::new(body),
+                }
+            } else {
+                PropAst::Exists {
+                    name,
+                    ty,
+                    body: Box::new(body),
+                }
+            });
+        }
+
         if self.eat(|kind| matches!(kind, TokenKind::True)) {
             return Some(PropAst::True);
         }

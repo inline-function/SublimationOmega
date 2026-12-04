@@ -492,6 +492,18 @@ fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
             )
         }
         PropKind::Not(inner) => format!("¬{}", prop_kind_text(ir, inner)),
+        PropKind::Forall { name, ty, body } => format!(
+            "∀ {} : {}. {}",
+            name,
+            type_name(&ir.types, &ir.symbols, *ty),
+            prop_kind_text(ir, body)
+        ),
+        PropKind::Exists { name, ty, body } => format!(
+            "∃ {} : {}. {}",
+            name,
+            type_name(&ir.types, &ir.symbols, *ty),
+            prop_kind_text(ir, body)
+        ),
     }
 }
 

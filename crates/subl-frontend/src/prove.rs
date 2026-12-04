@@ -1,57 +1,269 @@
 use std::collections::BTreeMap;
 
-use subl_ir::{Prop, PropKind, RelOp, Term};
+use subl_ir::{Prop, PropKind, RelOp, Term, TypeId};
 
-/// Small proof engine: propositional reasoning plus one-variable linear
-/// arithmetic over integers. It intentionally returns `false` instead of
-/// guessing when it cannot decide a goal.
-pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
-    prove_depth(facts, goal, self_term, 0)
+/// Small proof engine: propositional reasoning, linear arithmetic over
+/// integers (multiple variables), and quantifier/induction tactics. It
+/// intentionally returns `false` instead of guessing.
+pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
+    prove_depth(facts, goal, self_term, nat_ty, 0)
 }
 
-fn prove_depth(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, depth: usize) -> bool {
+fn prove_depth(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
     if depth > 32 {
         return false;
     }
     match &goal.kind {
         PropKind::True => true,
         PropKind::False => false,
-        PropKind::Atom(name) => atom_proven(facts, name, self_term, depth),
+        PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, depth),
         PropKind::And(lhs, rhs) => {
-            prove_depth(facts, lhs, self_term, depth + 1)
-                && prove_depth(facts, rhs, self_term, depth + 1)
+            prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
+                && prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
         }
         PropKind::Or(lhs, rhs) => {
-            prove_depth(facts, lhs, self_term, depth + 1)
-                || prove_depth(facts, rhs, self_term, depth + 1)
+            prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
+                || prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
         }
         PropKind::Implies(premise, conclusion) => {
             let mut extended = facts.to_vec();
             extended.push((**premise).clone());
-            prove_depth(&extended, conclusion, self_term, depth + 1)
+            prove_depth(&extended, conclusion, self_term, nat_ty, depth + 1)
         }
-        PropKind::Not(inner) => prove_not(facts, inner, self_term, depth + 1),
+        PropKind::Not(inner) => prove_not(facts, inner, self_term, nat_ty, depth + 1),
         PropKind::Rel { .. } => prove_rel(facts, goal, self_term),
         PropKind::TypeOf { .. } => facts
             .iter()
             .any(|fact| subst_self(fact, self_term).kind == subst_self(goal, self_term).kind),
+        PropKind::Forall { name, ty, body } => {
+            if prove_depth(facts, body, self_term, nat_ty, depth + 1) {
+                return true;
+            }
+            if *ty == nat_ty {
+                return prove_by_induction(facts, name, body, self_term, nat_ty, depth + 1);
+            }
+            false
+        }
+        PropKind::Exists { name, body, .. } => {
+            for witness in witness_candidates(facts, goal, name) {
+                let instance = subst_named(body, name, &witness);
+                if prove_depth(facts, &instance, self_term, nat_ty, depth + 1) {
+                    return true;
+                }
+            }
+            false
+        }
     }
 }
 
-fn atom_proven(facts: &[Prop], name: &str, self_term: Option<&Term>, depth: usize) -> bool {
+fn prove_by_induction(
+    facts: &[Prop],
+    name: &str,
+    body: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    let base = subst_named(body, name, &Term::Nat(0));
+    if !prove_depth(facts, &base, self_term, nat_ty, depth + 1) {
+        return false;
+    }
+
+    let step = fresh_variable(name, facts, body);
+    let hypothesis = subst_named(body, name, &Term::Var(step.clone()));
+    let goal = subst_named(
+        body,
+        name,
+        &Term::Add(Box::new(Term::Var(step)), Box::new(Term::Nat(1))),
+    );
+    let mut extended = facts.to_vec();
+    extended.push(hypothesis);
+    prove_depth(&extended, &goal, self_term, nat_ty, depth + 1)
+}
+
+fn fresh_variable(base: &str, facts: &[Prop], body: &Prop) -> String {
+    let mut used = terms_in_prop(body);
+    for fact in facts {
+        used.extend(terms_in_prop(fact));
+    }
+    let mut index = 0;
+    loop {
+        let candidate = format!("{base}__induct_{index}");
+        if !used.contains(&Term::Var(candidate.clone())) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn witness_candidates(facts: &[Prop], goal: &Prop, name: &str) -> Vec<Term> {
+    let mut candidates: Vec<Term> = Vec::new();
+    for value in -4i64..=8 {
+        candidates.push(if value >= 0 {
+            Term::Nat(value as u64)
+        } else {
+            Term::Sub(Box::new(Term::Nat(0)), Box::new(Term::Nat((-value) as u64)))
+        });
+    }
+    let mut terms = terms_in_prop(goal);
+    for fact in facts {
+        terms.extend(terms_in_prop(fact));
+    }
+    for term in terms {
+        if !matches!(&term, Term::Var(variable) if variable == name) {
+            candidates.push(term);
+        }
+    }
+    candidates
+}
+
+fn terms_in_prop(prop: &Prop) -> Vec<Term> {
+    let mut out = Vec::new();
+    collect_terms(prop, &mut out);
+    out
+}
+
+fn collect_terms(prop: &Prop, out: &mut Vec<Term>) {
+    match &prop.kind {
+        PropKind::Rel { lhs, rhs, .. } => {
+            collect_term(lhs, out);
+            collect_term(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => collect_term(term, out),
+        PropKind::And(lhs, rhs) | PropKind::Or(lhs, rhs) | PropKind::Implies(lhs, rhs) => {
+            collect_terms(lhs, out);
+            collect_terms(rhs, out);
+        }
+        PropKind::Not(inner) => collect_terms(inner, out),
+        PropKind::Forall { name, body, .. } | PropKind::Exists { name, body, .. } => {
+            let _ = name;
+            collect_terms(body, out);
+        }
+        PropKind::Atom(_) | PropKind::True | PropKind::False => {}
+    }
+}
+
+fn collect_term(term: &Term, out: &mut Vec<Term>) {
+    out.push(term.clone());
+    match term {
+        Term::Add(lhs, rhs) | Term::Sub(lhs, rhs) | Term::Mul(lhs, rhs) | Term::Div(lhs, rhs) => {
+            collect_term(lhs, out);
+            collect_term(rhs, out);
+        }
+        Term::Nat(_) | Term::Var(_) | Term::SelfValue => {}
+    }
+}
+
+fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
+    Prop {
+        kind: match &prop.kind {
+            PropKind::Atom(name) => PropKind::Atom(name.clone()),
+            PropKind::True => PropKind::True,
+            PropKind::False => PropKind::False,
+            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+                op: *op,
+                lhs: subst_named_term(lhs, name, term),
+                rhs: subst_named_term(rhs, name, term),
+            },
+            PropKind::TypeOf { term: value, ty } => PropKind::TypeOf {
+                term: subst_named_term(value, name, term),
+                ty: *ty,
+            },
+            PropKind::And(lhs, rhs) => PropKind::And(
+                Box::new(subst_named(lhs, name, term)),
+                Box::new(subst_named(rhs, name, term)),
+            ),
+            PropKind::Or(lhs, rhs) => PropKind::Or(
+                Box::new(subst_named(lhs, name, term)),
+                Box::new(subst_named(rhs, name, term)),
+            ),
+            PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(subst_named(lhs, name, term)),
+                Box::new(subst_named(rhs, name, term)),
+            ),
+            PropKind::Not(inner) => PropKind::Not(Box::new(subst_named(inner, name, term))),
+            PropKind::Forall {
+                name: bound,
+                ty,
+                body,
+            } => {
+                if bound == name {
+                    return prop.clone();
+                }
+                PropKind::Forall {
+                    name: bound.clone(),
+                    ty: *ty,
+                    body: Box::new(subst_named(body, name, term)),
+                }
+            }
+            PropKind::Exists {
+                name: bound,
+                ty,
+                body,
+            } => {
+                if bound == name {
+                    return prop.clone();
+                }
+                PropKind::Exists {
+                    name: bound.clone(),
+                    ty: *ty,
+                    body: Box::new(subst_named(body, name, term)),
+                }
+            }
+        },
+        span: prop.span,
+    }
+}
+
+fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
+    match term {
+        Term::Var(variable) if variable == name => replacement.clone(),
+        Term::Var(_) | Term::Nat(_) | Term::SelfValue => term.clone(),
+        Term::Add(lhs, rhs) => Term::Add(
+            Box::new(subst_named_term(lhs, name, replacement)),
+            Box::new(subst_named_term(rhs, name, replacement)),
+        ),
+        Term::Sub(lhs, rhs) => Term::Sub(
+            Box::new(subst_named_term(lhs, name, replacement)),
+            Box::new(subst_named_term(rhs, name, replacement)),
+        ),
+        Term::Mul(lhs, rhs) => Term::Mul(
+            Box::new(subst_named_term(lhs, name, replacement)),
+            Box::new(subst_named_term(rhs, name, replacement)),
+        ),
+        Term::Div(lhs, rhs) => Term::Div(
+            Box::new(subst_named_term(lhs, name, replacement)),
+            Box::new(subst_named_term(rhs, name, replacement)),
+        ),
+    }
+}
+
+fn atom_proven(
+    facts: &[Prop],
+    name: &str,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
     for fact in facts {
         match &fact.kind {
             PropKind::Atom(other) if other == name => return true,
             PropKind::And(lhs, rhs) => {
-                if atom_proven(&[((**lhs).clone())], name, self_term, depth + 1)
-                    || atom_proven(&[((**rhs).clone())], name, self_term, depth + 1)
+                if atom_proven(&[((**lhs).clone())], name, self_term, nat_ty, depth + 1)
+                    || atom_proven(&[((**rhs).clone())], name, self_term, nat_ty, depth + 1)
                 {
                     return true;
                 }
             }
             PropKind::Implies(premise, conclusion) => {
                 if contains_atom(conclusion, name)
-                    && prove_depth(facts, premise, self_term, depth + 1)
+                    && prove_depth(facts, premise, self_term, nat_ty, depth + 1)
                 {
                     return true;
                 }
@@ -72,7 +284,13 @@ fn contains_atom(prop: &Prop, name: &str) -> bool {
     }
 }
 
-fn prove_not(facts: &[Prop], inner: &Prop, self_term: Option<&Term>, depth: usize) -> bool {
+fn prove_not(
+    facts: &[Prop],
+    inner: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
     match &inner.kind {
         PropKind::Rel { op, lhs, rhs } => {
             let negated = Prop {
@@ -83,9 +301,9 @@ fn prove_not(facts: &[Prop], inner: &Prop, self_term: Option<&Term>, depth: usiz
                 },
                 span: inner.span,
             };
-            prove_depth(facts, &negated, self_term, depth + 1)
+            prove_depth(facts, &negated, self_term, nat_ty, depth + 1)
         }
-        PropKind::Not(inner) => prove_depth(facts, inner, self_term, depth + 1),
+        PropKind::Not(inner) => prove_depth(facts, inner, self_term, nat_ty, depth + 1),
         _ => facts.iter().any(
             |fact| matches!(&fact.kind, PropKind::Not(inner_fact) if inner_fact.kind == inner.kind),
         ),
@@ -105,8 +323,10 @@ fn negate(op: RelOp) -> RelOp {
 
 fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let goal = subst_self(goal, self_term);
+    let mut expanded = facts.to_vec();
+    expanded.extend(instantiate_quantified_facts(facts, &goal));
 
-    for fact in facts {
+    for fact in &expanded {
         if subst_self(fact, self_term).kind == goal.kind {
             return true;
         }
@@ -116,8 +336,243 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         return false;
     };
 
-    let bounds = collect_bounds(facts, self_term);
-    check_relation(*op, lhs, rhs, &bounds)
+    let bounds = collect_bounds(&expanded, self_term);
+    if check_relation(*op, lhs, rhs, &bounds) {
+        return true;
+    }
+    prove_linear(*op, lhs, rhs, &expanded)
+}
+
+fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
+    let mut candidates = terms_in_prop(goal);
+    candidates.push(Term::Nat(0));
+    candidates.push(Term::Nat(1));
+
+    let mut used = terms_in_prop(goal);
+    for fact in facts {
+        used.extend(terms_in_prop(fact));
+    }
+
+    let mut out = Vec::new();
+    for (index, fact) in facts.iter().enumerate() {
+        match &fact.kind {
+            PropKind::Forall { name, body, .. } => {
+                let mut instances = candidates.clone();
+                instances.push(Term::Var(name.clone()));
+                for term in instances {
+                    out.push(subst_named(body, name, &term));
+                }
+            }
+            PropKind::Exists { name, body, .. } => {
+                let mut suffix = 0;
+                let skolem = loop {
+                    let candidate = format!("__skolem_{index}_{suffix}");
+                    if !used.contains(&Term::Var(candidate.clone())) {
+                        break candidate;
+                    }
+                    suffix += 1;
+                };
+                out.push(subst_named(body, name, &Term::Var(skolem)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn prove_linear(op: RelOp, lhs: &Term, rhs: &Term, facts: &[Prop]) -> bool {
+    match op {
+        RelOp::Eq => {
+            prove_linear(RelOp::Le, lhs, rhs, facts) && prove_linear(RelOp::Ge, lhs, rhs, facts)
+        }
+        RelOp::Ne => false,
+        _ => {
+            let Some(negated) = negated_inequality(op, lhs, rhs) else {
+                return false;
+            };
+            let mut system = Vec::new();
+            for fact in facts {
+                collect_inequalities(fact, &mut system);
+            }
+            matches!(infeasible(system, negated), Some(true))
+        }
+    }
+}
+
+fn negated_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
+    match op {
+        RelOp::Le => encode_inequality(RelOp::Gt, lhs, rhs),
+        RelOp::Lt => encode_inequality(RelOp::Ge, lhs, rhs),
+        RelOp::Ge => encode_inequality(RelOp::Lt, lhs, rhs),
+        RelOp::Gt => encode_inequality(RelOp::Le, lhs, rhs),
+        RelOp::Eq | RelOp::Ne => None,
+    }
+}
+
+fn collect_inequalities(prop: &Prop, out: &mut Vec<Inequality>) {
+    match &prop.kind {
+        PropKind::Rel { op, lhs, rhs } => match op {
+            RelOp::Eq => {
+                if let Some(ineq) = encode_inequality(RelOp::Le, lhs, rhs) {
+                    out.push(ineq);
+                }
+                if let Some(ineq) = encode_inequality(RelOp::Ge, lhs, rhs) {
+                    out.push(ineq);
+                }
+            }
+            RelOp::Ne => {
+                if let Some(diff) =
+                    to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())))
+                {
+                    if diff.coeffs.is_empty() && diff.constant == 0 {
+                        out.push(Inequality {
+                            coeffs: BTreeMap::new(),
+                            constant: 1,
+                        });
+                    }
+                }
+            }
+            _ => {
+                if let Some(ineq) = encode_inequality(*op, lhs, rhs) {
+                    out.push(ineq);
+                }
+            }
+        },
+        PropKind::And(lhs, rhs) => {
+            collect_inequalities(lhs, out);
+            collect_inequalities(rhs, out);
+        }
+        PropKind::Not(inner) => {
+            if let PropKind::Rel { op, lhs, rhs } = &inner.kind {
+                if let Some(ineq) = encode_inequality(negate(*op), lhs, rhs) {
+                    out.push(ineq);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Inequality {
+    coeffs: BTreeMap<String, i128>,
+    constant: i128,
+}
+
+impl Inequality {
+    fn scale(&self, factor: i128) -> Self {
+        Inequality {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(name, coefficient)| (name.clone(), coefficient * factor))
+                .collect(),
+            constant: self.constant * factor,
+        }
+    }
+
+    fn add_scaled(&mut self, other: &Inequality, factor: i128) {
+        self.constant += other.constant * factor;
+        for (name, coefficient) in &other.coeffs {
+            *self.coeffs.entry(name.clone()).or_insert(0) += coefficient * factor;
+        }
+        self.coeffs.retain(|_, coefficient| *coefficient != 0);
+    }
+}
+
+fn encode_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
+    let diff = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())))?;
+    let mut inequality = Inequality {
+        coeffs: diff
+            .coeffs
+            .into_iter()
+            .map(|(name, coefficient)| (name, i128::from(coefficient)))
+            .collect(),
+        constant: i128::from(diff.constant),
+    };
+    match op {
+        RelOp::Le => Some(inequality),
+        RelOp::Lt => {
+            inequality.constant += 1;
+            Some(inequality)
+        }
+        RelOp::Ge => Some(inequality.scale(-1)),
+        RelOp::Gt => {
+            let mut negated = inequality.scale(-1);
+            negated.constant += 1;
+            Some(negated)
+        }
+        RelOp::Eq | RelOp::Ne => None,
+    }
+}
+
+/// Fourier–Motzkin elimination. Returns `None` when the linear system grows
+/// beyond the small budget; callers then treat the goal as unproven.
+fn infeasible(mut system: Vec<Inequality>, extra: Inequality) -> Option<bool> {
+    system.push(extra);
+    loop {
+        system.retain(|inequality| !(inequality.coeffs.is_empty() && inequality.constant <= 0));
+        if system
+            .iter()
+            .any(|inequality| inequality.coeffs.is_empty() && inequality.constant > 0)
+        {
+            return Some(true);
+        }
+        if system.is_empty() {
+            return Some(false);
+        }
+        if system.len() > 512 {
+            return None;
+        }
+
+        let mut variables: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for inequality in &system {
+            variables.extend(inequality.coeffs.keys().cloned());
+        }
+        let variable = variables.into_iter().min_by_key(|variable| {
+            let mut lower = 0usize;
+            let mut upper = 0usize;
+            for inequality in &system {
+                match inequality.coeffs.get(variable) {
+                    Some(coefficient) if *coefficient > 0 => lower += 1,
+                    Some(_) => upper += 1,
+                    None => {}
+                }
+            }
+            lower * upper
+        })?;
+
+        let mut lower = Vec::new();
+        let mut upper = Vec::new();
+        let mut zero = Vec::new();
+        for inequality in system {
+            match inequality.coeffs.get(&variable) {
+                Some(coefficient) if *coefficient > 0 => lower.push(inequality),
+                Some(_) => upper.push(inequality),
+                None => zero.push(inequality),
+            }
+        }
+
+        if lower.is_empty() || upper.is_empty() {
+            system = zero;
+            continue;
+        }
+
+        let mut next = zero;
+        for low in &lower {
+            for high in &upper {
+                let low_coefficient = low.coeffs[&variable];
+                let high_coefficient = high.coeffs[&variable];
+                let mut combined = low.scale(-high_coefficient);
+                combined.add_scaled(high, low_coefficient);
+                combined.coeffs.remove(&variable);
+                next.push(combined);
+            }
+        }
+        next.sort();
+        next.dedup();
+        system = next;
+    }
 }
 
 fn check_relation(op: RelOp, lhs: &Term, rhs: &Term, bounds: &BTreeMap<String, Bounds>) -> bool {
@@ -408,6 +863,16 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 Box::new(subst_self(rhs, Some(self_term))),
             ),
             PropKind::Not(inner) => PropKind::Not(Box::new(subst_self(inner, Some(self_term)))),
+            PropKind::Forall { name, ty, body } => PropKind::Forall {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(subst_self(body, Some(self_term))),
+            },
+            PropKind::Exists { name, ty, body } => PropKind::Exists {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(subst_self(body, Some(self_term))),
+            },
         },
         span: prop.span,
     }
@@ -489,6 +954,24 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                 Box::new(subst_prop_with(rhs, map)),
             ),
             PropKind::Not(inner) => PropKind::Not(Box::new(subst_prop_with(inner, map))),
+            PropKind::Forall { name, ty, body } => {
+                let mut inner = map.clone();
+                inner.remove(name);
+                PropKind::Forall {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(subst_prop_with(body, &inner)),
+                }
+            }
+            PropKind::Exists { name, ty, body } => {
+                let mut inner = map.clone();
+                inner.remove(name);
+                PropKind::Exists {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(subst_prop_with(body, &inner)),
+                }
+            }
         },
         span: prop.span,
     }
@@ -497,7 +980,7 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use subl_ir::{FileId, Span};
+    use subl_ir::{FileId, Span, TypeId};
 
     fn rel(op: RelOp, lhs: Term, rhs: Term) -> Prop {
         Prop {
@@ -511,7 +994,7 @@ mod tests {
         let facts = vec![rel(RelOp::Lt, Term::Var("n".into()), Term::Nat(0))];
         let goal = rel(RelOp::Ge, Term::SelfValue, Term::Nat(0));
         let body = Term::Sub(Box::new(Term::Nat(0)), Box::new(Term::Var("n".into())));
-        assert!(prove(&facts, &goal, Some(&body)));
+        assert!(prove(&facts, &goal, Some(&body), TypeId(0)));
     }
 
     #[test]
@@ -525,13 +1008,92 @@ mod tests {
             span: Span::new(FileId(0), 0, 0),
         };
         let goal = rel(RelOp::Ge, Term::SelfValue, Term::Nat(0));
-        assert!(prove(&[negated], &goal, Some(&Term::Var("n".into()))));
+        assert!(prove(
+            &[negated],
+            &goal,
+            Some(&Term::Var("n".into())),
+            TypeId(0)
+        ));
+    }
+
+    fn v(name: &str) -> Term {
+        Term::Var(name.to_string())
+    }
+
+    fn add(lhs: Term, rhs: Term) -> Term {
+        Term::Add(Box::new(lhs), Box::new(rhs))
+    }
+
+    fn mul(lhs: Term, rhs: Term) -> Term {
+        Term::Mul(Box::new(lhs), Box::new(rhs))
+    }
+
+    #[test]
+    fn proves_multivariable_linear_combination() {
+        let facts = vec![rel(RelOp::Le, v("x"), v("y"))];
+        let goal = rel(
+            RelOp::Le,
+            add(v("x"), Term::Nat(2)),
+            add(v("y"), Term::Nat(2)),
+        );
+        assert!(prove(&facts, &goal, None, TypeId(0)));
+
+        let scaled = rel(
+            RelOp::Le,
+            mul(Term::Nat(2), v("x")),
+            mul(Term::Nat(2), v("y")),
+        );
+        assert!(prove(&facts, &scaled, None, TypeId(0)));
+    }
+
+    #[test]
+    fn proves_exists_by_witness() {
+        let goal = Prop {
+            kind: PropKind::Exists {
+                name: "n".to_string(),
+                ty: TypeId(0),
+                body: Box::new(rel(RelOp::Eq, add(v("n"), Term::Nat(1)), Term::Nat(2))),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&[], &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn uses_forall_fact_by_instantiation() {
+        let fact = Prop {
+            kind: PropKind::Forall {
+                name: "n".to_string(),
+                ty: TypeId(0),
+                body: Box::new(rel(RelOp::Ge, v("n"), Term::Nat(0))),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(
+            &[fact],
+            &rel(RelOp::Ge, v("x"), Term::Nat(0)),
+            None,
+            TypeId(0)
+        ));
+    }
+
+    #[test]
+    fn proves_nat_induction() {
+        let goal = Prop {
+            kind: PropKind::Forall {
+                name: "n".to_string(),
+                ty: TypeId(0),
+                body: Box::new(rel(RelOp::Ge, mul(Term::Nat(2), v("n")), v("n"))),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&[], &goal, None, TypeId(0)));
     }
 
     #[test]
     fn rejects_unsound_goal() {
         let facts = vec![rel(RelOp::Ge, Term::Var("n".into()), Term::Nat(0))];
         let goal = rel(RelOp::Ge, Term::Var("n".into()), Term::Nat(1));
-        assert!(!prove(&facts, &goal, None));
+        assert!(!prove(&facts, &goal, None, TypeId(0)));
     }
 }

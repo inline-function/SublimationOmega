@@ -1,0 +1,17 @@
+fun leAdd2(x: Nat, y: Nat)<x + 2 <= y + 2>: Null {
+    axiom True
+}
+
+fun scaled(x: Nat, y: Nat)<2 * x <= 2 * y>: Null {
+    axiom True
+}
+
+fun relay(x: Nat, y: Nat)<x <= y>: Null {
+    leAdd2(x, y)
+    scaled(x, y)
+}
+
+fun main(): IO[Null] {
+    relay(1, 2)
+    print("ok")
+}

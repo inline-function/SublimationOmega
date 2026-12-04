@@ -1,0 +1,8 @@
+fun doubleNonneg()<∀ n : Nat. 2 * n >= n>: Null {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    doubleNonneg()
+    print("ok")
+}

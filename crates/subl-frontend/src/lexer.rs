@@ -300,6 +300,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "unchecked" => TokenKind::Unchecked,
         "by" => TokenKind::By,
         "forall" => TokenKind::Forall,
+        "exists" => TokenKind::Exists,
         "True" => TokenKind::True,
         "False" => TokenKind::False,
         "Null" => TokenKind::Null,

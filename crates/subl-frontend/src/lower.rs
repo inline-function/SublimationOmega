@@ -1319,7 +1319,7 @@ impl<'a> Lowerer<'a> {
             }
             for pre in &sig.pre {
                 let goal = subst_prop_with(pre, &param_map);
-                if !prove(&self.facts, &goal, None) {
+                if !prove(&self.facts, &goal, None, self.nat_ty) {
                     self.diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件").with_span(span),
                     );
@@ -1769,7 +1769,7 @@ impl<'a> Lowerer<'a> {
                     return;
                 };
                 for goal in goals {
-                    if !prove(&self.facts, goal, Some(&term)) {
+                    if !prove(&self.facts, goal, Some(&term), self.nat_ty) {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),
@@ -2626,7 +2626,7 @@ impl<'a> Lowerer<'a> {
 
                     let mut facts = self.facts.clone();
                     facts.push(premise_prop.clone());
-                    let proven = prove(&facts, &conclusion_prop, None);
+                    let proven = prove(&facts, &conclusion_prop, None, self.nat_ty);
                     if !proven {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明 `∴` 后的结论")
@@ -3098,6 +3098,26 @@ fn prop_of_ast(
         PropAst::Not(inner) => PropKind::Not(Box::new(prop_of_ast(
             inner, span, types, type_names, module, params, diags,
         )?)),
+        PropAst::Forall { name, ty, body } => {
+            let ty = resolve_type_in(types, type_names, module, params, ty, diags);
+            PropKind::Forall {
+                name: name.clone(),
+                ty,
+                body: Box::new(prop_of_ast(
+                    body, span, types, type_names, module, params, diags,
+                )?),
+            }
+        }
+        PropAst::Exists { name, ty, body } => {
+            let ty = resolve_type_in(types, type_names, module, params, ty, diags);
+            PropKind::Exists {
+                name: name.clone(),
+                ty,
+                body: Box::new(prop_of_ast(
+                    body, span, types, type_names, module, params, diags,
+                )?),
+            }
+        }
     };
     Some(Prop { kind, span })
 }
