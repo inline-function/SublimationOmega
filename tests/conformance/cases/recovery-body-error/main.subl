@@ -1,0 +1,5 @@
+fun broken(): IO[Null] {
+    print(
+}
+
+fun main(): IO[Null] = print("ok")

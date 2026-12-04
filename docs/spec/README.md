@@ -104,6 +104,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 顶层 `axiom` 属于声明它的模块，类型按该模块解析
 - 构造子模式可限定：`is a.User(n)`、`is b.User(n, age)`
 - 限定名 `tool.triple(4)`、`list.size(xs)`、`a.User("x")`
+- 语法错误后解析器跳到下一个顶层声明；被跳过区间在 CST 中是 `Error` 节点
 - 入口 `fun main(): IO[Null]`；`.subs` 脚本把顶层语句包装成 `main`
 
 ## 当前实现状态

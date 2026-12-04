@@ -268,6 +268,18 @@ struct Parser {
     script: bool,
 }
 
+fn declaration_start(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Fun
+            | TokenKind::At
+            | TokenKind::Struct
+            | TokenKind::Type
+            | TokenKind::Trait
+            | TokenKind::Axiom
+    )
+}
+
 struct ExprNode {
     ast: ExprAst,
     node: NodeId,
@@ -290,6 +302,8 @@ impl Parser {
                 break;
             }
 
+            let decl_start = self.pos;
+
             if self.at(|kind| matches!(kind, TokenKind::Axiom)) {
                 let start = self.pos;
                 self.pos += 1;
@@ -305,7 +319,7 @@ impl Parser {
                     });
                     root_children.push(Element::Node(node));
                 } else {
-                    self.pos += 1;
+                    self.recover_error_node(decl_start, &mut root_children);
                 }
                 continue;
             }
@@ -324,9 +338,7 @@ impl Parser {
             {
                 let start = self.pos;
                 let Some(stmts) = self.in_block_scope(|parser| parser.parse_statements()) else {
-                    if !self.at_eof() {
-                        self.pos += 1;
-                    }
+                    self.recover_error_node(decl_start, &mut root_children);
                     continue;
                 };
                 if !self.at_eof() {
@@ -392,18 +404,12 @@ impl Parser {
                 self.parse_trait()
             } else {
                 self.error("E-PARSE-UNEXPECTED-TOP-LEVEL", "顶层只允许声明");
-                root_children.push(Element::Token(TokenId(self.pos as u32)));
-                self.pos += 1;
                 None
             };
 
             match node {
                 Some(node) => root_children.push(Element::Node(node)),
-                None => {
-                    if !self.at_eof() {
-                        self.pos += 1;
-                    }
-                }
+                None => self.recover_error_node(decl_start, &mut root_children),
             }
         }
 
@@ -2143,6 +2149,59 @@ impl Parser {
             }
         }
         children
+    }
+
+    /// Skip tokens until the next top-level declaration and attach an `Error`
+    /// CST node covering the skipped range.
+    fn recover_error_node(&mut self, start: usize, root_children: &mut Vec<Element>) {
+        let end = self.recover_top_level(start);
+        if end > start {
+            let span = self.span_range(start, end);
+            let node = self.add_node(SyntaxKind::Error, span, self.raw_children(start, end));
+            root_children.push(Element::Node(node));
+        }
+    }
+
+    fn recover_top_level(&mut self, start: usize) -> usize {
+        if self.pos <= start {
+            self.pos = start + 1;
+        }
+
+        let mut depth = 0usize;
+        while let Some(token) = self.tokens.get(self.pos) {
+            if matches!(token.kind, TokenKind::Eof) {
+                break;
+            }
+            if depth == 0
+                && self.pos > start
+                && declaration_start(&token.kind)
+                && self.at_line_start(self.pos)
+            {
+                break;
+            }
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.pos
+    }
+
+    fn at_line_start(&self, index: usize) -> bool {
+        let mut cursor = index;
+        while cursor > 0 {
+            cursor -= 1;
+            match self.tokens[cursor].kind {
+                TokenKind::Whitespace | TokenKind::Comment => continue,
+                TokenKind::Newline => return true,
+                _ => return false,
+            }
+        }
+        true
     }
 
     fn add_node(&mut self, kind: SyntaxKind, span: Span, children: Vec<Element>) -> NodeId {

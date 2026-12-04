@@ -39,7 +39,9 @@
 - [x] 泛型函数与约束 `[T: Show]`
 - [x] lambda 与函数类型、`with` / `apply` / `run`
 - [x] 块内 IO 语句序列（`then` / `pure`）
-- [ ] 剩余：错误恢复
+- [x] 错误恢复：顶层错误跳到下一个声明，CST 保留 `Error` 节点
+- [x] 同文件多次语法错误不会级联成 `E-PARSE-UNEXPECTED-TOP-LEVEL`
+- [ ] 剩余：更细粒度的语句级恢复
 
 ## M2 解析 / 类型 / 子类型
 
