@@ -1966,6 +1966,9 @@ impl<'a> Lowerer<'a> {
                     if !trait_def.type_params.is_empty() {
                         subst.insert(0, func);
                     }
+                    // Convention: the first member type parameters correspond,
+                    // positionally, to the arguments of the receiver `F[A, ..]`.
+                    // Remaining member parameters are inferred from the call.
                     if let Type::App {
                         args: receiver_args,
                         ..
