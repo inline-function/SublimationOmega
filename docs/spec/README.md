@@ -101,6 +101,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 列表并发 `parAll[A]` 接受 `List[IO[Result[A, Str]]]`，聚合为 `Result[List[A], Str]`
 - 并发映射 `parMap[A, B]` 接受 `List[A]` 与 `(A) => IO[Result[B, Str]]`，聚合为 `Result[List[B], Str]`
 - `ioTimeout[A]` 超时返回 `Err("timeout")`；`ioCancelAfter[A]` 取消可取消动作；`ioDelay[A]` 提供可延迟/可取消动作
+- 取消信号经 `bind` / `then` / `map` 与 `par2` / `parAll` / `parMap` 传递给子动作
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
 - 没有 `panic`；失败用 `Result`
 - async 不是语言特性：M6 只让运行时异步执行 IO

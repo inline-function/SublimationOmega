@@ -154,6 +154,8 @@
 - [x] M6 列表并发 `parAll[A]`：`List[IO[Result[A, Str]]]` → `Result[List[A], Str]`
 - [x] M6 并发映射 `parMap[A, B]`：`List[A]` + `(A) => IO[Result[B, Str]]` → `Result[List[B], Str]`
 - [x] M6 超时与取消 `ioTimeout[A]` / `ioCancelAfter[A]` / `ioDelay[A]`
+- [x] M6 取消信号通过 `bind` / `then` / `map` / `par2` / `parAll` / `parMap` 传播
+- [x] M6 组合并发取消 conformance（子动作不再延迟打印）
 - [x] M6 泛型递归 `List[T]` / `Cons[T]` / `Nil`
 - [x] M6 `par2Plain[A, B]` 保留普通 `IO[A]` 并发
 - [x] M6 泛型 `@root`（`ioPure[A]` / `ioOk[A]`）与 `ioFail` / `ioResultFail`

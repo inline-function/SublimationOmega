@@ -151,15 +151,39 @@ export const __io = {
       await first.run();
       return await second.run();
     },
-  }),
-  bind: (first, next) => ({
-    run: async () => {
-      const value = await first.run();
-      return await next(value).run();
+    cancel: () => {
+      if (typeof first.cancel === "function") first.cancel();
+      if (typeof second.cancel === "function") second.cancel();
     },
   }),
+  bind: (first, next) => {
+    let rest = null;
+    let cancelled = false;
+    return {
+      run: async () => {
+        const value = await first.run();
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        rest = next(value);
+        if (cancelled) {
+          if (typeof rest.cancel === "function") rest.cancel();
+          return await new Promise(() => {});
+        }
+        return await rest.run();
+      },
+      cancel: () => {
+        cancelled = true;
+        if (typeof first.cancel === "function") first.cancel();
+        if (rest !== null && typeof rest.cancel === "function") rest.cancel();
+      },
+    };
+  },
   map: (action, f) => ({
     run: async () => f(await action.run()),
+    cancel: () => {
+      if (typeof action.cancel === "function") action.cancel();
+    },
   }),
   run: async (action) => await action.run(),
 };
@@ -231,6 +255,10 @@ export const __root = {
     },
   }),
   par2Result: (first, second, okTag, errTag, pairTag) => ({
+    cancel: () => {
+      if (typeof first.cancel === "function") first.cancel();
+      if (typeof second.cancel === "function") second.cancel();
+    },
     run: async () => {
       const settled = await Promise.allSettled([first.run(), second.run()]);
       for (const item of settled) {
@@ -271,6 +299,10 @@ export const __root = {
     run: async () => ({ __tag: errTag, error: message }),
   }),
   par2Plain: (first, second, okTag, errTag, pairTag) => ({
+    cancel: () => {
+      if (typeof first.cancel === "function") first.cancel();
+      if (typeof second.cancel === "function") second.cancel();
+    },
     run: async () => {
       const settled = await Promise.allSettled([first.run(), second.run()]);
       for (const item of settled) {
@@ -289,6 +321,10 @@ export const __root = {
     },
   }),
   par2: (first, second, okTag, errTag, pairTag) => ({
+    cancel: () => {
+      if (typeof first.cancel === "function") first.cancel();
+      if (typeof second.cancel === "function") second.cancel();
+    },
     run: async () => {
       const settled = await Promise.allSettled([first.run(), second.run()]);
       for (const item of settled) {
@@ -316,88 +352,129 @@ export const __root = {
       };
     },
   }),
-  parAll: (actions, okTag, errTag, nilTag, consTag) => ({
-    run: async () => {
-      const pending = [];
-      let cursor = actions;
-      while (
-        cursor !== null &&
-        typeof cursor === "object" &&
-        cursor.__tag === consTag
-      ) {
-        pending.push(cursor.head);
-        cursor = cursor.tail;
-      }
-      const settled = await Promise.allSettled(pending.map((action) => action.run()));
-      for (const item of settled) {
-        if (item.status === "rejected") {
-          return { __tag: errTag, error: String(item.reason) };
+  parAll: (actions, okTag, errTag, nilTag, consTag) => {
+    const pending = [];
+    let cancelled = false;
+    return {
+      cancel: () => {
+        cancelled = true;
+        for (const action of pending) {
+          if (typeof action.cancel === "function") action.cancel();
         }
-      }
-      const results = settled.map((item) => item.value);
-      const failure = results.find(
-        (result) =>
-          result !== null &&
-          typeof result === "object" &&
-          result.__tag === errTag,
-      );
-      if (failure) {
-        return { __tag: errTag, error: failure.error };
-      }
-      let list = { __tag: nilTag };
-      for (let index = results.length - 1; index >= 0; index -= 1) {
-        list = { __tag: consTag, head: results[index].value, tail: list };
-      }
-      return { __tag: okTag, value: list };
-    },
-  }),
-  parMap: (values, f, okTag, errTag, nilTag, consTag) => ({
-    run: async () => {
-      const items = [];
-      let cursor = values;
-      while (
-        cursor !== null &&
-        typeof cursor === "object" &&
-        cursor.__tag === consTag
-      ) {
-        items.push(cursor.head);
-        cursor = cursor.tail;
-      }
-      const settled = await Promise.allSettled(
-        items.map((value) => {
-          try {
-            return f(value).run();
-          } catch (error) {
-            return Promise.reject(error);
+      },
+      run: async () => {
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        let cursor = actions;
+        while (
+          cursor !== null &&
+          typeof cursor === "object" &&
+          cursor.__tag === consTag
+        ) {
+          pending.push(cursor.head);
+          cursor = cursor.tail;
+        }
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        const settled = await Promise.allSettled(
+          pending.map((action) => action.run()),
+        );
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        for (const item of settled) {
+          if (item.status === "rejected") {
+            return { __tag: errTag, error: String(item.reason) };
           }
-        }),
-      );
-      for (const item of settled) {
-        if (item.status === "rejected") {
-          return { __tag: errTag, error: String(item.reason) };
         }
-      }
-      const results = settled.map((item) => item.value);
-      const failure = results.find(
-        (result) =>
-          result !== null &&
-          typeof result === "object" &&
-          result.__tag === errTag,
-      );
-      if (failure) {
-        return { __tag: errTag, error: failure.error };
-      }
-      let list = { __tag: nilTag };
-      for (let index = results.length - 1; index >= 0; index -= 1) {
-        list = {
-          __tag: consTag,
-          head: results[index].value,
-          tail: list,
-        };
-      }
-      return { __tag: okTag, value: list };
-    },
-  }),
+        const results = settled.map((item) => item.value);
+        const failure = results.find(
+          (result) =>
+            result !== null &&
+            typeof result === "object" &&
+            result.__tag === errTag,
+        );
+        if (failure) {
+          return { __tag: errTag, error: failure.error };
+        }
+        let list = { __tag: nilTag };
+        for (let index = results.length - 1; index >= 0; index -= 1) {
+          list = { __tag: consTag, head: results[index].value, tail: list };
+        }
+        return { __tag: okTag, value: list };
+      },
+    };
+  },
+  parMap: (values, f, okTag, errTag, nilTag, consTag) => {
+    const children = [];
+    let cancelled = false;
+    return {
+      cancel: () => {
+        cancelled = true;
+        for (const action of children) {
+          if (typeof action.cancel === "function") action.cancel();
+        }
+      },
+      run: async () => {
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        const items = [];
+        let cursor = values;
+        while (
+          cursor !== null &&
+          typeof cursor === "object" &&
+          cursor.__tag === consTag
+        ) {
+          items.push(cursor.head);
+          cursor = cursor.tail;
+        }
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        const settled = await Promise.allSettled(
+          items.map((value) => {
+            try {
+              const action = f(value);
+              children.push(action);
+              return action.run();
+            } catch (error) {
+              return Promise.reject(error);
+            }
+          }),
+        );
+        if (cancelled) {
+          return await new Promise(() => {});
+        }
+        for (const item of settled) {
+          if (item.status === "rejected") {
+            return { __tag: errTag, error: String(item.reason) };
+          }
+        }
+        const results = settled.map((item) => item.value);
+        const failure = results.find(
+          (result) =>
+            result !== null &&
+            typeof result === "object" &&
+            result.__tag === errTag,
+        );
+        if (failure) {
+          return { __tag: errTag, error: failure.error };
+        }
+        let list = { __tag: nilTag };
+        for (let index = results.length - 1; index >= 0; index -= 1) {
+          list = {
+            __tag: consTag,
+            head: results[index].value,
+            tail: list,
+          };
+        }
+        return { __tag: okTag, value: list };
+      },
+    };
+  },
   ioDelay: (ms, value) => {
     let timer = null;
     let cancelled = false;

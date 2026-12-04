@@ -1,0 +1,44 @@
+fun slowPrint(ms: Nat, msg: Str): IO[Null] {
+    var tick <- stdlib.ioDelay(ms, msg)
+    print(msg)
+}
+
+fun slowResult(ms: Nat, msg: Str): IO[stdlib.Result[Str, Str]] {
+    var tick <- stdlib.ioDelay(ms, msg)
+    print(msg)
+    stdlib.ioOk(msg)
+}
+
+fun main(): IO[Null] {
+    var p2 <- stdlib.ioCancelAfter(
+        10,
+        stdlib.par2Plain(
+            slowPrint(1000, "p2-a"),
+            slowPrint(1000, "p2-b")
+        )
+    )
+    when(p2) {
+        is stdlib.Ok(_) -> print("p2-cancelled")
+        is stdlib.Err(e) -> print("p2-not-cancelable")
+    }
+
+    var allActions: stdlib.List[IO[stdlib.Result[Str, Str]]] = stdlib.Cons(
+        slowResult(1000, "all-a"),
+        stdlib.Cons(slowResult(1000, "all-b"), stdlib.Nil)
+    )
+    var all <- stdlib.ioCancelAfter(10, stdlib.parAll(allActions))
+    when(all) {
+        is stdlib.Ok(_) -> print("all-cancelled")
+        is stdlib.Err(e) -> print("all-not-cancelable")
+    }
+
+    var words: stdlib.List[Str] = stdlib.Cons("map-a", stdlib.Cons("map-b", stdlib.Nil))
+    var mapped <- stdlib.ioCancelAfter(
+        10,
+        stdlib.parMap(words, { (m: Str) => slowResult(1000, m) })
+    )
+    when(mapped) {
+        is stdlib.Ok(_) -> print("map-cancelled")
+        is stdlib.Err(e) -> print("map-not-cancelable")
+    }
+}
