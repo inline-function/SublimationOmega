@@ -427,6 +427,14 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                 dump_expr(ir, *body, indent + 4, out);
             }
         }
+        ExprKind::Strategy { name, prop, proven } => {
+            writeln!(
+                out,
+                "{pad}#{name}[{}] (proven={proven}) : {ty}",
+                prop_text(ir, *prop)
+            )
+            .unwrap();
+        }
         ExprKind::Var(name) => {
             writeln!(out, "{pad}var {name} : {ty}").unwrap();
         }

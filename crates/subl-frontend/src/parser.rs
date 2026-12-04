@@ -244,6 +244,11 @@ pub enum StmtAst {
         arms: Vec<ProofArmAst>,
         span: Span,
     },
+    Strategy {
+        name: String,
+        prop: PropAst,
+        span: Span,
+    },
 }
 
 pub struct ProofArmAst {
@@ -2423,6 +2428,28 @@ impl Parser {
             let conclusion = self.parse_prop()?;
             let span = self.span_range(start, self.pos);
             return Some(StmtAst::Assert { conclusion, span });
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Hash)) {
+            let start = self.pos;
+            self.pos += 1;
+            let (name, _, _) = self.parse_ident()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::LBracket),
+                "E-PARSE-EXPECTED-LBRACKET",
+                "策略名后期望 `[`",
+            ) {
+                return None;
+            }
+            let prop = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::RBracket),
+                "E-PARSE-EXPECTED-RBRACKET",
+                "策略命题后期望 `]`",
+            ) {
+                return None;
+            }
+            let span = self.span_range(start, self.pos);
+            return Some(StmtAst::Strategy { name, prop, span });
         }
         if self.at_raw(|kind| matches!(kind, TokenKind::If)) && self.bracket_statement_ahead() {
             return self.parse_if_proof();

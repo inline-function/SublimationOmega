@@ -38,7 +38,7 @@ use crate::parser::{
     ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
     TypeKindAst, VarDeclAst,
 };
-use crate::prove::{farkas_certificates, prove, subst_prop_with};
+use crate::prove::{farkas_certificates, linarith_prove, prove, simp_prove, subst_prop_with};
 
 #[derive(Clone)]
 struct FunSig {
@@ -3998,6 +3998,52 @@ impl<'a> Lowerer<'a> {
                         },
                         self.null_ty,
                         *proof_span,
+                    ));
+                }
+                StmtAst::Strategy {
+                    name,
+                    prop,
+                    span: strategy_span,
+                } => {
+                    let prop = self.prop_from_ast(prop, *strategy_span);
+                    let proven = match name.as_str() {
+                        "simp" => simp_prove(&prop),
+                        "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
+                        "auto" => {
+                            verify_goal(self.certificates, &self.facts, &prop, None, self.nat_ty)
+                        }
+                        _ => {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-STRATEGY-UNKNOWN",
+                                    format!("未知策略 `#{name}`"),
+                                )
+                                .with_span(*strategy_span),
+                            );
+                            false
+                        }
+                    };
+                    if !proven {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-STRATEGY-FAIL",
+                                format!("策略 `#{name}` 未能证明命题"),
+                            )
+                            .with_span(*strategy_span),
+                        );
+                    }
+                    let prop_id = self.intern_prop(prop.clone());
+                    if proven {
+                        self.facts.push(prop);
+                    }
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::Strategy {
+                            name: name.clone(),
+                            prop: prop_id,
+                            proven,
+                        },
+                        self.null_ty,
+                        *strategy_span,
                     ));
                 }
                 StmtAst::Expr(expr) => {

@@ -114,6 +114,8 @@
 - [x] 结构化伴生命题 `PropKind::Companion` 与蕴含事实上的 modus ponens 推导
 - [x] 定理后件自由变量实例化（形式绑定名 → 定理后件重命名）
 - [x] 结构体构造上文：`struct A(n: Nat)<n > 0>` 验证与上下文注入
+- [x] 策略语句 `#simp[命题]` / `#linarith[命题]` / `#auto[命题]`
+- [x] 策略失败 `E-STRATEGY-FAIL` 与未知策略 `E-STRATEGY-UNKNOWN`
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
 - [x] 有理系数多变量/严格不等式证明用例

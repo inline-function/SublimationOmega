@@ -128,6 +128,11 @@ pub enum ExprKind {
         arms: Vec<(PropId, ExprId)>,
         proven: bool,
     },
+    Strategy {
+        name: String,
+        prop: PropId,
+        proven: bool,
+    },
     Call {
         callee: Callee,
         args: Vec<ExprId>,

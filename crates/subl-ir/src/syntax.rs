@@ -50,6 +50,7 @@ pub enum TokenKind {
     FatArrow,
     Comma,
     Dot,
+    Hash,
     At,
     Dollar,
     Semi,

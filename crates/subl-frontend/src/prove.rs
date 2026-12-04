@@ -1006,6 +1006,19 @@ fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> 
     }
 }
 
+pub fn simp_prove(prop: &Prop) -> bool {
+    prop_holds(prop, &BTreeMap::new()).unwrap_or(false)
+}
+
+pub fn linarith_prove(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    prove(facts, goal, self_term, nat_ty) && farkas_certificates(facts, goal, self_term).is_some()
+}
+
 fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
     match term {
         Term::Nat(value) => Some(*value as i128),
@@ -2120,6 +2133,32 @@ mod tests {
         ];
         assert!(prove(&facts, &post, None, TypeId(0)));
         assert!(!prove(&[], &post, None, TypeId(0)));
+    }
+
+    #[test]
+    fn strategy_helpers_distinguish_simp_and_linarith() {
+        let closed = rel(
+            RelOp::Eq,
+            add(
+                add(mul(Term::Nat(3), Term::Nat(2)), Term::Nat(6)),
+                Term::Nat(0),
+            ),
+            Term::Nat(12),
+        );
+        assert!(simp_prove(&closed));
+
+        let open = rel(RelOp::Eq, v("x"), Term::Nat(0));
+        assert!(!simp_prove(&open));
+
+        let facts = vec![rel(RelOp::Lt, Term::Nat(0), v("x"))];
+        let goal = rel(RelOp::Gt, v("x"), Term::Nat(0));
+        assert!(linarith_prove(&facts, &goal, None, TypeId(0)));
+
+        let atom = Prop {
+            kind: PropKind::Atom("p".to_string()),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!linarith_prove(&[atom.clone()], &atom, None, TypeId(0)));
     }
 
     #[test]

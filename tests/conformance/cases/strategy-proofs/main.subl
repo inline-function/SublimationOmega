@@ -1,0 +1,7 @@
+fun main(): IO[Null] {
+    axiom p
+    #simp[3 * 2 + 6 = 12]
+    #linarith[1 + 1 = 2]
+    #auto[p]
+    print("ok")
+}

@@ -1335,7 +1335,8 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         | ExprKind::Prove { .. }
         | ExprKind::Assert { .. }
         | ExprKind::ProofIf { .. }
-        | ExprKind::ProofWhen { .. } => "null".to_string(),
+        | ExprKind::ProofWhen { .. }
+        | ExprKind::Strategy { .. } => "null".to_string(),
         ExprKind::Var(name) => sanitize(name),
         ExprKind::Call { callee, args } => {
             let args = args

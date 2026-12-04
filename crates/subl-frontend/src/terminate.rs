@@ -247,6 +247,7 @@ impl<'a> Checker<'a> {
             | ExprKind::Axiom { .. }
             | ExprKind::Prove { .. }
             | ExprKind::Assert { .. }
+            | ExprKind::Strategy { .. }
             | ExprKind::FunRef { .. }
             | ExprKind::VarDecl { .. }
             | ExprKind::Str(_)
