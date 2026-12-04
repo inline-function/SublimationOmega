@@ -21,6 +21,7 @@ typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
 
 typeParams     = "[" typeParam { "," typeParam } "]" ;
 typeParam      = ident [ "[" "_" "]" ] [ ":" type ] ;
+                 (* lowercase ident = proposition parameter [p] *)
 
 traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
 funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ ":" type ] ;
@@ -119,6 +120,8 @@ prop           = propAtom { ( "∧" | "∨" | "→" | "↔" ) propAtom } ;
 propAtom       = "¬" propAtom
                | "∀" ident ":" type "." prop
                | "∃" ident ":" type "." prop
+               | "∀" "@" ident "." prop         (* proposition quantification *)
+               | "∃" "@" ident "." prop
                | "(" prop ")"
                | relation
                | "⊤" | "⊥" ;

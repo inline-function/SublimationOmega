@@ -143,6 +143,14 @@ pub enum PropAst {
         ty: TypeAst,
         body: Box<PropAst>,
     },
+    ForallProp {
+        name: String,
+        body: Box<PropAst>,
+    },
+    ExistsProp {
+        name: String,
+        body: Box<PropAst>,
+    },
 }
 
 pub struct ExprAst {
@@ -1121,6 +1129,12 @@ impl Parser {
                         return None;
                     }
                     Kind::Constructor
+                } else if name
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_lowercase())
+                {
+                    Kind::Prop
                 } else {
                     Kind::Type
                 };
@@ -2067,7 +2081,29 @@ impl Parser {
             None
         };
         if let Some(is_forall) = quantifier {
+            let prop_param = self.eat(|kind| matches!(kind, TokenKind::At));
             let (name, _, _) = self.parse_ident()?;
+            if prop_param {
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::Dot),
+                    "E-PARSE-EXPECTED-DOT",
+                    "命题参数量词后期望 `.`",
+                ) {
+                    return None;
+                }
+                let body = self.parse_prop()?;
+                return Some(if is_forall {
+                    PropAst::ForallProp {
+                        name,
+                        body: Box::new(body),
+                    }
+                } else {
+                    PropAst::ExistsProp {
+                        name,
+                        body: Box::new(body),
+                    }
+                });
+            }
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Colon),
                 "E-PARSE-EXPECTED-COLON",

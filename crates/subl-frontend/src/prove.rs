@@ -93,6 +93,16 @@ fn prove_depth(
             }
             false
         }
+        PropKind::ForallProp { body, .. } => prove_depth(facts, body, self_term, nat_ty, depth + 1),
+        PropKind::ExistsProp { name, body } => {
+            for witness in witness_candidates(facts, goal, name) {
+                let instance = subst_named(body, name, &witness);
+                if prove_depth(facts, &instance, self_term, nat_ty, depth + 1) {
+                    return true;
+                }
+            }
+            false
+        }
     }
 }
 
@@ -179,6 +189,9 @@ fn collect_terms(prop: &Prop, out: &mut Vec<Term>) {
             let _ = name;
             collect_terms(body, out);
         }
+        PropKind::ForallProp { body, .. } | PropKind::ExistsProp { body, .. } => {
+            collect_terms(body, out);
+        }
         PropKind::Atom(_) | PropKind::True | PropKind::False => {}
     }
 }
@@ -247,6 +260,24 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
                 PropKind::Exists {
                     name: bound.clone(),
                     ty: *ty,
+                    body: Box::new(subst_named(body, name, term)),
+                }
+            }
+            PropKind::ForallProp { name: bound, body } => {
+                if bound == name {
+                    return prop.clone();
+                }
+                PropKind::ForallProp {
+                    name: bound.clone(),
+                    body: Box::new(subst_named(body, name, term)),
+                }
+            }
+            PropKind::ExistsProp { name: bound, body } => {
+                if bound == name {
+                    return prop.clone();
+                }
+                PropKind::ExistsProp {
+                    name: bound.clone(),
                     body: Box::new(subst_named(body, name, term)),
                 }
             }
@@ -380,7 +411,9 @@ fn negate_nnf(prop: &Prop) -> Option<Prop> {
         PropKind::Atom(_)
         | PropKind::TypeOf { .. }
         | PropKind::Forall { .. }
-        | PropKind::Exists { .. } => return None,
+        | PropKind::Exists { .. }
+        | PropKind::ForallProp { .. }
+        | PropKind::ExistsProp { .. } => return None,
     };
     Some(Prop {
         kind,
@@ -439,7 +472,11 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
             let negated = negate_nnf(inner)?;
             dnf_clauses(&negated)
         }
-        PropKind::TypeOf { .. } | PropKind::Forall { .. } | PropKind::Exists { .. } => None,
+        PropKind::TypeOf { .. }
+        | PropKind::Forall { .. }
+        | PropKind::Exists { .. }
+        | PropKind::ForallProp { .. }
+        | PropKind::ExistsProp { .. } => None,
     }
 }
 
@@ -613,7 +650,9 @@ fn certificates_for(
         PropKind::Atom(_)
         | PropKind::TypeOf { .. }
         | PropKind::Forall { .. }
-        | PropKind::Exists { .. } => None,
+        | PropKind::Exists { .. }
+        | PropKind::ForallProp { .. }
+        | PropKind::ExistsProp { .. } => None,
     };
     if direct.is_some() {
         return direct;
@@ -922,7 +961,9 @@ fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> 
         | PropKind::TypeOf { .. }
         | PropKind::Implies(_, _)
         | PropKind::Forall { .. }
-        | PropKind::Exists { .. } => None,
+        | PropKind::Exists { .. }
+        | PropKind::ForallProp { .. }
+        | PropKind::ExistsProp { .. } => None,
     }
 }
 
@@ -1663,6 +1704,14 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 ty: *ty,
                 body: Box::new(subst_self(body, Some(self_term))),
             },
+            PropKind::ForallProp { name, body } => PropKind::ForallProp {
+                name: name.clone(),
+                body: Box::new(subst_self(body, Some(self_term))),
+            },
+            PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+                name: name.clone(),
+                body: Box::new(subst_self(body, Some(self_term))),
+            },
         },
         span: prop.span,
     }
@@ -1761,6 +1810,22 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                 PropKind::Exists {
                     name: name.clone(),
                     ty: *ty,
+                    body: Box::new(subst_prop_with(body, &inner)),
+                }
+            }
+            PropKind::ForallProp { name, body } => {
+                let mut inner = map.clone();
+                inner.remove(name);
+                PropKind::ForallProp {
+                    name: name.clone(),
+                    body: Box::new(subst_prop_with(body, &inner)),
+                }
+            }
+            PropKind::ExistsProp { name, body } => {
+                let mut inner = map.clone();
+                inner.remove(name);
+                PropKind::ExistsProp {
+                    name: name.clone(),
                     body: Box::new(subst_prop_with(body, &inner)),
                 }
             }

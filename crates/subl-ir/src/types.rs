@@ -29,6 +29,7 @@ impl Prim {
 pub enum Kind {
     Type,
     Constructor,
+    Prop,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -70,6 +70,14 @@ pub enum PropKind {
         ty: TypeId,
         body: Box<Prop>,
     },
+    ForallProp {
+        name: String,
+        body: Box<Prop>,
+    },
+    ExistsProp {
+        name: String,
+        body: Box<Prop>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

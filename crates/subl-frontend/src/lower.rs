@@ -786,6 +786,17 @@ pub fn lower(
                     span,
                 };
             }
+            for param in sig.type_params.iter().rev() {
+                if param.kind == Kind::Prop {
+                    form = Prop {
+                        kind: PropKind::ForallProp {
+                            name: param.name.clone(),
+                            body: Box::new(form),
+                        },
+                        span,
+                    };
+                }
+            }
             TheoremInfo {
                 name: qualified(&sig.module, &sig.root_key),
                 form,
@@ -1646,6 +1657,20 @@ impl<'a> Lowerer<'a> {
 
             let ret = self.refine_return(ret, &sig.post);
 
+            let mut companion_args = Vec::new();
+            for arg in args {
+                if let Some(term) = term_of_ast(arg) {
+                    companion_args.push(term_label(&term));
+                }
+            }
+            self.facts.push(Prop {
+                kind: PropKind::Atom(format!("{callee}<{}>", companion_args.join(","))),
+                span,
+            });
+            for post in &sig.post {
+                self.facts.push(subst_prop_with(post, &param_map));
+            }
+
             for dict in &sig.dict_params {
                 let arg = self.build_dict_arg(dict, &subst, span);
                 arg_ids.push(arg);
@@ -2093,7 +2118,141 @@ impl<'a> Lowerer<'a> {
     fn find_theorem(&self, form: &Prop) -> Option<&TheoremInfo> {
         self.theorems
             .iter()
-            .find(|theorem| Self::prop_eq_ignore_span(&theorem.form, form))
+            .find(|theorem| Self::prop_alpha_eq(&theorem.form, form))
+    }
+
+    fn prop_alpha_eq(left: &Prop, right: &Prop) -> bool {
+        Self::prop_alpha_eq_bound(left, right, &mut BTreeMap::new())
+    }
+
+    fn prop_alpha_eq_bound(
+        left: &Prop,
+        right: &Prop,
+        bound: &mut BTreeMap<String, String>,
+    ) -> bool {
+        match (&left.kind, &right.kind) {
+            (PropKind::Atom(a), PropKind::Atom(b)) => {
+                bound.get(a).map_or(a == b, |renamed| renamed == b)
+            }
+            (PropKind::True, PropKind::True) | (PropKind::False, PropKind::False) => true,
+            (
+                PropKind::Rel {
+                    op: left_op,
+                    lhs: left_lhs,
+                    rhs: left_rhs,
+                },
+                PropKind::Rel {
+                    op: right_op,
+                    lhs: right_lhs,
+                    rhs: right_rhs,
+                },
+            ) => {
+                left_op == right_op
+                    && Self::term_alpha_eq(left_lhs, right_lhs, bound)
+                    && Self::term_alpha_eq(left_rhs, right_rhs, bound)
+            }
+            (
+                PropKind::TypeOf {
+                    term: left_term,
+                    ty: left_ty,
+                },
+                PropKind::TypeOf {
+                    term: right_term,
+                    ty: right_ty,
+                },
+            ) => left_ty == right_ty && Self::term_alpha_eq(left_term, right_term, bound),
+            (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
+            | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b)) => {
+                Self::prop_alpha_eq_bound(left_a, right_a, bound)
+                    && Self::prop_alpha_eq_bound(left_b, right_b, bound)
+            }
+            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+                Self::prop_alpha_eq_bound(left_a, right_a, bound)
+                    && Self::prop_alpha_eq_bound(left_b, right_b, bound)
+            }
+            (PropKind::Not(left), PropKind::Not(right)) => {
+                Self::prop_alpha_eq_bound(left, right, bound)
+            }
+            (
+                PropKind::Forall {
+                    name: left_name,
+                    ty: left_ty,
+                    body: left_body,
+                },
+                PropKind::Forall {
+                    name: right_name,
+                    ty: right_ty,
+                    body: right_body,
+                },
+            )
+            | (
+                PropKind::Exists {
+                    name: left_name,
+                    ty: left_ty,
+                    body: left_body,
+                },
+                PropKind::Exists {
+                    name: right_name,
+                    ty: right_ty,
+                    body: right_body,
+                },
+            ) => {
+                if left_ty != right_ty {
+                    return false;
+                }
+                bound.insert(left_name.clone(), right_name.clone());
+                let equal = Self::prop_alpha_eq_bound(left_body, right_body, bound);
+                bound.remove(left_name);
+                equal
+            }
+            (
+                PropKind::ForallProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ForallProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            )
+            | (
+                PropKind::ExistsProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ExistsProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            ) => {
+                bound.insert(left_name.clone(), right_name.clone());
+                let equal = Self::prop_alpha_eq_bound(left_body, right_body, bound);
+                bound.remove(left_name);
+                equal
+            }
+            _ => false,
+        }
+    }
+
+    fn term_alpha_eq(left: &Term, right: &Term, bound: &BTreeMap<String, String>) -> bool {
+        match (left, right) {
+            (Term::Var(left), Term::Var(right)) => bound
+                .get(left)
+                .map_or(left == right, |renamed| renamed == right),
+            (Term::Nat(left), Term::Nat(right)) => left == right,
+            (Term::Rat(left_n, left_d), Term::Rat(right_n, right_d)) => {
+                left_n == right_n && left_d == right_d
+            }
+            (Term::SelfValue, Term::SelfValue) => true,
+            (Term::Add(left_a, left_b), Term::Add(right_a, right_b))
+            | (Term::Sub(left_a, left_b), Term::Sub(right_a, right_b))
+            | (Term::Mul(left_a, left_b), Term::Mul(right_a, right_b))
+            | (Term::Div(left_a, left_b), Term::Div(right_a, right_b)) => {
+                Self::term_alpha_eq(left_a, right_a, bound)
+                    && Self::term_alpha_eq(left_b, right_b, bound)
+            }
+            _ => false,
+        }
     }
 
     fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
@@ -3347,7 +3506,7 @@ impl<'a> Lowerer<'a> {
                                     );
                                 }
                             }
-                            if !Self::prop_eq_ignore_span(&conclusion_prop, &theorem.post) {
+                            if !Self::prop_alpha_eq(&conclusion_prop, &theorem.post) {
                                 proven = false;
                                 self.diags.push(
                                     Diagnostic::error(
@@ -4223,6 +4382,18 @@ fn prop_of_ast(
                 )?),
             }
         }
+        PropAst::ForallProp { name, body } => PropKind::ForallProp {
+            name: name.clone(),
+            body: Box::new(prop_of_ast(
+                body, span, types, type_names, module, params, diags,
+            )?),
+        },
+        PropAst::ExistsProp { name, body } => PropKind::ExistsProp {
+            name: name.clone(),
+            body: Box::new(prop_of_ast(
+                body, span, types, type_names, module, params, diags,
+            )?),
+        },
         PropAst::Exists { name, ty, body } => {
             let ty = resolve_type_in(types, type_names, module, params, ty, diags);
             PropKind::Exists {
@@ -5072,6 +5243,19 @@ fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, Type
             types.intern(Type::Union(members))
         }
         Type::Prim(_) | Type::Dict(_) => ty,
+    }
+}
+
+fn term_label(term: &Term) -> String {
+    match term {
+        Term::Nat(value) => value.to_string(),
+        Term::Rat(numerator, denominator) => format!("{numerator}/{denominator}"),
+        Term::Var(name) => name.clone(),
+        Term::SelfValue => "$".to_string(),
+        Term::Add(lhs, rhs) => format!("({} + {})", term_label(lhs), term_label(rhs)),
+        Term::Sub(lhs, rhs) => format!("({} - {})", term_label(lhs), term_label(rhs)),
+        Term::Mul(lhs, rhs) => format!("({} * {})", term_label(lhs), term_label(rhs)),
+        Term::Div(lhs, rhs) => format!("({} / {})", term_label(lhs), term_label(rhs)),
     }
 }
 

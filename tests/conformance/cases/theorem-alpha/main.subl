@@ -1,0 +1,9 @@
+@theorem
+fun refl(n: Int): Null<(n = n)> {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    ∵ ∀ k : Int. (k = k), ∴ (n = n)
+    print("ok")
+}

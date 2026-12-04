@@ -1,0 +1,8 @@
+fun inc(x: Int)<x > 0>: Int<x + 1 > 0> = x + 1
+
+fun main(): IO[Null] {
+    var n: Int = 1
+    var y = inc(n)
+    ∴ n + 1 > 0
+    print(toStr(y))
+}

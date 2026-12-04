@@ -1,0 +1,9 @@
+@theorem
+fun selfOr[q](): Null<(q ∨ q)> {
+    axiom q ∨ q
+}
+
+fun main(): IO[Null] {
+    ∵ ∀@q. (q ∨ q), ∴ (q ∨ q)
+    print("ok")
+}
