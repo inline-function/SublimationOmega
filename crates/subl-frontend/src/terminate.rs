@@ -220,6 +220,9 @@ impl<'a> Checker<'a> {
                 self.walk(action, smaller, current, params);
                 self.walk(rest, smaller, current, params);
             }
+            ExprKind::Inst { value } => {
+                self.walk(value, smaller, current, params);
+            }
             ExprKind::DictCall { args, .. } => {
                 for arg in args {
                     self.walk(arg, smaller, current, params);
@@ -481,6 +484,7 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
             collect_edges(action, hir, def_index, out);
             collect_edges(rest, hir, def_index, out);
         }
+        ExprKind::Inst { value } => collect_edges(value, hir, def_index, out),
         ExprKind::DictCall { args, .. } => {
             for arg in args {
                 collect_edges(arg, hir, def_index, out);

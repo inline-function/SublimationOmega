@@ -1628,14 +1628,38 @@ impl<'a> Lowerer<'a> {
             } = self.types.get(ty).clone()
             {
                 if type_args.is_empty() {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "E-CANNOT-INFER",
-                            format!("多态函数值 `{callee}` 需要显式类型实参"),
-                        )
-                        .with_span(span),
-                    );
-                    ty
+                    match self.types.get(body).clone() {
+                        Type::Fun {
+                            params: body_params,
+                            ..
+                        } => {
+                            let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+                            for (param_ty, arg) in body_params.iter().zip(arg_ids.iter()) {
+                                let actual = self.type_of(*arg);
+                                unify_pattern(self.types, *param_ty, actual, &mut subst);
+                            }
+                            if bound.iter().any(|(index, _)| !subst.contains_key(index)) {
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-CANNOT-INFER",
+                                        format!("无法推断多态函数值 `{callee}` 的类型实参"),
+                                    )
+                                    .with_span(span),
+                                );
+                            }
+                            self.substitute(body, &subst)
+                        }
+                        _ => {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-CANNOT-INFER",
+                                    format!("无法从调用推断多态函数值 `{callee}`"),
+                                )
+                                .with_span(span),
+                            );
+                            ty
+                        }
+                    }
                 } else {
                     if type_args.len() != bound.len() {
                         self.diags.push(
@@ -2530,6 +2554,27 @@ impl<'a> Lowerer<'a> {
         Some(extensions)
     }
 
+    fn instantiate_forall(
+        &mut self,
+        params: Vec<(u32, Kind)>,
+        body: TypeId,
+        expected: TypeId,
+    ) -> Option<TypeId> {
+        let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+        if !unify_pattern(self.types, body, expected, &mut subst) {
+            return None;
+        }
+        if params.iter().any(|(index, _)| !subst.contains_key(index)) {
+            return None;
+        }
+        let instantiated = self.substitute(body, &subst);
+        if is_subtype(self.types, instantiated, expected) {
+            Some(instantiated)
+        } else {
+            None
+        }
+    }
+
     fn coerce(
         &mut self,
         value: ExprId,
@@ -2539,6 +2584,16 @@ impl<'a> Lowerer<'a> {
     ) -> ExprId {
         if actual == expected {
             return value;
+        }
+
+        if let Type::Forall { params, body } = self.types.get(actual).clone() {
+            if !matches!(self.types.get(expected), Type::Forall { .. }) {
+                if let Some(instantiated) = self.instantiate_forall(params, body, expected) {
+                    return self
+                        .hir
+                        .add_expr(ExprKind::Inst { value }, instantiated, span);
+                }
+            }
         }
 
         if matches!(self.types.get(expected), Type::Param(_)) {
@@ -3122,7 +3177,9 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
                     let ty = self.substitute(field.ty, &subst);
-                    self.locals.insert(binding.clone(), ty);
+                    if binding != "_" {
+                        self.locals.insert(binding.clone(), ty);
+                    }
                     lowered.push(Binding {
                         name: binding.clone(),
                         ty,

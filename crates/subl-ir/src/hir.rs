@@ -96,6 +96,9 @@ pub enum ExprKind {
         param: String,
         rest: ExprId,
     },
+    Inst {
+        value: ExprId,
+    },
     With {
         receiver: ExprId,
         body: ExprId,

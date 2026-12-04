@@ -1,6 +1,13 @@
 fun identity[T](x: T): T = x
 
+fun applyTwice(g: forall [T] (T) => T, x: Nat): Nat = g(g(x))
+
 fun main(): IO[Null] {
     var f: (Nat) => Nat = identity
     print(toStr(f(1)))
+
+    var g: forall [T] (T) => T = identity
+    print(g("omega"))
+
+    print(toStr(applyTwice(identity, 2)))
 }

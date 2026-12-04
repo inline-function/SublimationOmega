@@ -305,6 +305,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             sanitize(param),
             emit_expr(ir, *rest)?
         ),
+        ExprKind::Inst { value } => emit_expr(ir, *value)?,
         ExprKind::With {
             receiver,
             body,
@@ -579,6 +580,9 @@ fn pattern_bindings(ir: &IrFile, pattern: &Pattern) -> Result<String> {
                 return Ok(out);
             };
             for (binding, field) in bindings.iter().zip(def.fields.iter()) {
+                if binding.name == "_" {
+                    continue;
+                }
                 out.push_str(&format!(
                     "    const {} = __v.{};\n",
                     sanitize(&binding.name),

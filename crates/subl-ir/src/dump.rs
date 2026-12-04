@@ -312,6 +312,10 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             writeln!(out, "{pad}  rest:").unwrap();
             dump_expr(ir, *rest, indent + 2, out);
         }
+        ExprKind::Inst { value } => {
+            writeln!(out, "{pad}inst : {ty}").unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
         ExprKind::With {
             receiver,
             body,

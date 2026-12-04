@@ -1696,7 +1696,18 @@ impl Parser {
         let mut bindings = Vec::new();
         if !self.at(|kind| matches!(kind, TokenKind::RParen)) {
             loop {
-                let (name, _, _) = self.parse_ident()?;
+                self.skip_trivia();
+                let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
+                    Some(TokenKind::Underscore) => {
+                        self.pos += 1;
+                        "_".to_string()
+                    }
+                    Some(TokenKind::Ident(name)) if name == "_" => {
+                        self.pos += 1;
+                        "_".to_string()
+                    }
+                    _ => self.parse_ident()?.0,
+                };
                 bindings.push(name);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
