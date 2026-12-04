@@ -1,19 +1,40 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
-    Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FunDef,
-    FunKind, Header, Hir, IrFile, Kind, MethodResolution, Modules, Param, Pattern, Prim, Proofs,
-    Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef, SymbolKind,
-    SymbolTable, Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef, TypeTable,
+    Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FarkasCertificate,
+    FieldDef, FunDef, FunKind, Header, Hir, IrFile, Kind, MethodResolution, Modules, Param,
+    Pattern, Prim, Proofs, Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef,
+    SymbolKind, SymbolTable, Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef,
+    TypeTable,
 };
 
 type TypeParams = BTreeMap<String, (u32, Kind)>;
+
+fn verify_goal(
+    certificates: &mut Vec<FarkasCertificate>,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    if !prove(facts, goal, self_term, nat_ty) {
+        return false;
+    }
+    if let Some((terms, contradiction)) = farkas_certificate(facts, goal, self_term) {
+        certificates.push(FarkasCertificate {
+            terms,
+            contradiction,
+            span: goal.span,
+        });
+    }
+    true
+}
 
 use crate::parser::{
     ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
     TypeKindAst, VarDeclAst,
 };
-use crate::prove::{prove, subst_prop_with};
+use crate::prove::{farkas_certificate, prove, subst_prop_with};
 
 #[derive(Clone)]
 struct FunSig {
@@ -88,6 +109,7 @@ pub fn lower(
     let mut symbols = SymbolTable::default();
     let mut hir = Hir::default();
     let mut props: Vec<Prop> = Vec::new();
+    let mut certificates: Vec<FarkasCertificate> = Vec::new();
     let module_names: BTreeSet<String> = modules
         .modules
         .iter()
@@ -743,6 +765,7 @@ pub fn lower(
             type_constraints: BTreeMap::new(),
             type_params_map: BTreeMap::new(),
             props: &mut props,
+            certificates: &mut certificates,
             facts: Vec::new(),
             global_facts: &global_facts,
             current_module: String::new(),
@@ -794,6 +817,7 @@ pub fn lower(
             props,
             facts: Vec::new(),
             obligations: Vec::new(),
+            certificates,
         },
         modules,
         scopes: Scopes::default(),
@@ -989,6 +1013,7 @@ struct Lowerer<'a> {
     type_constraints: BTreeMap<u32, ConstraintInfo>,
     type_params_map: TypeParams,
     props: &'a mut Vec<Prop>,
+    certificates: &'a mut Vec<FarkasCertificate>,
     facts: Vec<Prop>,
     global_facts: &'a [Prop],
     current_module: String,
@@ -1546,7 +1571,7 @@ impl<'a> Lowerer<'a> {
             }
             for pre in &sig.pre {
                 let goal = subst_prop_with(pre, &param_map);
-                if !prove(&self.facts, &goal, None, self.nat_ty) {
+                if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
                     self.diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件").with_span(span),
                     );
@@ -2056,7 +2081,13 @@ impl<'a> Lowerer<'a> {
                     return;
                 };
                 for goal in goals {
-                    if !prove(&self.facts, goal, Some(&term), self.nat_ty) {
+                    if !verify_goal(
+                        self.certificates,
+                        &self.facts,
+                        goal,
+                        Some(&term),
+                        self.nat_ty,
+                    ) {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),
@@ -3124,7 +3155,13 @@ impl<'a> Lowerer<'a> {
 
                     let mut facts = self.facts.clone();
                     facts.push(premise_prop.clone());
-                    let proven = prove(&facts, &conclusion_prop, None, self.nat_ty);
+                    let proven = verify_goal(
+                        self.certificates,
+                        &facts,
+                        &conclusion_prop,
+                        None,
+                        self.nat_ty,
+                    );
                     if !proven {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明 `∴` 后的结论")

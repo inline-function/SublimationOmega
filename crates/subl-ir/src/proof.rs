@@ -9,6 +9,26 @@ pub struct Proofs {
     pub props: Vec<Prop>,
     pub facts: Vec<Fact>,
     pub obligations: Vec<Obligation>,
+    pub certificates: Vec<FarkasCertificate>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FarkasSource {
+    Fact(usize),
+    GoalNegation,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FarkasTerm {
+    pub source: FarkasSource,
+    pub coefficient: i128,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct FarkasCertificate {
+    pub terms: Vec<FarkasTerm>,
+    pub contradiction: i128,
+    pub span: Span,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

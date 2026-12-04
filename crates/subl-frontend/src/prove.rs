@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use subl_ir::{Prop, PropKind, RelOp, Term, TypeId};
+use subl_ir::{FarkasSource, FarkasTerm, Prop, PropKind, RelOp, Term, TypeId};
 
 /// Small proof engine: propositional reasoning, linear arithmetic over
 /// integers (multiple variables), and quantifier/induction tactics. It
@@ -18,6 +18,23 @@ fn prove_depth(
 ) -> bool {
     if depth > 32 {
         return false;
+    }
+
+    // DNF normalization: turn the goal into a disjunction of conjunctive
+    // clauses and prove any one clause. This makes conjunctions under
+    // disjunctions (and negated conjunctions) explicit.
+    if let Some(clauses) = dnf_clauses(goal) {
+        let nontrivial =
+            clauses.len() > 1 || clauses.first().is_some_and(|clause| clause.len() > 1);
+        if nontrivial
+            && clauses.iter().any(|clause| {
+                clause
+                    .iter()
+                    .all(|literal| prove_depth(facts, literal, self_term, nat_ty, depth + 1))
+            })
+        {
+            return true;
+        }
     }
 
     // Disjunctive facts are used by case analysis: the goal must hold in both
@@ -338,6 +355,94 @@ fn negate(op: RelOp) -> RelOp {
     }
 }
 
+/// Negation normal form for propositional structure. Quantifiers, atoms and
+/// other opaque goals return `None`, in which case DNF normalization is skipped.
+fn negate_nnf(prop: &Prop) -> Option<Prop> {
+    let kind = match &prop.kind {
+        PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+            op: negate(*op),
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+        },
+        PropKind::Not(inner) => return Some((**inner).clone()),
+        PropKind::And(lhs, rhs) => {
+            PropKind::Or(Box::new(negate_nnf(lhs)?), Box::new(negate_nnf(rhs)?))
+        }
+        PropKind::Or(lhs, rhs) => {
+            PropKind::And(Box::new(negate_nnf(lhs)?), Box::new(negate_nnf(rhs)?))
+        }
+        PropKind::Implies(premise, conclusion) => PropKind::And(
+            Box::new((**premise).clone()),
+            Box::new(negate_nnf(conclusion)?),
+        ),
+        PropKind::True => PropKind::False,
+        PropKind::False => PropKind::True,
+        PropKind::Atom(_)
+        | PropKind::TypeOf { .. }
+        | PropKind::Forall { .. }
+        | PropKind::Exists { .. } => return None,
+    };
+    Some(Prop {
+        kind,
+        span: prop.span,
+    })
+}
+
+const DNF_CLAUSE_LIMIT: usize = 64;
+
+/// Convert a proposition into disjunctive normal form. The result is a list of
+/// clauses; each clause is a conjunction of literals. An empty clause list means
+/// `false`, and a single empty clause means `true`.
+fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
+    match &prop.kind {
+        PropKind::True => Some(vec![Vec::new()]),
+        PropKind::False => Some(Vec::new()),
+        PropKind::Rel { .. } | PropKind::Atom(_) => Some(vec![vec![prop.clone()]]),
+        PropKind::And(lhs, rhs) => {
+            let left = dnf_clauses(lhs)?;
+            let right = dnf_clauses(rhs)?;
+            if left.len().saturating_mul(right.len()) > DNF_CLAUSE_LIMIT {
+                return None;
+            }
+            let mut clauses = Vec::new();
+            for left_clause in &left {
+                for right_clause in &right {
+                    let mut clause = left_clause.clone();
+                    clause.extend(right_clause.iter().cloned());
+                    clauses.push(clause);
+                }
+            }
+            Some(clauses)
+        }
+        PropKind::Or(lhs, rhs) => {
+            let mut clauses = dnf_clauses(lhs)?;
+            clauses.extend(dnf_clauses(rhs)?);
+            if clauses.len() > DNF_CLAUSE_LIMIT {
+                return None;
+            }
+            Some(clauses)
+        }
+        PropKind::Implies(premise, conclusion) => {
+            let disjunction = Prop {
+                kind: PropKind::Or(
+                    Box::new(Prop {
+                        kind: PropKind::Not(premise.clone()),
+                        span: prop.span,
+                    }),
+                    conclusion.clone(),
+                ),
+                span: prop.span,
+            };
+            dnf_clauses(&disjunction)
+        }
+        PropKind::Not(inner) => {
+            let negated = negate_nnf(inner)?;
+            dnf_clauses(&negated)
+        }
+        PropKind::TypeOf { .. } | PropKind::Forall { .. } | PropKind::Exists { .. } => None,
+    }
+}
+
 fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let goal = subst_self(goal, self_term);
     let mut expanded = facts.to_vec();
@@ -362,8 +467,12 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
 
 fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
     let mut system = Vec::new();
-    for fact in facts {
-        collect_inequalities(&subst_self(fact, self_term), &mut system);
+    for (index, fact) in facts.iter().enumerate() {
+        collect_inequalities(
+            &subst_self(fact, self_term),
+            FarkasSource::Fact(index),
+            &mut system,
+        );
     }
     matches!(
         infeasible(
@@ -371,10 +480,59 @@ fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
             Inequality {
                 coeffs: BTreeMap::new(),
                 constant: 0,
+                terms: BTreeMap::new(),
             },
         ),
-        Some(true)
+        Infeasibility::Infeasible(_)
     )
+}
+
+/// Attempt to build an explicit Farkas multiplier certificate for a goal that is
+/// proved by linear arithmetic. Returns `None` when the goal is not a direct
+/// linear contradiction/relation.
+pub fn farkas_certificate(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+) -> Option<(Vec<FarkasTerm>, i128)> {
+    let goal = subst_self(goal, self_term);
+    let extra = match &goal.kind {
+        PropKind::False => Inequality {
+            coeffs: BTreeMap::new(),
+            constant: 0,
+            terms: BTreeMap::new(),
+        },
+        PropKind::Rel { op, lhs, rhs } if !matches!(op, RelOp::Eq | RelOp::Ne) => {
+            negated_inequality(*op, lhs, rhs, FarkasSource::GoalNegation)?
+        }
+        _ => return None,
+    };
+    let mut system = Vec::new();
+    let mut atoms = Vec::new();
+    for fact in facts {
+        flatten_conjuncts(fact, &mut atoms);
+    }
+    for (index, atom) in atoms.iter().enumerate() {
+        collect_inequalities(
+            &subst_self(atom, self_term),
+            FarkasSource::Fact(index),
+            &mut system,
+        );
+    }
+    match infeasible(system, extra) {
+        Infeasibility::Infeasible(contradiction) => Some((
+            contradiction
+                .terms
+                .into_iter()
+                .map(|(source, coefficient)| FarkasTerm {
+                    source,
+                    coefficient,
+                })
+                .collect(),
+            contradiction.constant,
+        )),
+        Infeasibility::Feasible | Infeasibility::Unknown => None,
+    }
 }
 
 fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
@@ -421,36 +579,50 @@ fn prove_linear(op: RelOp, lhs: &Term, rhs: &Term, facts: &[Prop]) -> bool {
         }
         RelOp::Ne => false,
         _ => {
-            let Some(negated) = negated_inequality(op, lhs, rhs) else {
+            let Some(negated) = negated_inequality(op, lhs, rhs, FarkasSource::GoalNegation) else {
                 return false;
             };
             let mut system = Vec::new();
-            for fact in facts {
-                collect_inequalities(fact, &mut system);
+            for (index, fact) in facts.iter().enumerate() {
+                collect_inequalities(fact, FarkasSource::Fact(index), &mut system);
             }
-            matches!(infeasible(system, negated), Some(true))
+            matches!(infeasible(system, negated), Infeasibility::Infeasible(_))
         }
     }
 }
 
-fn negated_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
+fn negated_inequality(
+    op: RelOp,
+    lhs: &Term,
+    rhs: &Term,
+    source: FarkasSource,
+) -> Option<Inequality> {
     match op {
-        RelOp::Le => encode_inequality(RelOp::Gt, lhs, rhs),
-        RelOp::Lt => encode_inequality(RelOp::Ge, lhs, rhs),
-        RelOp::Ge => encode_inequality(RelOp::Lt, lhs, rhs),
-        RelOp::Gt => encode_inequality(RelOp::Le, lhs, rhs),
+        RelOp::Le => encode_inequality(RelOp::Gt, lhs, rhs, source),
+        RelOp::Lt => encode_inequality(RelOp::Ge, lhs, rhs, source),
+        RelOp::Ge => encode_inequality(RelOp::Lt, lhs, rhs, source),
+        RelOp::Gt => encode_inequality(RelOp::Le, lhs, rhs, source),
         RelOp::Eq | RelOp::Ne => None,
     }
 }
 
-fn collect_inequalities(prop: &Prop, out: &mut Vec<Inequality>) {
+fn flatten_conjuncts(prop: &Prop, out: &mut Vec<Prop>) {
+    if let PropKind::And(lhs, rhs) = &prop.kind {
+        flatten_conjuncts(lhs, out);
+        flatten_conjuncts(rhs, out);
+    } else {
+        out.push(prop.clone());
+    }
+}
+
+fn collect_inequalities(prop: &Prop, source: FarkasSource, out: &mut Vec<Inequality>) {
     match &prop.kind {
         PropKind::Rel { op, lhs, rhs } => match op {
             RelOp::Eq => {
-                if let Some(ineq) = encode_inequality(RelOp::Le, lhs, rhs) {
+                if let Some(ineq) = encode_inequality(RelOp::Le, lhs, rhs, source.clone()) {
                     out.push(ineq);
                 }
-                if let Some(ineq) = encode_inequality(RelOp::Ge, lhs, rhs) {
+                if let Some(ineq) = encode_inequality(RelOp::Ge, lhs, rhs, source) {
                     out.push(ineq);
                 }
             }
@@ -462,23 +634,24 @@ fn collect_inequalities(prop: &Prop, out: &mut Vec<Inequality>) {
                         out.push(Inequality {
                             coeffs: BTreeMap::new(),
                             constant: 1,
+                            terms: BTreeMap::from([(source, 1)]),
                         });
                     }
                 }
             }
             _ => {
-                if let Some(ineq) = encode_inequality(*op, lhs, rhs) {
+                if let Some(ineq) = encode_inequality(*op, lhs, rhs, source) {
                     out.push(ineq);
                 }
             }
         },
         PropKind::And(lhs, rhs) => {
-            collect_inequalities(lhs, out);
-            collect_inequalities(rhs, out);
+            collect_inequalities(lhs, source.clone(), out);
+            collect_inequalities(rhs, source, out);
         }
         PropKind::Not(inner) => {
             if let PropKind::Rel { op, lhs, rhs } = &inner.kind {
-                if let Some(ineq) = encode_inequality(negate(*op), lhs, rhs) {
+                if let Some(ineq) = encode_inequality(negate(*op), lhs, rhs, source) {
                     out.push(ineq);
                 }
             }
@@ -491,6 +664,7 @@ fn collect_inequalities(prop: &Prop, out: &mut Vec<Inequality>) {
 struct Inequality {
     coeffs: BTreeMap<String, i128>,
     constant: i128,
+    terms: BTreeMap<FarkasSource, i128>,
 }
 
 impl Inequality {
@@ -502,6 +676,11 @@ impl Inequality {
                 .map(|(name, coefficient)| (name.clone(), coefficient * factor))
                 .collect(),
             constant: self.constant * factor,
+            terms: self
+                .terms
+                .iter()
+                .map(|(source, coefficient)| (source.clone(), coefficient * factor))
+                .collect(),
         }
     }
 
@@ -511,20 +690,31 @@ impl Inequality {
             *self.coeffs.entry(name.clone()).or_insert(0) += coefficient * factor;
         }
         self.coeffs.retain(|_, coefficient| *coefficient != 0);
+        for (source, coefficient) in &other.terms {
+            *self.terms.entry(source.clone()).or_insert(0) += coefficient * factor;
+        }
+        self.terms.retain(|_, coefficient| *coefficient != 0);
     }
 }
 
-fn encode_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
+fn encode_inequality(
+    op: RelOp,
+    lhs: &Term,
+    rhs: &Term,
+    source: FarkasSource,
+) -> Option<Inequality> {
     let diff = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())))?;
-    let mut inequality = Inequality {
+    let inequality = Inequality {
         coeffs: diff.coeffs,
         constant: diff.constant,
+        terms: BTreeMap::new(),
     };
-    match op {
+    let mut result = match op {
         RelOp::Le => Some(inequality),
         RelOp::Lt => {
-            inequality.constant += 1;
-            Some(inequality)
+            let mut strict = inequality;
+            strict.constant += 1;
+            Some(strict)
         }
         RelOp::Ge => Some(inequality.scale(-1)),
         RelOp::Gt => {
@@ -533,33 +723,41 @@ fn encode_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
             Some(negated)
         }
         RelOp::Eq | RelOp::Ne => None,
-    }
+    }?;
+    result.terms = BTreeMap::from([(source, 1)]);
+    Some(result)
 }
 
-/// Fourier–Motzkin elimination. Returns `None` when the linear system grows
+enum Infeasibility {
+    Infeasible(Inequality),
+    Feasible,
+    Unknown,
+}
+
+/// Fourier–Motzkin elimination. Returns `Unknown` when the linear system grows
 /// beyond the small budget; callers then treat the goal as unproven.
-fn infeasible(mut system: Vec<Inequality>, extra: Inequality) -> Option<bool> {
+fn infeasible(mut system: Vec<Inequality>, extra: Inequality) -> Infeasibility {
     system.push(extra);
     loop {
         system.retain(|inequality| !(inequality.coeffs.is_empty() && inequality.constant <= 0));
-        if system
+        if let Some(contradiction) = system
             .iter()
-            .any(|inequality| inequality.coeffs.is_empty() && inequality.constant > 0)
+            .find(|inequality| inequality.coeffs.is_empty() && inequality.constant > 0)
         {
-            return Some(true);
+            return Infeasibility::Infeasible(contradiction.clone());
         }
         if system.is_empty() {
-            return Some(false);
+            return Infeasibility::Feasible;
         }
         if system.len() > 512 {
-            return None;
+            return Infeasibility::Unknown;
         }
 
         let mut variables: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         for inequality in &system {
             variables.extend(inequality.coeffs.keys().cloned());
         }
-        let variable = variables.into_iter().min_by_key(|variable| {
+        let Some(variable) = variables.into_iter().min_by_key(|variable| {
             let mut lower = 0usize;
             let mut upper = 0usize;
             for inequality in &system {
@@ -570,7 +768,9 @@ fn infeasible(mut system: Vec<Inequality>, extra: Inequality) -> Option<bool> {
                 }
             }
             lower * upper
-        })?;
+        }) else {
+            return Infeasibility::Unknown;
+        };
 
         let mut lower = Vec::new();
         let mut upper = Vec::new();
@@ -1262,5 +1462,72 @@ mod tests {
         let facts = vec![rel(RelOp::Ge, Term::Var("n".into()), Term::Nat(0))];
         let goal = rel(RelOp::Ge, Term::Var("n".into()), Term::Nat(1));
         assert!(!prove(&facts, &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn proves_dnf_goal_with_conjunction() {
+        let facts = vec![rel(RelOp::Lt, v("x"), Term::Nat(0))];
+        let goal = Prop {
+            kind: PropKind::Or(
+                Box::new(Prop {
+                    kind: PropKind::And(
+                        Box::new(rel(RelOp::Lt, v("x"), Term::Nat(0))),
+                        Box::new(rel(RelOp::Ne, v("x"), Term::Nat(1))),
+                    ),
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+                Box::new(rel(RelOp::Lt, v("x"), Term::Nat(1))),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&facts, &goal, None, TypeId(0)));
+
+        let unprovable = Prop {
+            kind: PropKind::Or(
+                Box::new(Prop {
+                    kind: PropKind::And(
+                        Box::new(rel(RelOp::Lt, v("x"), Term::Nat(0))),
+                        Box::new(rel(RelOp::Gt, v("x"), Term::Nat(0))),
+                    ),
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+                Box::new(rel(RelOp::Gt, v("x"), Term::Nat(5))),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!prove(&facts, &unprovable, None, TypeId(0)));
+    }
+
+    #[test]
+    fn farkas_certificate_has_multipliers() {
+        let facts = vec![
+            rel(RelOp::Le, v("x"), v("y")),
+            rel(RelOp::Le, v("y"), v("z")),
+            rel(RelOp::Lt, v("z"), v("x")),
+        ];
+        let goal = Prop {
+            kind: PropKind::False,
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&facts, &goal, None, TypeId(0)));
+        let (terms, contradiction) = farkas_certificate(&facts, &goal, None).expect("certificate");
+        assert_eq!(contradiction, 1);
+        assert_eq!(terms.len(), 3);
+        assert!(terms.iter().all(|term| term.coefficient == 1));
+
+        let facts = vec![rel(RelOp::Le, v("x"), v("y"))];
+        let goal = rel(
+            RelOp::Le,
+            Term::Sub(Box::new(v("x")), Box::new(Term::Nat(1))),
+            v("y"),
+        );
+        let (terms, contradiction) =
+            farkas_certificate(&facts, &goal, None).expect("relational certificate");
+        assert_eq!(contradiction, 2);
+        assert_eq!(terms.len(), 2);
+        assert!(terms.iter().all(|term| term.coefficient == 1));
+        assert!(terms
+            .iter()
+            .any(|term| matches!(term.source, FarkasSource::GoalNegation)));
     }
 }

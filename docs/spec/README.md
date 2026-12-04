@@ -121,6 +121,7 @@ map  : IO[T].((T) => U) => IO[U]
 - lambda 参数可省略类型，由期望类型双向推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
 - forall 类型可作为类型实参（impredicative）；独立泛型 lambda `{ [T] (x: T) => x }` 自动泛化为 forall
 - 析取事实通过分情况证明参与 LP；多不等式可做 Farkas 风格线性组合
+- 目标先做 DNF 归一化；线性矛盾会记录显式 Farkas 乘子证书
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
 - `Rat` 用精确分数表示；字面量、四则运算、比较与 `toStr` 都走有理运行时
 - 命题支持 `∀ x : T. P` / `∃ x : T. P`；证明器做量词实例化、witness 搜索、Nat 归纳与有理线性算术

@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use crate::{
-    Callee, Def, ExprId, ExprKind, IrFile, Kind, MethodResolution, Pattern, PropId, PropKind,
-    RelOp, Span, SymbolTable, Term, Type, TypeId, TypeTable,
+    Callee, Def, ExprId, ExprKind, FarkasSource, IrFile, Kind, MethodResolution, Pattern, PropId,
+    PropKind, RelOp, Span, SymbolTable, Term, Type, TypeId, TypeTable,
 };
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
@@ -150,6 +150,30 @@ pub fn dump(ir: &IrFile) -> String {
             "  [{index}] {} @ {}",
             prop_text(ir, PropId(index as u32)),
             fmt_span(prop.span)
+        )
+        .unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "certificates:").unwrap();
+    for (index, certificate) in ir.proofs.certificates.iter().enumerate() {
+        let terms = certificate
+            .terms
+            .iter()
+            .map(|term| {
+                let source = match term.source {
+                    FarkasSource::Fact(fact) => format!("fact{fact}"),
+                    FarkasSource::GoalNegation => "goal".to_string(),
+                };
+                format!("{}{}", term.coefficient, source)
+            })
+            .collect::<Vec<_>>()
+            .join(" + ");
+        writeln!(
+            out,
+            "  [{index}] {terms} => {} > 0 @ {}",
+            certificate.contradiction,
+            fmt_span(certificate.span)
         )
         .unwrap();
     }

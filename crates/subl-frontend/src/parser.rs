@@ -2070,6 +2070,18 @@ impl Parser {
             });
         }
 
+        if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+            let inner = self.in_nesting(|parser| parser.parse_prop())?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::RParen),
+                "E-PARSE-EXPECTED-RPAREN",
+                "命题表达式后期望 `)`",
+            ) {
+                return None;
+            }
+            return Some(inner);
+        }
+
         if self.eat(|kind| matches!(kind, TokenKind::True)) {
             return Some(PropAst::True);
         }
@@ -2102,6 +2114,8 @@ impl Parser {
             Some(RelOp::Ne)
         } else if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
             Some(RelOp::Lt)
+        } else if self.eat(|kind| matches!(kind, TokenKind::Gt)) {
+            Some(RelOp::Gt)
         } else if self.eat(|kind| matches!(kind, TokenKind::Le)) {
             Some(RelOp::Le)
         } else if self.eat(|kind| matches!(kind, TokenKind::Ge)) {
@@ -2157,6 +2171,15 @@ impl Parser {
         self.skip_trivia();
         let token = self.tokens.get(self.pos)?.clone();
         match token.kind {
+            TokenKind::Minus => {
+                self.pos += 1;
+                let inner = self.parse_prop_primary()?;
+                let zero = ExprAst {
+                    kind: ExprKindAst::Nat(0),
+                    span: token.span,
+                };
+                Some(self.make_binop(BinOp::Sub, zero, inner))
+            }
             TokenKind::Nat(value) => {
                 self.pos += 1;
                 Some(ExprAst {
