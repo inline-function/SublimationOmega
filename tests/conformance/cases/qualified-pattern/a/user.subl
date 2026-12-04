@@ -1,0 +1,6 @@
+struct User(name: Str)
+struct Marker
+
+fun make(): User = User("a")
+
+fun marker(): Marker = Marker

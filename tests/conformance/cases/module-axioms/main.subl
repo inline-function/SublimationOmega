@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    a.check()
+    b.check()
+    print("ok")
+}

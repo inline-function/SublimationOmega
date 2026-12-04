@@ -11,7 +11,13 @@ pub struct Ast {
     pub structs: Vec<StructAst>,
     pub unions: Vec<UnionAst>,
     pub traits: Vec<TraitAst>,
-    pub axioms: Vec<(PropAst, Span)>,
+    pub axioms: Vec<AxiomAst>,
+}
+
+pub struct AxiomAst {
+    pub module: String,
+    pub prop: PropAst,
+    pub span: Span,
 }
 
 pub struct StructAst {
@@ -292,7 +298,11 @@ impl Parser {
                     let span = self.span_range(start, end);
                     let node =
                         self.add_node(SyntaxKind::AxiomDecl, span, self.raw_children(start, end));
-                    self.ast.axioms.push((prop, span));
+                    self.ast.axioms.push(AxiomAst {
+                        module: String::new(),
+                        prop,
+                        span,
+                    });
                     root_children.push(Element::Node(node));
                 } else {
                     self.pos += 1;
@@ -1530,7 +1540,7 @@ impl Parser {
         match token.kind {
             TokenKind::Is => {
                 self.pos += 1;
-                let (name, _, _) = self.parse_ident()?;
+                let (name, _) = self.parse_qualified_name()?;
                 let bindings = if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
                     self.in_nesting(|parser| parser.parse_bindings())?
                 } else {
@@ -1550,8 +1560,8 @@ impl Parser {
                 self.pos += 1;
                 Some(PatternAst::Wild)
             }
-            TokenKind::Ident(name) => {
-                self.pos += 1;
+            TokenKind::Ident(_) => {
+                let (name, _) = self.parse_qualified_name()?;
                 Some(PatternAst::Name(name))
             }
             TokenKind::Nat(value) => {

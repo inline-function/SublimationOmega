@@ -319,13 +319,13 @@ pub fn lower(
     }
 
     let mut global_facts: Vec<Prop> = Vec::new();
-    for (axiom, span) in &ast.axioms {
+    for axiom in &ast.axioms {
         if let Some(prop) = prop_of_ast(
-            axiom,
-            *span,
+            &axiom.prop,
+            axiom.span,
             &mut types,
             &type_names,
-            "",
+            &axiom.module,
             &BTreeMap::new(),
             &mut diags,
         ) {

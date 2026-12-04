@@ -46,7 +46,8 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 多态函数值实例化、显式 `forall` / rank-2 多态函数值，以及
 `trait T[F[_]]` 类型构造子字典与按 `F` 的字典分发、trait 成员级
 类型参数、泛型扩展函数、真正的多态 `Functor[F[_]].map`，以及
-嵌套模块（`tool.deep.f`）、模块作用域类型名、`.subs` 脚本模式。
+嵌套模块（`tool.deep.f`）、模块作用域类型名、模块级 axiom、
+限定构造子模式、`.subs` 脚本模式。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

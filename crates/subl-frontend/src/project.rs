@@ -136,6 +136,9 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         for decl in &mut file_ast.traits {
             decl.module = file.module.clone();
         }
+        for axiom in &mut file_ast.axioms {
+            axiom.module = file.module.clone();
+        }
         ast.funs.extend(file_ast.funs);
         ast.structs.extend(file_ast.structs);
         ast.unions.extend(file_ast.unions);

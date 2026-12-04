@@ -1,0 +1,3 @@
+struct User(name: Str, age: Nat)
+
+fun make(): User = User("b", 2)
