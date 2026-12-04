@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile};
+use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile, Pattern, StructDef};
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
 /// an action is pure and the host decides when to run it.
@@ -39,6 +39,10 @@ pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
     let mut js = String::new();
     js.push_str("import { __io } from \"./runtime.mjs\";\n\n");
 
+    for def in &ir.types.structs {
+        emit_struct_class(&mut js, ir, def);
+    }
+
     for def in &ir.hir.defs {
         let Def::Fun(fun) = def;
         let name = ir.symbols.get(fun.id).mangled.clone();
@@ -61,6 +65,25 @@ pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
 
     fs::write(out_dir.join("main.mjs"), js).context("写入 main.mjs 失败")?;
     Ok(())
+}
+
+fn emit_struct_class(js: &mut String, ir: &IrFile, def: &StructDef) {
+    let name = ir.symbols.get(def.id).mangled.clone();
+    let tag = ir.symbols.get(def.id).mangled.clone();
+    let params = def
+        .fields
+        .iter()
+        .map(|field| sanitize(&field.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    js.push_str(&format!("class {name} {{\n  constructor({params}) {{\n"));
+    js.push_str(&format!("    this.__tag = {tag:?};\n"));
+    for field in &def.fields {
+        let field = sanitize(&field.name);
+        js.push_str(&format!("    this.{field} = {field};\n"));
+    }
+    js.push_str("  }\n}\n\n");
 }
 
 fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
@@ -122,24 +145,95 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             };
             format!("({lhs} {operator} {rhs})")
         }
+        ExprKind::Struct { def, args } => {
+            let name = &ir.symbols.get(*def).mangled;
+            let args = args
+                .iter()
+                .map(|arg| emit_expr(ir, *arg))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+            format!("new {name}({args})")
+        }
+        ExprKind::When { scrutinee, arms } => {
+            let mut body = String::new();
+            body.push_str(&format!("  const __v = {};\n", emit_expr(ir, *scrutinee)?));
+            for arm in arms {
+                let test = pattern_test(ir, &arm.pattern);
+                let bindings = pattern_bindings(ir, &arm.pattern)?;
+                let value = emit_expr(ir, arm.body)?;
+                body.push_str(&format!(
+                    "  if ({test}) {{\n{bindings}    return {value};\n  }}\n"
+                ));
+            }
+            body.push_str("  throw new Error(\"non-exhaustive when\");\n");
+            format!("(() => {{\n{body}}})()")
+        }
+        ExprKind::VarDecl { .. } => "null".to_string(),
         ExprKind::Block { stmts, value } => {
-            if stmts.is_empty() {
-                match value {
-                    Some(value) => emit_expr(ir, *value)?,
-                    None => "null".to_string(),
+            let mut body = String::new();
+            for stmt in stmts {
+                let expr = ir.hir.expr(*stmt);
+                match &expr.kind {
+                    ExprKind::VarDecl { name, value } => {
+                        body.push_str(&format!(
+                            "  const {} = {};\n",
+                            sanitize(name),
+                            emit_expr(ir, *value)?
+                        ));
+                    }
+                    _ => {
+                        body.push_str(&format!("  {};\n", emit_expr(ir, *stmt)?));
+                    }
                 }
-            } else {
-                let mut body = String::new();
-                for stmt in stmts {
-                    body.push_str(&format!("  {};\n", emit_expr(ir, *stmt)?));
-                }
-                if let Some(value) = value {
+            }
+            match value {
+                Some(value) => {
                     body.push_str(&format!("  return {};\n", emit_expr(ir, *value)?));
                 }
-                format!("(() => {{\n{body}}})()")
+                None => body.push_str("  return null;\n"),
             }
+            format!("(() => {{\n{body}}})()")
         }
     })
+}
+
+fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
+    match pattern {
+        Pattern::Wild | Pattern::Bind(_) => "true".to_string(),
+        Pattern::Ctor(def) | Pattern::Is { def, .. } => {
+            let tag = &ir.symbols.get(*def).mangled;
+            format!("__v.__tag === {tag:?}")
+        }
+        Pattern::LitNat(value) => format!("__v === BigInt({value})"),
+        Pattern::LitStr(value) => match serde_json::to_string(value) {
+            Ok(value) => format!("__v === {value}"),
+            Err(_) => "false".to_string(),
+        },
+        Pattern::LitBool(value) => format!("__v === {value}"),
+    }
+}
+
+fn pattern_bindings(ir: &IrFile, pattern: &Pattern) -> Result<String> {
+    let mut out = String::new();
+    match pattern {
+        Pattern::Bind(name) => {
+            out.push_str(&format!("    const {} = __v;\n", sanitize(name)));
+        }
+        Pattern::Is { def, bindings } => {
+            let Some(def) = ir.types.struct_def(*def) else {
+                return Ok(out);
+            };
+            for (binding, field) in bindings.iter().zip(def.fields.iter()) {
+                out.push_str(&format!(
+                    "    const {} = __v.{};\n",
+                    sanitize(&binding.name),
+                    sanitize(&field.name)
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(out)
 }
 
 fn sanitize(name: &str) -> String {

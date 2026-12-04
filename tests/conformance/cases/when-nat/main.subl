@@ -1,0 +1,7 @@
+fun label(n: Nat): Str = when(n) {
+    0 -> "zero"
+    1 -> "one"
+    else -> "many"
+}
+
+fun main(): IO[Null] = print(label(2))

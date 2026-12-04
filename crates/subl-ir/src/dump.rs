@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 
-use crate::{Callee, Def, ExprId, ExprKind, IrFile, Span, SymbolTable, Type, TypeId, TypeTable};
+use crate::{
+    Callee, Def, ExprId, ExprKind, IrFile, Pattern, Span, SymbolTable, Type, TypeId, TypeTable,
+};
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
 /// used by golden tests; byte-level determinism is checked separately.
@@ -41,6 +43,36 @@ pub fn dump(ir: &IrFile) -> String {
         let mut rendered = String::new();
         write_type(&ir.types, &ir.symbols, TypeId(index as u32), &mut rendered);
         writeln!(out, "  [{index}] {rendered}").unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "structs:").unwrap();
+    for def in &ir.types.structs {
+        let fields = def
+            .fields
+            .iter()
+            .map(|field| {
+                format!(
+                    "{}: {}",
+                    field.name,
+                    type_name(&ir.types, &ir.symbols, field.ty)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(out, "  [{}] {}({fields})", def.id.0, def.name).unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "unions:").unwrap();
+    for def in &ir.types.unions {
+        let members = def
+            .members
+            .iter()
+            .map(|member| ir.symbols.get(*member).name.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        writeln!(out, "  [{}] {} = {members}", def.id.0, def.name).unwrap();
     }
 
     writeln!(out).unwrap();
@@ -142,6 +174,29 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             dump_expr(ir, *lhs, indent + 2, out);
             dump_expr(ir, *rhs, indent + 2, out);
         }
+        ExprKind::Struct { def, args } => {
+            writeln!(out, "{pad}struct {} : {ty}", ir.symbols.get(*def).name).unwrap();
+            for arg in args {
+                dump_expr(ir, *arg, indent + 2, out);
+            }
+        }
+        ExprKind::When { scrutinee, arms } => {
+            writeln!(out, "{pad}when : {ty}").unwrap();
+            dump_expr(ir, *scrutinee, indent + 2, out);
+            for arm in arms {
+                writeln!(
+                    out,
+                    "{pad}  case {}:",
+                    pattern_name(&arm.pattern, &ir.symbols)
+                )
+                .unwrap();
+                dump_expr(ir, arm.body, indent + 4, out);
+            }
+        }
+        ExprKind::VarDecl { name, value } => {
+            writeln!(out, "{pad}var {name} : {ty}").unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
         ExprKind::Block { stmts, value } => {
             writeln!(out, "{pad}block : {ty}").unwrap();
             for stmt in stmts {
@@ -158,6 +213,25 @@ fn callee_name(callee: &Callee, symbols: &SymbolTable) -> String {
     match callee {
         Callee::Builtin(name) => format!("builtin:{name}"),
         Callee::Def(id) => format!("def:{}", symbols.get(*id).name),
+    }
+}
+
+fn pattern_name(pattern: &Pattern, symbols: &SymbolTable) -> String {
+    match pattern {
+        Pattern::Wild => "else".to_string(),
+        Pattern::Bind(name) => name.clone(),
+        Pattern::Ctor(id) => symbols.get(*id).name.clone(),
+        Pattern::Is { def, bindings } => {
+            let names = bindings
+                .iter()
+                .map(|binding| binding.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("is {}({names})", symbols.get(*def).name)
+        }
+        Pattern::LitNat(value) => value.to_string(),
+        Pattern::LitStr(value) => format!("{value:?}"),
+        Pattern::LitBool(value) => value.to_string(),
     }
 }
 

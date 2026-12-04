@@ -100,10 +100,13 @@ pub struct Token {
 pub enum SyntaxKind {
     Root,
     FunDecl,
+    StructDecl,
+    UnionDecl,
     ParamList,
     TypeRef,
     Expr,
     CallExpr,
+    WhenExpr,
     StrLit,
     NatLit,
     Error,

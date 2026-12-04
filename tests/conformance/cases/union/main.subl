@@ -1,0 +1,13 @@
+struct Red
+struct Green
+struct Blue
+
+type Color = Red | Green | Blue
+
+fun name(c: Color): Str = when(c) {
+    Red -> "red"
+    Green -> "green"
+    Blue -> "blue"
+}
+
+fun main(): IO[Null] = print(name(Green))

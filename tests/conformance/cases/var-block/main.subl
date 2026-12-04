@@ -1,0 +1,7 @@
+fun compute(n: Nat): Nat {
+    var a = n + 1
+    var b = a * 2
+    b - 3
+}
+
+fun main(): IO[Null] = print(toStr(compute(5)))

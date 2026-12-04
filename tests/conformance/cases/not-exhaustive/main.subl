@@ -1,0 +1,10 @@
+struct A
+struct B
+
+type AB = A | B
+
+fun f(x: AB): Nat = when(x) {
+    A -> 1
+}
+
+fun main(): IO[Null] = print("x")

@@ -35,16 +35,43 @@ pub enum Type {
     Param(u32),
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct FieldDef {
+    pub name: String,
+    pub ty: TypeId,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StructDef {
+    pub id: DefId,
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+    pub singleton: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UnionDef {
+    pub id: DefId,
+    pub name: String,
+    pub members: Vec<DefId>,
+}
+
 /// Interned type table. The first six entries are always the primitive types,
 /// in a fixed order, so `TypeId` output stays deterministic.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TypeTable {
     pub types: Vec<Type>,
+    pub structs: Vec<StructDef>,
+    pub unions: Vec<UnionDef>,
 }
 
 impl TypeTable {
     pub fn new() -> Self {
-        let mut table = TypeTable { types: Vec::new() };
+        let mut table = TypeTable {
+            types: Vec::new(),
+            structs: Vec::new(),
+            unions: Vec::new(),
+        };
         for prim in [
             Prim::Nat,
             Prim::Int,
@@ -78,6 +105,73 @@ impl TypeTable {
 
     pub fn get(&self, id: TypeId) -> &Type {
         &self.types[id.index()]
+    }
+
+    pub fn add_struct(&mut self, id: DefId, name: impl Into<String>) -> TypeId {
+        let ty = self.intern(Type::Named {
+            def: id,
+            args: Vec::new(),
+        });
+        self.structs.push(StructDef {
+            id,
+            name: name.into(),
+            fields: Vec::new(),
+            singleton: true,
+        });
+        ty
+    }
+
+    pub fn add_union(&mut self, id: DefId, name: impl Into<String>) -> TypeId {
+        let ty = self.intern(Type::Named {
+            def: id,
+            args: Vec::new(),
+        });
+        self.unions.push(UnionDef {
+            id,
+            name: name.into(),
+            members: Vec::new(),
+        });
+        ty
+    }
+
+    pub fn struct_def(&self, id: DefId) -> Option<&StructDef> {
+        self.structs.iter().find(|def| def.id == id)
+    }
+
+    pub fn struct_def_mut(&mut self, id: DefId) -> Option<&mut StructDef> {
+        self.structs.iter_mut().find(|def| def.id == id)
+    }
+
+    pub fn union_def(&self, id: DefId) -> Option<&UnionDef> {
+        self.unions.iter().find(|def| def.id == id)
+    }
+
+    pub fn union_def_mut(&mut self, id: DefId) -> Option<&mut UnionDef> {
+        self.unions.iter_mut().find(|def| def.id == id)
+    }
+
+    /// The `TypeId` of a named type definition (empty type arguments).
+    pub fn type_of_def(&self, def: DefId) -> Option<TypeId> {
+        self.types
+            .iter()
+            .position(
+                |ty| matches!(ty, Type::Named { def: d, args } if *d == def && args.is_empty()),
+            )
+            .map(|index| TypeId(index as u32))
+    }
+
+    pub fn struct_of_type(&self, ty: TypeId) -> Option<&StructDef> {
+        match self.get(ty) {
+            Type::Named { def, .. } => self.struct_def(*def),
+            _ => None,
+        }
+    }
+
+    pub fn union_of_type(&self, ty: TypeId) -> Option<&UnionDef> {
+        match self.get(ty) {
+            Type::Named { def, .. } => self.union_def(*def),
+            _ => None,
+        }
     }
 }
 

@@ -1,0 +1,11 @@
+struct Point(x: Nat, y: Nat)
+struct Origin
+
+type Shape = Point | Origin
+
+fun area(s: Shape): Nat = when(s) {
+    is Point(x, y) -> x * y
+    Origin -> 0
+}
+
+fun main(): IO[Null] = print(toStr(area(Point(3, 4))))

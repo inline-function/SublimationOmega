@@ -78,11 +78,54 @@ pub enum ExprKind {
         lhs: ExprId,
         rhs: ExprId,
     },
+    Struct {
+        def: DefId,
+        args: Vec<ExprId>,
+    },
+    When {
+        scrutinee: ExprId,
+        arms: Vec<Arm>,
+    },
+    VarDecl {
+        name: String,
+        value: ExprId,
+    },
     Block {
         stmts: Vec<ExprId>,
         value: Option<ExprId>,
     },
     Var(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: ExprId,
+    pub span: Span,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Binding {
+    pub name: String,
+    pub ty: TypeId,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum Pattern {
+    /// `_` or `else`
+    Wild,
+    /// A name that does not resolve to a singleton constructor.
+    Bind(String),
+    /// A bare singleton constructor, e.g. `Red`.
+    Ctor(DefId),
+    /// `is Point(x, y)` — type test plus field bindings.
+    Is {
+        def: DefId,
+        bindings: Vec<Binding>,
+    },
+    LitNat(u64),
+    LitStr(String),
+    LitBool(bool),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
