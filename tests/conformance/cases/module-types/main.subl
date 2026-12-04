@@ -1,0 +1,10 @@
+fun main(): IO[Null] {
+    var au: a.User = a.make()
+    var bu: b.User = b.make()
+    print(a.label(au))
+    print(b.label(bu))
+    print(toStr(b.ageOf(bu)))
+
+    var ac: a.User = a.User("c")
+    print(a.label(ac))
+}

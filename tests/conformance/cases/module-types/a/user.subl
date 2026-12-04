@@ -1,0 +1,5 @@
+struct User(name: Str)
+
+fun make(): User = User("a")
+
+fun label(u: User): Str = u.name

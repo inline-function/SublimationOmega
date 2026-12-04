@@ -1,0 +1,7 @@
+struct User(name: Str, age: Nat)
+
+fun make(): User = User("b", 2)
+
+fun label(u: User): Str = u.name
+
+fun ageOf(u: User): Nat = u.age

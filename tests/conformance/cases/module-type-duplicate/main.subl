@@ -1,0 +1,6 @@
+struct User(name: Str)
+struct User(age: Nat)
+
+fun main(): IO[Null] {
+    print("x")
+}

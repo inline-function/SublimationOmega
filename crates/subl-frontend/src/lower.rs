@@ -123,20 +123,16 @@ pub fn lower(
     let mut trait_ids: BTreeMap<String, DefId> = BTreeMap::new();
 
     for decl in &ast.structs {
-        if type_names.contains_key(&decl.name) {
+        let key = qualified(&decl.module, &decl.name);
+        if type_names.contains_key(&key) {
             diags.push(
-                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
+                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{key}`"))
                     .with_span(decl.span),
             );
             continue;
         }
-        let id = symbols.add(
-            &decl.name,
-            mangle(&decl.name),
-            SymbolKind::Struct,
-            decl.span,
-        );
-        let ty = types.add_struct(id, &decl.name);
+        let id = symbols.add(&key, mangle(&key), SymbolKind::Struct, decl.span);
+        let ty = types.add_struct(id, &key);
         if let Some(def) = types.struct_def_mut(id) {
             def.type_params = decl
                 .type_params
@@ -144,41 +140,44 @@ pub fn lower(
                 .map(|param| param.name.clone())
                 .collect();
         }
-        type_names.insert(decl.name.clone(), ty);
-        struct_ids.insert(decl.name.clone(), id);
+        type_names.insert(key.clone(), ty);
+        struct_ids.insert(key, id);
     }
 
     for decl in &ast.unions {
-        if type_names.contains_key(&decl.name) {
+        let key = qualified(&decl.module, &decl.name);
+        if type_names.contains_key(&key) {
             diags.push(
-                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
+                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{key}`"))
                     .with_span(decl.span),
             );
             continue;
         }
-        let id = symbols.add(&decl.name, mangle(&decl.name), SymbolKind::Union, decl.span);
-        let ty = types.add_union(id, &decl.name);
-        type_names.insert(decl.name.clone(), ty);
-        union_ids.insert(decl.name.clone(), id);
+        let id = symbols.add(&key, mangle(&key), SymbolKind::Union, decl.span);
+        let ty = types.add_union(id, &key);
+        type_names.insert(key.clone(), ty);
+        union_ids.insert(key, id);
     }
 
     for decl in &ast.traits {
-        if type_names.contains_key(&decl.name) {
+        let key = qualified(&decl.module, &decl.name);
+        if type_names.contains_key(&key) {
             diags.push(
-                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
+                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{key}`"))
                     .with_span(decl.span),
             );
             continue;
         }
-        let id = symbols.add(&decl.name, mangle(&decl.name), SymbolKind::Trait, decl.span);
-        let ty = types.add_trait(id, &decl.name);
-        type_names.insert(decl.name.clone(), ty);
-        trait_ids.insert(decl.name.clone(), id);
+        let id = symbols.add(&key, mangle(&key), SymbolKind::Trait, decl.span);
+        let ty = types.add_trait(id, &key);
+        type_names.insert(key.clone(), ty);
+        trait_ids.insert(key, id);
     }
 
     // ── Pass 1: struct fields ──
     for decl in &ast.structs {
-        let Some(id) = struct_ids.get(&decl.name).copied() else {
+        let key = qualified(&decl.module, &decl.name);
+        let Some(id) = struct_ids.get(&key).copied() else {
             continue;
         };
         let mut fields = Vec::new();
@@ -187,7 +186,14 @@ pub fn lower(
             params_map.insert(param.name.clone(), (index as u32, Kind::Type));
         }
         for field in &decl.fields {
-            let ty = resolve_type_in(&mut types, &type_names, &params_map, &field.ty, &mut diags);
+            let ty = resolve_type_in(
+                &mut types,
+                &type_names,
+                &decl.module,
+                &params_map,
+                &field.ty,
+                &mut diags,
+            );
             fields.push(FieldDef {
                 name: field.name.clone(),
                 ty,
@@ -201,12 +207,13 @@ pub fn lower(
 
     // ── Pass 2: union members ──
     for decl in &ast.unions {
-        let Some(id) = union_ids.get(&decl.name).copied() else {
+        let key = qualified(&decl.module, &decl.name);
+        let Some(id) = union_ids.get(&key).copied() else {
             continue;
         };
         let mut members = Vec::new();
         for member in &decl.members {
-            match struct_ids.get(member) {
+            match scoped_get(&struct_ids, &decl.module, member) {
                 Some(member_id) => members.push(*member_id),
                 None => diags.push(
                     Diagnostic::error(
@@ -224,7 +231,8 @@ pub fn lower(
 
     // ── Pass 3: trait members ──
     for decl in &ast.traits {
-        let Some(id) = trait_ids.get(&decl.name).copied() else {
+        let key = qualified(&decl.module, &decl.name);
+        let Some(id) = trait_ids.get(&key).copied() else {
             continue;
         };
         let mut params_map: TypeParams = BTreeMap::new();
@@ -250,12 +258,20 @@ pub fn lower(
                 .params
                 .iter()
                 .map(|param| {
-                    resolve_type_in(&mut types, &type_names, &member_map, &param.ty, &mut diags)
+                    resolve_type_in(
+                        &mut types,
+                        &type_names,
+                        &decl.module,
+                        &member_map,
+                        &param.ty,
+                        &mut diags,
+                    )
                 })
                 .collect();
             let ret = resolve_type_in(
                 &mut types,
                 &type_names,
+                &decl.module,
                 &member_map,
                 &member.ret,
                 &mut diags,
@@ -278,7 +294,7 @@ pub fn lower(
             .collect::<Vec<_>>();
         let mut parents = Vec::new();
         for parent in &decl.parents {
-            match type_names.get(parent).copied() {
+            match lookup_type(&type_names, &decl.module, parent) {
                 Some(ty) => match types.trait_of_type(ty) {
                     Some(def) => parents.push(def.id),
                     None => diags.push(
@@ -309,6 +325,7 @@ pub fn lower(
             *span,
             &mut types,
             &type_names,
+            "",
             &BTreeMap::new(),
             &mut diags,
         ) {
@@ -320,8 +337,9 @@ pub fn lower(
         .structs
         .iter()
         .filter_map(|decl| {
-            let def = *struct_ids.get(&decl.name)?;
-            let ty = *type_names.get(&decl.name)?;
+            let key = qualified(&decl.module, &decl.name);
+            let def = *struct_ids.get(&key)?;
+            let ty = *type_names.get(&key)?;
             let fields = types
                 .struct_def(def)
                 .map(|def: &StructDef| def.fields.clone())
@@ -331,7 +349,7 @@ pub fn lower(
                 .map(|def| def.type_params.clone())
                 .unwrap_or_default();
             Some((
-                decl.name.clone(),
+                key,
                 StructInfo {
                     def,
                     ty,
@@ -360,10 +378,24 @@ pub fn lower(
             .params
             .iter()
             .map(|param| {
-                resolve_type_in(&mut types, &type_names, &params_map, &param.ty, &mut diags)
+                resolve_type_in(
+                    &mut types,
+                    &type_names,
+                    &fun.module,
+                    &params_map,
+                    &param.ty,
+                    &mut diags,
+                )
             })
             .collect();
-        let ret = resolve_type_in(&mut types, &type_names, &params_map, &fun.ret, &mut diags);
+        let ret = resolve_type_in(
+            &mut types,
+            &type_names,
+            &fun.module,
+            &params_map,
+            &fun.ret,
+            &mut diags,
+        );
 
         if let Some(receiver_ast) = &fun.receiver {
             if fun.pre.is_some() || fun.post.is_some() {
@@ -375,6 +407,7 @@ pub fn lower(
             let receiver = resolve_type_in(
                 &mut types,
                 &type_names,
+                &fun.module,
                 &params_map,
                 receiver_ast,
                 &mut diags,
@@ -448,7 +481,7 @@ pub fn lower(
             let mut dict_params = Vec::new();
             for (param_index, type_param) in fun.type_params.iter().enumerate() {
                 let constraint = match &type_param.constraint {
-                    Some(name) => match type_names.get(name).copied() {
+                    Some(name) => match lookup_type(&type_names, &fun.module, name) {
                         Some(ty) => match types.trait_of_type(ty) {
                             Some(def) => Some(def.id),
                             None => {
@@ -509,6 +542,7 @@ pub fn lower(
                     fun.span,
                     &mut types,
                     &type_names,
+                    &fun.module,
                     &params_map,
                     &mut diags,
                 )
@@ -522,6 +556,7 @@ pub fn lower(
                     fun.span,
                     &mut types,
                     &type_names,
+                    &fun.module,
                     &params_map,
                     &mut diags,
                 )
@@ -627,6 +662,7 @@ pub fn lower(
 fn resolve_type_in(
     types: &mut TypeTable,
     type_names: &BTreeMap<String, TypeId>,
+    module: &str,
     params: &TypeParams,
     ast: &TypeAst,
     diags: &mut Vec<Diagnostic>,
@@ -634,7 +670,7 @@ fn resolve_type_in(
     match &ast.kind {
         TypeKindAst::Prim(prim) => types.prim(*prim),
         TypeKindAst::Io(inner) => {
-            let inner = resolve_type_in(types, type_names, params, inner, diags);
+            let inner = resolve_type_in(types, type_names, module, params, inner, diags);
             types.io(inner)
         }
         TypeKindAst::Fun {
@@ -643,9 +679,9 @@ fn resolve_type_in(
         } => {
             let resolved = fun_params
                 .iter()
-                .map(|param| resolve_type_in(types, type_names, params, param, diags))
+                .map(|param| resolve_type_in(types, type_names, module, params, param, diags))
                 .collect();
-            let ret = resolve_type_in(types, type_names, params, ret, diags);
+            let ret = resolve_type_in(types, type_names, module, params, ret, diags);
             types.intern(Type::Fun {
                 params: resolved,
                 ret,
@@ -667,7 +703,7 @@ fn resolve_type_in(
                 inner.insert(param.name.clone(), (index, param.kind));
                 bound.push((index, param.kind));
             }
-            let body = resolve_type_in(types, type_names, &inner, body, diags);
+            let body = resolve_type_in(types, type_names, module, &inner, body, diags);
             types.intern(Type::Forall {
                 params: bound,
                 body,
@@ -690,7 +726,7 @@ fn resolve_type_in(
                 }
                 let resolved_args: Vec<TypeId> = args
                     .iter()
-                    .map(|arg| resolve_type_in(types, type_names, params, arg, diags))
+                    .map(|arg| resolve_type_in(types, type_names, module, params, arg, diags))
                     .collect();
                 let func = types.intern(Type::Param(index));
                 return types.intern(Type::App {
@@ -699,7 +735,7 @@ fn resolve_type_in(
                 });
             }
 
-            let Some(base) = type_names.get(name).copied() else {
+            let Some(base) = lookup_type(type_names, module, name) else {
                 diags.push(
                     Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
                         .with_span(ast.span),
@@ -709,7 +745,7 @@ fn resolve_type_in(
 
             let resolved_args: Vec<TypeId> = args
                 .iter()
-                .map(|arg| resolve_type_in(types, type_names, params, arg, diags))
+                .map(|arg| resolve_type_in(types, type_names, module, params, arg, diags))
                 .collect();
 
             if resolved_args.is_empty() {
@@ -944,6 +980,7 @@ impl<'a> Lowerer<'a> {
         let receiver = resolve_type_in(
             self.types,
             self.type_names,
+            &fun.module,
             &params_map,
             receiver_ast,
             self.diags,
@@ -955,6 +992,7 @@ impl<'a> Lowerer<'a> {
                 resolve_type_in(
                     self.types,
                     self.type_names,
+                    &fun.module,
                     &params_map,
                     &param.ty,
                     self.diags,
@@ -964,6 +1002,7 @@ impl<'a> Lowerer<'a> {
         let ret = resolve_type_in(
             self.types,
             self.type_names,
+            &fun.module,
             &params_map,
             &fun.ret,
             self.diags,
@@ -1111,7 +1150,7 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        if let Some(info) = self.structs.get(name).cloned() {
+        if let Some(info) = self.resolve_struct(name) {
             if !info.fields.is_empty() {
                 self.diags.push(
                     Diagnostic::error(
@@ -1186,6 +1225,7 @@ impl<'a> Lowerer<'a> {
             resolved.push(resolve_type_in(
                 self.types,
                 self.type_names,
+                &self.current_module,
                 &self.type_params_map,
                 ast,
                 self.diags,
@@ -1213,6 +1253,10 @@ impl<'a> Lowerer<'a> {
             ty,
             span,
         )
+    }
+
+    fn resolve_struct(&self, name: &str) -> Option<StructInfo> {
+        scoped_get(self.structs, &self.current_module, name).cloned()
     }
 
     fn resolve_sig(&self, name: &str) -> Option<FunSig> {
@@ -1293,7 +1337,7 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        if let Some(info) = self.structs.get(callee).cloned() {
+        if let Some(info) = self.resolve_struct(callee) {
             let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
             if !type_args.is_empty() {
                 if type_args.len() != info.type_params.len() {
@@ -1313,6 +1357,7 @@ impl<'a> Lowerer<'a> {
                     let ty = resolve_type_in(
                         self.types,
                         self.type_names,
+                        &self.current_module,
                         &self.type_params_map,
                         ast,
                         self.diags,
@@ -1426,6 +1471,7 @@ impl<'a> Lowerer<'a> {
                         let arg = resolve_type_in(
                             self.types,
                             self.type_names,
+                            &self.current_module,
                             &self.type_params_map,
                             ast,
                             self.diags,
@@ -1495,6 +1541,7 @@ impl<'a> Lowerer<'a> {
                 let ty = resolve_type_in(
                     self.types,
                     self.type_names,
+                    &self.current_module,
                     &self.type_params_map,
                     ast,
                     self.diags,
@@ -1680,6 +1727,7 @@ impl<'a> Lowerer<'a> {
                                 *span,
                                 self.types,
                                 self.type_names,
+                                &self.current_module,
                                 &self.type_params_map,
                                 self.diags,
                             ) {
@@ -1945,7 +1993,7 @@ impl<'a> Lowerer<'a> {
         if let Some(path) = module_path(receiver) {
             if !path.is_empty() && self.module_names.contains(&path) {
                 let key = format!("{path}.{method}");
-                if self.sigs.contains_key(&key) {
+                if self.sigs.contains_key(&key) || self.structs.contains_key(&key) {
                     return self.lower_call(&key, &[], args, span);
                 }
             }
@@ -2381,6 +2429,7 @@ impl<'a> Lowerer<'a> {
                 let expected = resolve_type_in(
                     self.types,
                     self.type_names,
+                    &self.current_module,
                     &self.type_params_map,
                     annotation,
                     self.diags,
@@ -2409,6 +2458,7 @@ impl<'a> Lowerer<'a> {
                 let ty = resolve_type_in(
                     self.types,
                     self.type_names,
+                    &self.current_module,
                     &self.type_params_map,
                     &param.ty,
                     self.diags,
@@ -2523,6 +2573,7 @@ impl<'a> Lowerer<'a> {
                         *prop_span,
                         self.types,
                         self.type_names,
+                        &self.current_module,
                         &self.type_params_map,
                         self.diags,
                     ) {
@@ -2545,6 +2596,7 @@ impl<'a> Lowerer<'a> {
                         *prove_span,
                         self.types,
                         self.type_names,
+                        &self.current_module,
                         &self.type_params_map,
                         self.diags,
                     )
@@ -2557,6 +2609,7 @@ impl<'a> Lowerer<'a> {
                         *prove_span,
                         self.types,
                         self.type_names,
+                        &self.current_module,
                         &self.type_params_map,
                         self.diags,
                     )
@@ -2755,7 +2808,7 @@ impl<'a> Lowerer<'a> {
                 Pattern::Wild
             }
             PatternAst::Name(name) => {
-                if let Some(info) = self.structs.get(name).cloned() {
+                if let Some(info) = self.resolve_struct(name) {
                     if !info.fields.is_empty() {
                         self.diags.push(
                             Diagnostic::error(
@@ -2775,7 +2828,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             PatternAst::Is { name, bindings } => {
-                let Some(info) = self.structs.get(name).cloned() else {
+                let Some(info) = self.resolve_struct(name) else {
                     self.diags.push(
                         Diagnostic::error("E-TYPE-UNKNOWN", format!("未知构造子 `{name}`"))
                             .with_span(span),
@@ -2979,6 +3032,7 @@ fn prop_of_ast(
     span: subl_ir::Span,
     types: &mut TypeTable,
     type_names: &BTreeMap<String, TypeId>,
+    module: &str,
     params: &TypeParams,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Prop> {
@@ -3008,23 +3062,35 @@ fn prop_of_ast(
                 );
                 None
             })?;
-            let ty = resolve_type_in(types, type_names, params, ty, diags);
+            let ty = resolve_type_in(types, type_names, module, params, ty, diags);
             PropKind::TypeOf { term, ty }
         }
         PropAst::And(lhs, rhs) => PropKind::And(
-            Box::new(prop_of_ast(lhs, span, types, type_names, params, diags)?),
-            Box::new(prop_of_ast(rhs, span, types, type_names, params, diags)?),
+            Box::new(prop_of_ast(
+                lhs, span, types, type_names, module, params, diags,
+            )?),
+            Box::new(prop_of_ast(
+                rhs, span, types, type_names, module, params, diags,
+            )?),
         ),
         PropAst::Or(lhs, rhs) => PropKind::Or(
-            Box::new(prop_of_ast(lhs, span, types, type_names, params, diags)?),
-            Box::new(prop_of_ast(rhs, span, types, type_names, params, diags)?),
+            Box::new(prop_of_ast(
+                lhs, span, types, type_names, module, params, diags,
+            )?),
+            Box::new(prop_of_ast(
+                rhs, span, types, type_names, module, params, diags,
+            )?),
         ),
         PropAst::Implies(lhs, rhs) => PropKind::Implies(
-            Box::new(prop_of_ast(lhs, span, types, type_names, params, diags)?),
-            Box::new(prop_of_ast(rhs, span, types, type_names, params, diags)?),
+            Box::new(prop_of_ast(
+                lhs, span, types, type_names, module, params, diags,
+            )?),
+            Box::new(prop_of_ast(
+                rhs, span, types, type_names, module, params, diags,
+            )?),
         ),
         PropAst::Not(inner) => PropKind::Not(Box::new(prop_of_ast(
-            inner, span, types, type_names, params, diags,
+            inner, span, types, type_names, module, params, diags,
         )?)),
     };
     Some(Prop { kind, span })
@@ -3381,6 +3447,29 @@ fn unify(types: &TypeTable, a: TypeId, b: TypeId) -> Option<TypeId> {
     } else {
         None
     }
+}
+
+fn scoped_get<'a, T>(map: &'a BTreeMap<String, T>, module: &str, name: &str) -> Option<&'a T> {
+    if name.contains('.') {
+        return map.get(name);
+    }
+    let mut scope = module;
+    loop {
+        if !scope.is_empty() {
+            if let Some(value) = map.get(&format!("{scope}.{name}")) {
+                return Some(value);
+            }
+        }
+        match scope.rfind('.') {
+            Some(position) => scope = &scope[..position],
+            None => break,
+        }
+    }
+    map.get(name)
+}
+
+fn lookup_type(type_names: &BTreeMap<String, TypeId>, module: &str, name: &str) -> Option<TypeId> {
+    scoped_get(type_names, module, name).copied()
 }
 
 fn module_path(ast: &ExprAst) -> Option<String> {

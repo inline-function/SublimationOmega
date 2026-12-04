@@ -15,6 +15,7 @@ pub struct Ast {
 }
 
 pub struct StructAst {
+    pub module: String,
     pub name: String,
     pub type_params: Vec<TypeParamAst>,
     pub fields: Vec<FieldAst>,
@@ -27,12 +28,14 @@ pub struct FieldAst {
 }
 
 pub struct UnionAst {
+    pub module: String,
     pub name: String,
     pub members: Vec<String>,
     pub span: Span,
 }
 
 pub struct TraitAst {
+    pub module: String,
     pub name: String,
     pub type_params: Vec<TypeParamAst>,
     pub parents: Vec<String>,
@@ -433,6 +436,7 @@ impl Parser {
         let span = self.span_range(start, end);
         let node = self.add_node(SyntaxKind::StructDecl, span, self.raw_children(start, end));
         self.ast.structs.push(StructAst {
+            module: String::new(),
             name,
             type_params,
             fields,
@@ -503,6 +507,7 @@ impl Parser {
         let span = self.span_range(start, end);
         let node = self.add_node(SyntaxKind::UnionDecl, span, self.raw_children(start, end));
         self.ast.unions.push(UnionAst {
+            module: String::new(),
             name,
             members,
             span,
@@ -523,7 +528,7 @@ impl Parser {
         let mut parents = Vec::new();
         if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             loop {
-                let (parent, _, _) = self.parse_ident()?;
+                let (parent, _) = self.parse_qualified_name()?;
                 parents.push(parent);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
@@ -551,6 +556,7 @@ impl Parser {
         let span = self.span_range(start, end);
         let node = self.add_node(SyntaxKind::TraitDecl, span, self.raw_children(start, end));
         self.ast.traits.push(TraitAst {
+            module: String::new(),
             name,
             type_params,
             parents,
@@ -882,7 +888,7 @@ impl Parser {
             });
         }
 
-        let (name, span) = match token.kind {
+        let (mut name, mut span) = match token.kind {
             TokenKind::Ident(name) => (name, token.span),
             TokenKind::Null => ("Null".to_string(), token.span),
             _ => {
@@ -893,6 +899,49 @@ impl Parser {
             }
         };
         self.pos += 1;
+
+        if primitive(&name).is_none() && name != "IO" {
+            loop {
+                let save = self.pos;
+                self.skip_trivia();
+                if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
+                    self.pos = save;
+                    break;
+                }
+                self.skip_trivia();
+                let is_ident = matches!(
+                    self.tokens.get(self.pos).map(|token| &token.kind),
+                    Some(TokenKind::Ident(_))
+                );
+                if !is_ident {
+                    self.pos = save;
+                    break;
+                }
+                let mut peek = self.pos + 1;
+                while let Some(token) = self.tokens.get(peek) {
+                    if matches!(
+                        token.kind,
+                        TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment
+                    ) {
+                        peek += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if matches!(
+                    self.tokens.get(peek).map(|token| &token.kind),
+                    Some(TokenKind::LParen)
+                ) {
+                    // `fun User.show(...)`: the final segment is the method name.
+                    self.pos = save;
+                    break;
+                }
+                let (segment, _, segment_span) = self.parse_ident()?;
+                name.push('.');
+                name.push_str(&segment);
+                span = span.merge(segment_span);
+            }
+        }
 
         if name == "IO" && self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
             let inner = self.in_nesting(|parser| {
@@ -961,7 +1010,7 @@ impl Parser {
                     Kind::Type
                 };
                 let constraint = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
-                    let (trait_name, _, _) = self.parse_ident()?;
+                    let (trait_name, _) = self.parse_qualified_name()?;
                     Some(trait_name)
                 } else {
                     None
@@ -2101,6 +2150,33 @@ impl Parser {
             return Span::new(self.file, 0, 0);
         }
         self.tokens[start].span.merge(self.tokens[end - 1].span)
+    }
+
+    fn parse_qualified_name(&mut self) -> Option<(String, Span)> {
+        let (name, _, mut span) = self.parse_ident()?;
+        let mut name = name;
+        loop {
+            let save = self.pos;
+            self.skip_trivia();
+            if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
+                self.pos = save;
+                break;
+            }
+            self.skip_trivia();
+            let is_ident = matches!(
+                self.tokens.get(self.pos).map(|token| &token.kind),
+                Some(TokenKind::Ident(_))
+            );
+            if !is_ident {
+                self.pos = save;
+                break;
+            }
+            let (segment, _, segment_span) = self.parse_ident()?;
+            name.push('.');
+            name.push_str(&segment);
+            span = span.merge(segment_span);
+        }
+        Some((name, span))
     }
 
     fn parse_ident(&mut self) -> Option<(String, usize, Span)> {

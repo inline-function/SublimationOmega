@@ -127,6 +127,15 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         for fun in &mut file_ast.funs {
             fun.module = file.module.clone();
         }
+        for decl in &mut file_ast.structs {
+            decl.module = file.module.clone();
+        }
+        for decl in &mut file_ast.unions {
+            decl.module = file.module.clone();
+        }
+        for decl in &mut file_ast.traits {
+            decl.module = file.module.clone();
+        }
         ast.funs.extend(file_ast.funs);
         ast.structs.extend(file_ast.structs);
         ast.unions.extend(file_ast.unions);
