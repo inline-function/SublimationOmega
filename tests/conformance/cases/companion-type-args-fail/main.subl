@@ -1,0 +1,11 @@
+fun keep[T](x: T): T<x : T> {
+    axiom x : T
+    x
+}
+
+fun main(): IO[Null] {
+    var n: Nat = 1
+    var y = keep[Nat](n)
+    ∴ n : Str
+    print("x")
+}

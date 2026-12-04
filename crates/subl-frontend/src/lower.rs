@@ -1690,7 +1690,8 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 for pre in &sig.pre {
-                    let goal = subst_prop_with(pre, &param_map);
+                    let pre = self.substitute_prop_types(pre, &subst);
+                    let goal = subst_prop_with(&pre, &param_map);
                     if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件")
@@ -1727,7 +1728,8 @@ impl<'a> Lowerer<'a> {
                 };
                 self.facts.push(companion.clone());
                 for post in &sig.post {
-                    let post = subst_prop_with(post, &param_map);
+                    let post = self.substitute_prop_types(post, &subst);
+                    let post = subst_prop_with(&post, &param_map);
                     self.facts.push(Prop {
                         kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
                         span,
@@ -1814,7 +1816,7 @@ impl<'a> Lowerer<'a> {
             } else {
                 self.types.intern(Type::Named {
                     def: info.def,
-                    args: resolved_args,
+                    args: resolved_args.clone(),
                 })
             };
 
@@ -1824,8 +1826,22 @@ impl<'a> Lowerer<'a> {
                     param_map.insert(field.name.clone(), term);
                 }
             }
+            let companion = Prop {
+                kind: PropKind::Companion {
+                    name: callee.to_string(),
+                    type_args: resolved_args,
+                    args: info
+                        .fields
+                        .iter()
+                        .zip(args.iter())
+                        .filter_map(|(_, arg)| term_of_ast(arg))
+                        .collect(),
+                },
+                span,
+            };
             for pre in &info.pre {
-                let goal = subst_prop_with(pre, &param_map);
+                let pre = self.substitute_prop_types(pre, &subst);
+                let goal = subst_prop_with(&pre, &param_map);
                 if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
                     self.diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "无法证明结构体构造上文")
@@ -1842,8 +1858,14 @@ impl<'a> Lowerer<'a> {
                 ty,
                 span,
             );
+            self.facts.push(companion.clone());
             for pre in &info.pre {
-                self.facts.push(subst_prop_with(pre, &param_map));
+                let pre = self.substitute_prop_types(pre, &subst);
+                let post = subst_prop_with(&pre, &param_map);
+                self.facts.push(Prop {
+                    kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                    span,
+                });
             }
             return result;
         }
@@ -2647,6 +2669,76 @@ impl<'a> Lowerer<'a> {
                         .all(|(left, right)| left == right)
             }
             _ => false,
+        }
+    }
+
+    fn substitute_prop_types(&mut self, prop: &Prop, subst: &BTreeMap<u32, TypeId>) -> Prop {
+        let kind = match &prop.kind {
+            PropKind::Atom(name) => PropKind::Atom(name.clone()),
+            PropKind::True => PropKind::True,
+            PropKind::False => PropKind::False,
+            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+                op: *op,
+                lhs: lhs.clone(),
+                rhs: rhs.clone(),
+            },
+            PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+                term: term.clone(),
+                ty: substitute_type(self.types, *ty, subst),
+            },
+            PropKind::And(lhs, rhs) => PropKind::And(
+                Box::new(self.substitute_prop_types(lhs, subst)),
+                Box::new(self.substitute_prop_types(rhs, subst)),
+            ),
+            PropKind::Or(lhs, rhs) => PropKind::Or(
+                Box::new(self.substitute_prop_types(lhs, subst)),
+                Box::new(self.substitute_prop_types(rhs, subst)),
+            ),
+            PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(self.substitute_prop_types(lhs, subst)),
+                Box::new(self.substitute_prop_types(rhs, subst)),
+            ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
+                Box::new(self.substitute_prop_types(lhs, subst)),
+                Box::new(self.substitute_prop_types(rhs, subst)),
+            ),
+            PropKind::Not(inner) => {
+                PropKind::Not(Box::new(self.substitute_prop_types(inner, subst)))
+            }
+            PropKind::Forall { name, ty, body } => PropKind::Forall {
+                name: name.clone(),
+                ty: substitute_type(self.types, *ty, subst),
+                body: Box::new(self.substitute_prop_types(body, subst)),
+            },
+            PropKind::Exists { name, ty, body } => PropKind::Exists {
+                name: name.clone(),
+                ty: substitute_type(self.types, *ty, subst),
+                body: Box::new(self.substitute_prop_types(body, subst)),
+            },
+            PropKind::ForallProp { name, body } => PropKind::ForallProp {
+                name: name.clone(),
+                body: Box::new(self.substitute_prop_types(body, subst)),
+            },
+            PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+                name: name.clone(),
+                body: Box::new(self.substitute_prop_types(body, subst)),
+            },
+            PropKind::Companion {
+                name,
+                type_args,
+                args,
+            } => PropKind::Companion {
+                name: name.clone(),
+                type_args: type_args
+                    .iter()
+                    .map(|ty| substitute_type(self.types, *ty, subst))
+                    .collect(),
+                args: args.clone(),
+            },
+        };
+        Prop {
+            kind,
+            span: prop.span,
         }
     }
 
@@ -4358,8 +4450,25 @@ impl<'a> Lowerer<'a> {
                             field_map.insert(field.name.clone(), Term::Var(binding.clone()));
                         }
                     }
+                    let companion = Prop {
+                        kind: PropKind::Companion {
+                            name: name.clone(),
+                            type_args: self.type_args_of(scrutinee_ty),
+                            args: bindings
+                                .iter()
+                                .filter(|binding| binding.as_str() != "_")
+                                .map(|binding| Term::Var(binding.clone()))
+                                .collect(),
+                        },
+                        span: arm.span,
+                    };
+                    self.facts.push(companion.clone());
                     for pre in &info.pre {
-                        self.facts.push(subst_prop_with(pre, &field_map));
+                        let post = subst_prop_with(pre, &field_map);
+                        self.facts.push(Prop {
+                            kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                            span: arm.span,
+                        });
                     }
                 }
             }
