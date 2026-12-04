@@ -264,7 +264,13 @@ export const __root = {
       throw new Error(message);
     },
   }),
-  par2: (first, second, okTag, errTag, pairTag) => ({
+  ioOk: (value, okTag) => ({
+    run: async () => ({ __tag: okTag, value }),
+  }),
+  ioResultFail: (message, errTag) => ({
+    run: async () => ({ __tag: errTag, error: message }),
+  }),
+  par2Plain: (first, second, okTag, errTag, pairTag) => ({
     run: async () => {
       const settled = await Promise.allSettled([first.run(), second.run()]);
       for (const item of settled) {
@@ -278,6 +284,34 @@ export const __root = {
           __tag: pairTag,
           first: settled[0].value,
           second: settled[1].value,
+        },
+      };
+    },
+  }),
+  par2: (first, second, okTag, errTag, pairTag) => ({
+    run: async () => {
+      const settled = await Promise.allSettled([first.run(), second.run()]);
+      for (const item of settled) {
+        if (item.status === "rejected") {
+          return { __tag: errTag, error: String(item.reason) };
+        }
+      }
+      const results = settled.map((item) => item.value);
+      const failure = results.find(
+        (result) =>
+          result !== null &&
+          typeof result === "object" &&
+          result.__tag === errTag,
+      );
+      if (failure) {
+        return { __tag: errTag, error: failure.error };
+      }
+      return {
+        __tag: okTag,
+        value: {
+          __tag: pairTag,
+          first: results[0].value,
+          second: results[1].value,
         },
       };
     },
@@ -454,6 +488,9 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "par2Result",
                         "ioPure",
                         "ioFail",
+                        "ioOk",
+                        "ioResultFail",
+                        "par2Plain",
                         "par2",
                         "now",
                         "rand",
@@ -476,7 +513,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                                 sanitize(name)
                             )
                         }
-                        "par2" => {
+                        "par2" | "par2Plain" => {
                             let ok = stdlib_type_tag(ir, "Ok")?;
                             let err = stdlib_type_tag(ir, "Err")?;
                             let pair = stdlib_type_tag(ir, "Pair")?;
@@ -484,6 +521,14 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                                 "__root.{}({args}, {ok:?}, {err:?}, {pair:?})",
                                 sanitize(name)
                             )
+                        }
+                        "ioOk" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            format!("__root.{}({args}, {ok:?})", sanitize(name))
+                        }
+                        "ioResultFail" => {
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            format!("__root.{}({args}, {err:?})", sanitize(name))
                         }
                         _ => format!("__root.{}({args})", sanitize(name)),
                     }

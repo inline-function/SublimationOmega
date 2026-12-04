@@ -1,0 +1,6 @@
+1
+x
+alpha
+beta
+failed
+both-error

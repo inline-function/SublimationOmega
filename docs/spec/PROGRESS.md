@@ -150,8 +150,9 @@
 - [x] M6 IO Result 错误通道 `readFileResult` / `writeFileResult`
 - [x] M6 泛型 `Result[T, E]` 与失败读写传播
 - [x] M6 并发 IO 组合子 `par2Result`（并行读取 + Result 聚合）
-- [x] M6 泛型并发组合子 `par2[A, B]`（`Pair[A, B]` + Result 错误聚合）
-- [x] M6 泛型 `@root`（`ioPure[A]`）与 `ioFail`
+- [x] M6 泛型 `par2[A, B]`：输入 `IO[Result[A, Str]]`，自动解包并聚合 `Pair[A, B]`
+- [x] M6 `par2Plain[A, B]` 保留普通 `IO[A]` 并发
+- [x] M6 泛型 `@root`（`ioPure[A]` / `ioOk[A]`）与 `ioFail` / `ioResultFail`
 - [x] M6 bind/do 与真实 stdin/文件读写
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
