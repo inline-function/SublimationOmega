@@ -662,15 +662,40 @@ impl Parser {
             return false;
         }
         index += 1;
-        while let Some(token) = self.tokens.get(index) {
-            if matches!(
-                &token.kind,
-                TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment
-            ) {
-                index += 1;
-            } else {
-                break;
+        let skip_trivia = |mut index: usize, tokens: &[Token]| {
+            while let Some(token) = tokens.get(index) {
+                if matches!(
+                    &token.kind,
+                    TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment
+                ) {
+                    index += 1;
+                } else {
+                    break;
+                }
             }
+            index
+        };
+        index = skip_trivia(index, &self.tokens);
+        if matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::LBracket)
+        ) {
+            let mut depth = 0usize;
+            while let Some(token) = self.tokens.get(index) {
+                match token.kind {
+                    TokenKind::LBracket => depth += 1,
+                    TokenKind::RBracket => {
+                        depth -= 1;
+                        if depth == 0 {
+                            index += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                index += 1;
+            }
+            index = skip_trivia(index, &self.tokens);
         }
         matches!(
             self.tokens.get(index).map(|token| &token.kind),

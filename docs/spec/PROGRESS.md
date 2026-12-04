@@ -90,6 +90,9 @@
 - [x] 泛型 trait 声明 `trait T[F[_]]`
 - [x] 类型构造子约束 `[F[_]: T]` 与构造子字典（按 `F` 分发）
 - [x] `F[A]` 接收者上的 trait 方法分发与字典转发
+- [x] trait 成员级类型参数 `fun map[A, B](...)`
+- [x] 泛型扩展函数 `fun Box[A].map[A, B](...)`
+- [x] 真正的多态 `Functor[F[_]].map`（Nat / Str 元素）
 - [x] 多 witness 与首个匹配
 - [ ] 隐式上转
 - [x] `@root` 信任边界（仅受信 `stdlib` 模块）
@@ -112,5 +115,6 @@
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
 - [x] M8 类型构造子字典与 `trait T[F[_]]`
+- [x] M8 成员级类型参数与多态 `Functor.map`
+- [x] M8 泛型扩展函数与方法调用
 - [ ] M8 隐式实例化与完整 rank-N
-- [ ] M8 成员级类型参数的 trait 方法（完整 `Functor.map`）

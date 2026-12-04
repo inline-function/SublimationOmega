@@ -44,7 +44,8 @@ lambda、`with/apply/run`、块内 IO 序列、`axiom`/`∵∴`、前后件与
 受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
 trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参数、
 多态函数值实例化、显式 `forall` / rank-2 多态函数值，以及
-`trait T[F[_]]` 类型构造子字典与按 `F` 的字典分发。
+`trait T[F[_]]` 类型构造子字典与按 `F` 的字典分发、trait 成员级
+类型参数、泛型扩展函数，以及真正的多态 `Functor[F[_]].map`。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

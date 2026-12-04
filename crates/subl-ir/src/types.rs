@@ -83,6 +83,8 @@ pub struct UnionDef {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TraitMember {
     pub name: String,
+    /// Member-level type parameters, stored as `(index, kind)`.
+    pub type_params: Vec<(u32, Kind)>,
     pub params: Vec<TypeId>,
     pub ret: TypeId,
 }

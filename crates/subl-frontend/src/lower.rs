@@ -63,6 +63,7 @@ struct ExtSig {
     module: String,
     receiver: TypeId,
     name: String,
+    type_params: Vec<TypeParamDef>,
     /// Explicit parameters; the receiver is not included.
     params: Vec<TypeId>,
     ret: TypeId,
@@ -233,28 +234,35 @@ pub fn lower(
 
         let mut members = Vec::new();
         for member in &decl.members {
-            if !member.type_params.is_empty() {
-                diags.push(
-                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "trait 成员暂不支持类型参数")
-                        .with_span(decl.span),
-                );
+            let base = params_map
+                .values()
+                .map(|(index, _)| *index + 1)
+                .max()
+                .unwrap_or(0);
+            let mut member_map = params_map.clone();
+            let mut member_type_params = Vec::new();
+            for (offset, param) in member.type_params.iter().enumerate() {
+                let index = base + offset as u32;
+                member_map.insert(param.name.clone(), (index, param.kind));
+                member_type_params.push((index, param.kind));
             }
             let params = member
                 .params
                 .iter()
                 .map(|param| {
-                    resolve_type_in(&mut types, &type_names, &params_map, &param.ty, &mut diags)
+                    resolve_type_in(&mut types, &type_names, &member_map, &param.ty, &mut diags)
                 })
                 .collect();
             let ret = resolve_type_in(
                 &mut types,
                 &type_names,
-                &params_map,
+                &member_map,
                 &member.ret,
                 &mut diags,
             );
             members.push(TraitMember {
                 name: member.name.clone(),
+                type_params: member_type_params,
                 params,
                 ret,
             });
@@ -358,19 +366,19 @@ pub fn lower(
         let ret = resolve_type_in(&mut types, &type_names, &params_map, &fun.ret, &mut diags);
 
         if let Some(receiver_ast) = &fun.receiver {
-            if !fun.type_params.is_empty() {
-                diags.push(
-                    Diagnostic::error("E-GENERIC-EXT-UNSUPPORTED", "暂不支持带类型参数的扩展函数")
-                        .with_span(fun.span),
-                );
-            }
             if fun.pre.is_some() || fun.post.is_some() {
                 diags.push(
                     Diagnostic::error("E-EXT-PROOF-UNSUPPORTED", "暂不支持扩展函数的前件/后件")
                         .with_span(fun.span),
                 );
             }
-            let receiver = resolve_type(&mut types, &type_names, receiver_ast, &mut diags);
+            let receiver = resolve_type_in(
+                &mut types,
+                &type_names,
+                &params_map,
+                receiver_ast,
+                &mut diags,
+            );
             let label = type_label(&types, &symbols, receiver);
             let module_prefix = if fun.module.is_empty() {
                 String::new()
@@ -394,6 +402,15 @@ pub fn lower(
                 module: fun.module.clone(),
                 receiver,
                 name: fun.name.clone(),
+                type_params: fun
+                    .type_params
+                    .iter()
+                    .map(|param| TypeParamDef {
+                        name: param.name.clone(),
+                        kind: param.kind,
+                        constraint: None,
+                    })
+                    .collect(),
                 params,
                 ret,
             };
@@ -605,15 +622,6 @@ pub fn lower(
         resolutions: Resolutions::default(),
         diags,
     }
-}
-
-fn resolve_type(
-    types: &mut TypeTable,
-    type_names: &BTreeMap<String, TypeId>,
-    ast: &TypeAst,
-    diags: &mut Vec<Diagnostic>,
-) -> TypeId {
-    resolve_type_in(types, type_names, &BTreeMap::new(), ast, diags)
 }
 
 fn resolve_type_in(
@@ -868,7 +876,14 @@ impl<'a> Lowerer<'a> {
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
         let saved = self.locals.clone();
         let saved_constraints = std::mem::take(&mut self.type_constraints);
-        let saved_map = std::mem::take(&mut self.type_params_map);
+        let saved_map = std::mem::replace(
+            &mut self.type_params_map,
+            fun.type_params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
+                .collect(),
+        );
         let saved_facts = std::mem::replace(&mut self.facts, self.global_facts.to_vec());
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         self.locals.clear();
@@ -908,7 +923,7 @@ impl<'a> Lowerer<'a> {
             body,
             span: fun.span,
             kind: FunKind::Normal,
-            type_params: Vec::new(),
+            type_params: ext.type_params.clone(),
             pre: Vec::new(),
             post: Vec::new(),
         }));
@@ -922,13 +937,37 @@ impl<'a> Lowerer<'a> {
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
         let receiver_ast = fun.receiver.as_ref().expect("extension receiver");
-        let receiver = resolve_type(self.types, self.type_names, receiver_ast, self.diags);
+        let mut params_map: TypeParams = BTreeMap::new();
+        for (index, param) in fun.type_params.iter().enumerate() {
+            params_map.insert(param.name.clone(), (index as u32, param.kind));
+        }
+        let receiver = resolve_type_in(
+            self.types,
+            self.type_names,
+            &params_map,
+            receiver_ast,
+            self.diags,
+        );
         let params: Vec<TypeId> = fun
             .params
             .iter()
-            .map(|param| resolve_type(self.types, self.type_names, &param.ty, self.diags))
+            .map(|param| {
+                resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &params_map,
+                    &param.ty,
+                    self.diags,
+                )
+            })
             .collect();
-        let ret = resolve_type(self.types, self.type_names, &fun.ret, self.diags);
+        let ret = resolve_type_in(
+            self.types,
+            self.type_names,
+            &params_map,
+            &fun.ret,
+            self.diags,
+        );
 
         let label = type_label(self.types, self.symbols, receiver);
         let base = format!(
@@ -949,6 +988,15 @@ impl<'a> Lowerer<'a> {
             module: fun.module.clone(),
             receiver,
             name: fun.name.clone(),
+            type_params: fun
+                .type_params
+                .iter()
+                .map(|param| TypeParamDef {
+                    name: param.name.clone(),
+                    kind: param.kind,
+                    constraint: None,
+                })
+                .collect(),
             params,
             ret,
         }
@@ -1918,6 +1966,40 @@ impl<'a> Lowerer<'a> {
                     if !trait_def.type_params.is_empty() {
                         subst.insert(0, func);
                     }
+                    if let Type::App {
+                        args: receiver_args,
+                        ..
+                    } = self.types.get(receiver_ty).clone()
+                    {
+                        for ((param_index, _), arg) in
+                            member.type_params.iter().zip(receiver_args.iter())
+                        {
+                            subst.insert(*param_index, *arg);
+                        }
+                    }
+                    let instantiated: Vec<TypeId> = member
+                        .params
+                        .iter()
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .collect();
+                    for (param_ty, arg) in instantiated.iter().zip(arg_ids.iter()) {
+                        let actual = self.type_of(*arg);
+                        unify_pattern(self.types, *param_ty, actual, &mut subst);
+                    }
+                    for (param_index, _) in &member.type_params {
+                        if !subst.contains_key(param_index) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-CANNOT-INFER",
+                                    format!(
+                                        "无法推断 trait `{}` 成员 `{method}` 的类型参数",
+                                        trait_def.name
+                                    ),
+                                )
+                                .with_span(span),
+                            );
+                        }
+                    }
                     let params: Vec<TypeId> = member
                         .params
                         .iter()
@@ -2002,18 +2084,44 @@ impl<'a> Lowerer<'a> {
         let ext_def = match self.lookup_extension(receiver_ty, method, span) {
             LookupResult::Found(def) => def,
             LookupResult::Ambiguous => return self.error_expr(span),
-            LookupResult::Missing => {
-                self.diags.push(
-                    Diagnostic::error("E-UNKNOWN-METHOD", format!("没有找到方法 `{method}`"))
-                        .with_span(span),
-                );
-                return self.error_expr(span);
-            }
+            LookupResult::Missing => match self.lookup_extension_head(receiver_ty, method, span) {
+                LookupResult::Found(def) => def,
+                _ => {
+                    self.diags.push(
+                        Diagnostic::error("E-UNKNOWN-METHOD", format!("没有找到方法 `{method}`"))
+                            .with_span(span),
+                    );
+                    return self.error_expr(span);
+                }
+            },
         };
         let Some(ext) = self.find_extension(ext_def).cloned() else {
             return self.error_expr(span);
         };
-        self.coerce_args(&mut arg_ids, &ext.params, span);
+        let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+        unify_pattern(self.types, ext.receiver, receiver_ty, &mut subst);
+        for (param_ty, arg) in ext.params.iter().zip(arg_ids.iter()) {
+            let actual = self.type_of(*arg);
+            unify_pattern(self.types, *param_ty, actual, &mut subst);
+        }
+        for (index, param) in ext.type_params.iter().enumerate() {
+            if !subst.contains_key(&(index as u32)) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-CANNOT-INFER",
+                        format!("无法推断扩展函数 `{method}` 的类型参数 `{}`", param.name),
+                    )
+                    .with_span(span),
+                );
+            }
+        }
+        let params: Vec<TypeId> = ext
+            .params
+            .iter()
+            .map(|ty| self.substitute(*ty, &subst))
+            .collect();
+        let ret = self.substitute(ext.ret, &subst);
+        self.coerce_args(&mut arg_ids, &params, span);
         self.hir.add_expr(
             ExprKind::MethodCall {
                 receiver: receiver_id,
@@ -2021,7 +2129,7 @@ impl<'a> Lowerer<'a> {
                 args: arg_ids,
                 resolution: MethodResolution::Extension(ext.def),
             },
-            ext.ret,
+            ret,
             span,
         )
     }
@@ -2076,6 +2184,54 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Fallback used when building trait dictionaries: a constraint on a type
+    /// constructor `F[_]` is satisfied by an extension on `F[A]` for any `A`.
+    fn lookup_extension_head(
+        &mut self,
+        receiver: TypeId,
+        name: &str,
+        span: subl_ir::Span,
+    ) -> LookupResult {
+        let Type::Named {
+            def: receiver_def, ..
+        } = self.types.get(receiver).clone()
+        else {
+            return LookupResult::Missing;
+        };
+
+        let mut matches: Vec<DefId> = Vec::new();
+        let scoped = self
+            .ext_scopes
+            .iter()
+            .flatten()
+            .chain(self.global_exts.iter());
+        for ext in scoped {
+            if ext.name != name {
+                continue;
+            }
+            if let Type::Named { def, .. } = self.types.get(ext.receiver) {
+                if *def == receiver_def && !matches.contains(&ext.def) {
+                    matches.push(ext.def);
+                }
+            }
+        }
+
+        match matches.len() {
+            0 => LookupResult::Missing,
+            1 => LookupResult::Found(matches[0]),
+            _ => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-AMBIGUOUS-EXTENSION",
+                        format!("构造子 `{name}` 有多个实现"),
+                    )
+                    .with_span(span),
+                );
+                LookupResult::Ambiguous
+            }
+        }
+    }
+
     fn find_extension(&self, def: DefId) -> Option<&ExtSig> {
         self.global_exts
             .iter()
@@ -2118,7 +2274,11 @@ impl<'a> Lowerer<'a> {
 
         let members = def.members.clone();
         for member in &members {
-            match self.lookup_extension(actual, &member.name, span) {
+            let found = match self.lookup_extension(actual, &member.name, span) {
+                LookupResult::Missing => self.lookup_extension_head(actual, &member.name, span),
+                other => other,
+            };
+            match found {
                 LookupResult::Found(ext) => extensions.push(ext),
                 _ => return None,
             }
@@ -3091,6 +3251,23 @@ fn alpha_eq(
     }
 }
 
+fn contains_param(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Param(_) => true,
+        Type::Io(inner) => contains_param(types, *inner),
+        Type::Named { args, .. } => args.iter().any(|arg| contains_param(types, *arg)),
+        Type::App { func, args } => {
+            contains_param(types, *func) || args.iter().any(|arg| contains_param(types, *arg))
+        }
+        Type::Forall { body, .. } => contains_param(types, *body),
+        Type::Union(members) => members.iter().any(|member| contains_param(types, *member)),
+        Type::Fun { params, ret } => {
+            params.iter().any(|param| contains_param(types, *param)) || contains_param(types, *ret)
+        }
+        Type::Prim(_) | Type::Dict(_) => false,
+    }
+}
+
 fn unify_pattern(
     types: &TypeTable,
     pattern: TypeId,
@@ -3106,7 +3283,11 @@ fn unify_pattern(
     }
 
     if pattern == actual {
-        return true;
+        // Still descend so that any type parameters nested inside an
+        // already-equal type get an explicit (identity) binding.
+        if !contains_param(types, pattern) {
+            return true;
+        }
     }
 
     match (types.get(pattern).clone(), types.get(actual).clone()) {
