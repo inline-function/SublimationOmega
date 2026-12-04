@@ -1,0 +1,60 @@
+fun printList(xs: stdlib.List[Str]): IO[Null] = when(xs) {
+    stdlib.Nil -> print("end")
+    is stdlib.Cons(h, t) :> {
+        print(h)
+        printList(t)
+    }
+}
+
+fun sumList(xs: stdlib.List[Nat]): Nat = when(xs) {
+    stdlib.Nil -> 0
+    is stdlib.Cons(h, t) -> h + sumList(t)
+}
+
+fun main(): IO[Null] {
+    var w1 <- stdlib.writeFileResult("a.txt", "alpha")
+    var w2 <- stdlib.writeFileResult("b.txt", "beta")
+
+    var words: stdlib.List[Str] = stdlib.Cons("a", stdlib.Cons("bb", stdlib.Nil))
+    var lengths <- stdlib.parMap(
+        words,
+        { (s: Str) => stdlib.ioOk(stdlib.strLength(s)) }
+    )
+    when(lengths) {
+        is stdlib.Ok(xs) -> print(toStr(sumList(xs)))
+        is stdlib.Err(e) -> print("unexpected")
+    }
+
+    var paths: stdlib.List[Str] = stdlib.Cons("a.txt", stdlib.Cons("b.txt", stdlib.Nil))
+    var files <- stdlib.parMap(
+        paths,
+        { (p: Str) => stdlib.readFileResult(p) }
+    )
+    when(files) {
+        is stdlib.Ok(xs) -> printList(xs)
+        is stdlib.Err(e) -> print("unexpected")
+    }
+
+    var badPaths: stdlib.List[Str] = stdlib.Cons(
+        "a.txt",
+        stdlib.Cons("missing.txt", stdlib.Nil)
+    )
+    var bad <- stdlib.parMap(
+        badPaths,
+        { (p: Str) => stdlib.readFileResult(p) }
+    )
+    when(bad) {
+        is stdlib.Ok(xs) -> print("unexpected")
+        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "failed" else "empty-error")
+    }
+
+    var emptyPaths: stdlib.List[Str] = stdlib.Nil
+    var empty <- stdlib.parMap(
+        emptyPaths,
+        { (p: Str) => stdlib.readFileResult(p) }
+    )
+    when(empty) {
+        is stdlib.Ok(xs) -> printList(xs)
+        is stdlib.Err(e) -> print("unexpected")
+    }
+}

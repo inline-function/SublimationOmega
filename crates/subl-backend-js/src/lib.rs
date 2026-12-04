@@ -351,6 +351,53 @@ export const __root = {
       return { __tag: okTag, value: list };
     },
   }),
+  parMap: (values, f, okTag, errTag, nilTag, consTag) => ({
+    run: async () => {
+      const items = [];
+      let cursor = values;
+      while (
+        cursor !== null &&
+        typeof cursor === "object" &&
+        cursor.__tag === consTag
+      ) {
+        items.push(cursor.head);
+        cursor = cursor.tail;
+      }
+      const settled = await Promise.allSettled(
+        items.map((value) => {
+          try {
+            return f(value).run();
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        }),
+      );
+      for (const item of settled) {
+        if (item.status === "rejected") {
+          return { __tag: errTag, error: String(item.reason) };
+        }
+      }
+      const results = settled.map((item) => item.value);
+      const failure = results.find(
+        (result) =>
+          result !== null &&
+          typeof result === "object" &&
+          result.__tag === errTag,
+      );
+      if (failure) {
+        return { __tag: errTag, error: failure.error };
+      }
+      let list = { __tag: nilTag };
+      for (let index = results.length - 1; index >= 0; index -= 1) {
+        list = {
+          __tag: consTag,
+          head: results[index].value,
+          tail: list,
+        };
+      }
+      return { __tag: okTag, value: list };
+    },
+  }),
   now: () => ({ run: async () => BigInt(Date.now()) }),
   rand: () => ({ run: async () => __ratFromDecimal(Math.random().toFixed(6)) }),
 };
@@ -528,6 +575,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "par2Plain",
                         "par2",
                         "parAll",
+                        "parMap",
                         "now",
                         "rand",
                     ];
@@ -566,7 +614,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                             let err = stdlib_type_tag(ir, "Err")?;
                             format!("__root.{}({args}, {err:?})", sanitize(name))
                         }
-                        "parAll" => {
+                        "parAll" | "parMap" => {
                             let ok = stdlib_type_tag(ir, "Ok")?;
                             let err = stdlib_type_tag(ir, "Err")?;
                             let nil = stdlib_type_tag(ir, "Nil")?;
