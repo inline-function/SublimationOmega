@@ -278,26 +278,87 @@ pub fn lower(
     }
 
     // ── Pass 2.5: type aliases ──
-    for decl in &ast.aliases {
-        let key = qualified(&decl.module, &decl.name);
-        let Some(id) = alias_ids.get(&key).copied() else {
-            continue;
-        };
-        let mut params_map: TypeParams = BTreeMap::new();
-        for (index, param) in decl.type_params.iter().enumerate() {
-            params_map.insert(param.name.clone(), (index as u32, param.kind));
+    let alias_by_key: BTreeMap<String, &crate::parser::AliasAst> = ast
+        .aliases
+        .iter()
+        .map(|decl| (qualified(&decl.module, &decl.name), decl))
+        .collect();
+    let alias_key_by_id: BTreeMap<DefId, String> = alias_ids
+        .iter()
+        .map(|(key, id)| (*id, key.clone()))
+        .collect();
+
+    // Alias-to-alias dependencies, resolved in topological order so forward
+    // references work. A dependency cycle is diagnosed and left unresolved.
+    let mut dependencies: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (key, decl) in &alias_by_key {
+        let mut names = BTreeSet::new();
+        collect_type_names(&decl.target, &mut names);
+        let type_param_names: BTreeSet<&str> = decl
+            .type_params
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect();
+        let mut deps = BTreeSet::new();
+        for name in names {
+            if type_param_names.contains(name.as_str()) {
+                continue;
+            }
+            let Some(ty) = lookup_type(&type_names, &decl.module, &name) else {
+                continue;
+            };
+            if let Type::Named { def, .. } = types.get(ty) {
+                if let Some(dependency) = alias_key_by_id.get(def) {
+                    deps.insert(dependency.clone());
+                }
+            }
         }
-        let target = resolve_type_in(
-            &mut types,
-            &type_names,
-            &decl.module,
-            &params_map,
-            &decl.target,
-            &mut diags,
+        dependencies.insert(key.clone(), deps);
+    }
+
+    let mut resolved: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let ready: Vec<String> = dependencies
+            .iter()
+            .filter(|(key, deps)| {
+                !resolved.contains(*key) && deps.iter().all(|dep| resolved.contains(dep))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        if ready.is_empty() {
+            break;
+        }
+        for key in ready {
+            let decl = alias_by_key[&key];
+            let id = alias_ids[&key];
+            let mut params_map: TypeParams = BTreeMap::new();
+            for (index, param) in decl.type_params.iter().enumerate() {
+                params_map.insert(param.name.clone(), (index as u32, param.kind));
+            }
+            let target = resolve_type_in(
+                &mut types,
+                &type_names,
+                &decl.module,
+                &params_map,
+                &decl.target,
+                &mut diags,
+            );
+            if let Some(def) = types.alias_def_mut(id) {
+                def.target = target;
+            }
+            resolved.insert(key);
+        }
+    }
+
+    for (key, _) in dependencies
+        .iter()
+        .filter(|(key, _)| !resolved.contains(*key))
+    {
+        let decl = alias_by_key[key];
+        diags.push(
+            Diagnostic::error("E-ALIAS-CYCLE", format!("类型别名 `{key}` 存在循环依赖"))
+                .with_span(decl.span),
         );
-        if let Some(def) = types.alias_def_mut(id) {
-            def.target = target;
-        }
     }
 
     // ── Pass 3: trait members ──
@@ -3227,6 +3288,26 @@ impl<'a> Lowerer<'a> {
         let null = self.types.prim(Prim::Null);
         self.hir
             .add_expr(ExprKind::Var("null".to_string()), null, span)
+    }
+}
+
+fn collect_type_names(ast: &TypeAst, out: &mut BTreeSet<String>) {
+    match &ast.kind {
+        TypeKindAst::Prim(_) => {}
+        TypeKindAst::Io(inner) => collect_type_names(inner, out),
+        TypeKindAst::Named(name, args) => {
+            out.insert(name.clone());
+            for arg in args {
+                collect_type_names(arg, out);
+            }
+        }
+        TypeKindAst::Fun { params, ret } => {
+            for param in params {
+                collect_type_names(param, out);
+            }
+            collect_type_names(ret, out);
+        }
+        TypeKindAst::Forall { body, .. } => collect_type_names(body, out),
     }
 }
 

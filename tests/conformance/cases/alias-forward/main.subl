@@ -1,0 +1,15 @@
+struct Box[T](value: T)
+
+type A = B
+type B = C
+type C = Box[Nat]
+
+type P[T] = Q[T]
+type Q[T] = Box[T]
+
+fun main(): IO[Null] {
+    var a: A = Box(1)
+    var p: P[Str] = Box("x")
+    print(toStr(a.value))
+    print(p.value)
+}

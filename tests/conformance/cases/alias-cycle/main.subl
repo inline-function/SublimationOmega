@@ -1,0 +1,6 @@
+struct Box[T](value: T)
+
+type A = B
+type B = A
+
+fun main(): IO[Null] = print("x")
