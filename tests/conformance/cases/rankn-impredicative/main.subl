@@ -1,0 +1,7 @@
+fun identity[T](x: T): T = x
+
+fun main(): IO[Null] {
+    var f: forall [T] (T) => T = identity[forall [T] (T) => T](identity)
+    var g: (Nat) => Nat = f
+    print(toStr(g(4)))
+}

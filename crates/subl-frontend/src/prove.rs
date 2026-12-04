@@ -19,6 +19,23 @@ fn prove_depth(
     if depth > 32 {
         return false;
     }
+
+    // Disjunctive facts are used by case analysis: the goal must hold in both
+    // branches. This is a small, sound form of disjunctive LP reasoning.
+    for (index, fact) in facts.iter().enumerate() {
+        if let PropKind::Or(lhs, rhs) = &fact.kind {
+            let mut left = facts.to_vec();
+            left[index] = (**lhs).clone();
+            let mut right = facts.to_vec();
+            right[index] = (**rhs).clone();
+            if prove_depth(&left, goal, self_term, nat_ty, depth + 1)
+                && prove_depth(&right, goal, self_term, nat_ty, depth + 1)
+            {
+                return true;
+            }
+        }
+    }
+
     match &goal.kind {
         PropKind::True => true,
         PropKind::False => facts_inconsistent(facts, self_term),
@@ -606,10 +623,10 @@ fn check_relation(op: RelOp, lhs: &Term, rhs: &Term, bounds: &BTreeMap<String, B
             (Some(min), Some(max)) => min == 0 && max == 0,
             _ => false,
         },
-        RelOp::Ne => match (diff.min(bounds), diff.max(bounds)) {
-            (Some(min), Some(max)) => min > 0 || max < 0,
-            _ => false,
-        },
+        RelOp::Ne => {
+            diff.max(bounds).is_some_and(|max| max < 0)
+                || diff.min(bounds).is_some_and(|min| min > 0)
+        }
     }
 }
 

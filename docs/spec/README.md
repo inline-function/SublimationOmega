@@ -119,6 +119,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 别名按依赖拓扑展开，可前向引用；循环依赖报 `E-ALIAS-CYCLE`
 - `forall` 函数值按目标类型或调用实参隐式实例化；支持嵌套函数类型中的 rank-N forall 与 forall 体内外层参数推断
 - lambda 参数可省略类型，由期望类型双向推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
+- forall 类型可作为类型实参（impredicative）；析取事实通过分情况证明参与 LP
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
 - `Rat` 用精确分数表示；字面量、四则运算、比较与 `toStr` 都走有理运行时
 - 命题支持 `∀ x : T. P` / `∃ x : T. P`；证明器做量词实例化、witness 搜索、Nat 归纳与有理线性算术

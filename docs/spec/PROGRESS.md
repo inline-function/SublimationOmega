@@ -90,6 +90,7 @@
 - [x] rank-N 函数参数/返回中的 forall 子类型检查与实例化
 - [x] 绑定感知的 forall 统一：可推断 forall 体内出现的外层类型参数
 - [x] 双向 lambda 参数推断：未注解参数从期望类型推断 forall / rank-N 类型
+- [x] impredicative 实例化：forall 类型可作为类型实参
 - [x] 负例诊断 `E-LAMBDA-PARAM-TYPE` 与 rank-N 类型不匹配
 - [ ] 联合归一化
 - [ ] 变构
@@ -103,6 +104,8 @@
 - [x] 有理系数多变量/严格不等式证明用例
 - [x] 从矛盾线性事实证明 `False`（LP 爆炸）
 - [x] 由双向不等式证明等式（`x <= y ∧ y <= x ⇒ x = y`）
+- [x] 析取事实分情况证明（`P ∨ Q` 两支均证明目标）
+- [x] 单边界证明不等（`x < 0` 或 `x > c` ⇒ `x ≠ 0`）
 - [x] 多变量线性算术（Fourier–Motzkin 消元）
 - [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
 - [x] forall 目标直接证明、forall 事实实例化
