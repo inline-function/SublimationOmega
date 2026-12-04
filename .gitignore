@@ -3,5 +3,6 @@
 *.ir.txt
 /dist
 node_modules/
+tests/conformance/cases/*/out/
 *.log
 .DS_Store

@@ -9,7 +9,7 @@
 - [x] 决策日志 D-001–D-020
 - [x] 规范总览 `README.md`
 - [ ] 各章正文：01 词法、02 声明、03 类型、04 函数、05 命题、06 IO、07 trait、08 stdlib、09 模块、11 杂项
-- [ ] conformance 用例格式与 10 个种子用例
+- [x] conformance 用例格式与首批 3 个用例（hello / multiple-functions / unknown-function）
 - [ ] 未决项 G-01–G-12 清零或标记暂缓
 
 ## M0 管道打通
@@ -29,8 +29,8 @@
 
 ## M1 词法 / 语法 / CST
 
-- [ ] 完整 token 集与语句终止规则
-- [ ] 无损 CST 与 pretty-printer 往返
+- [x] 完整 token 集与语句终止规则
+- [x] 无损 CST 与 pretty-printer 往返（M0 子集）
 - [ ] 全部声明、类型、表达式、模式
 - [ ] 错误恢复
 

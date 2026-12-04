@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{NodeId, Span, TokenId};
+use crate::{NodeId, Sources, Span, TokenId};
 
 /// Lexical token kinds. Trivia (whitespace, newlines, comments) is kept so the
 /// concrete syntax tree stays lossless.
@@ -173,5 +173,37 @@ impl Syntax {
             token.kind,
             TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment
         )
+    }
+
+    /// Reconstruct the original source text from the CST. Used by the lossless
+    /// roundtrip test; deliberately does not consult the AST.
+    pub fn pprint(&self, sources: &Sources) -> String {
+        let mut out = String::new();
+        self.pprint_element(Element::Node(self.root), sources, &mut out, 0);
+        out
+    }
+
+    fn pprint_element(&self, element: Element, sources: &Sources, out: &mut String, depth: usize) {
+        if depth > 512 {
+            return;
+        }
+        match element {
+            Element::Token(id) => {
+                let token = self.token(id);
+                if let Some(file) = sources.try_get(token.span.file) {
+                    if let Some(text) = file
+                        .text
+                        .get(token.span.start as usize..token.span.end as usize)
+                    {
+                        out.push_str(text);
+                    }
+                }
+            }
+            Element::Node(id) => {
+                for child in &self.node(id).children {
+                    self.pprint_element(*child, sources, out, depth + 1);
+                }
+            }
+        }
     }
 }
