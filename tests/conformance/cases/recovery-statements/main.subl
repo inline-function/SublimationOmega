@@ -1,0 +1,8 @@
+fun broken(): IO[Null] {
+    var x: = 1
+    print(
+    var y = 2
+    print(toStr(y))
+}
+
+fun main(): IO[Null] = print("ok")

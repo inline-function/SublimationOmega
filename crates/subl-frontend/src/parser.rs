@@ -59,6 +59,8 @@ pub struct FunSigAst {
 pub struct FunAst {
     pub module: String,
     pub is_root: bool,
+    /// Set when statement-level recovery skipped part of this function's body.
+    pub has_errors: bool,
     pub type_params: Vec<TypeParamAst>,
     pub receiver: Option<TypeAst>,
     pub name: String,
@@ -232,6 +234,7 @@ pub fn parse(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) -> ParseR
         nesting: 0,
         in_block: 0,
         script: false,
+        recovered_errors: 0,
     }
     .run()
 }
@@ -249,6 +252,7 @@ pub fn parse_script(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) ->
         nesting: 0,
         in_block: 0,
         script: true,
+        recovered_errors: 0,
     }
     .run()
 }
@@ -266,6 +270,8 @@ struct Parser {
     in_block: usize,
     /// `.subs` scripts allow top-level statements, wrapped into `main`.
     script: bool,
+    /// Number of `Error` recovery nodes created so far.
+    recovered_errors: usize,
 }
 
 fn declaration_start(kind: &TokenKind) -> bool {
@@ -337,7 +343,10 @@ impl Parser {
                 })
             {
                 let start = self.pos;
-                let Some(stmts) = self.in_block_scope(|parser| parser.parse_statements()) else {
+                let mut errors = Vec::new();
+                let Some(stmts) =
+                    self.in_block_scope(|parser| parser.parse_statements(&mut errors))
+                else {
                     self.recover_error_node(decl_start, &mut root_children);
                     continue;
                 };
@@ -347,7 +356,11 @@ impl Parser {
                 }
                 let end = self.pos;
                 let span = self.span_range(start, end);
-                let node = self.add_node(SyntaxKind::FunDecl, span, self.raw_children(start, end));
+                let node = self.add_node(
+                    SyntaxKind::FunDecl,
+                    span,
+                    self.children_with_errors(start, end, &errors),
+                );
                 root_children.push(Element::Node(node));
 
                 let null_ty = TypeAst {
@@ -361,6 +374,7 @@ impl Parser {
                 self.ast.funs.push(FunAst {
                     module: String::new(),
                     is_root: false,
+                    has_errors: !errors.is_empty(),
                     type_params: Vec::new(),
                     receiver: None,
                     name: "main".to_string(),
@@ -701,6 +715,7 @@ impl Parser {
             None
         };
 
+        let errors_before_body = self.recovered_errors;
         let body_node = if is_root {
             None
         } else if self.eat(|kind| matches!(kind, TokenKind::Eq))
@@ -711,6 +726,7 @@ impl Parser {
             self.error("E-PARSE-EXPECTED-BODY", "期望 `=` 或函数体");
             return None;
         };
+        let has_errors = self.recovered_errors > errors_before_body;
 
         let end = body_node
             .as_ref()
@@ -736,6 +752,7 @@ impl Parser {
             FunAst {
                 module: String::new(),
                 is_root,
+                has_errors,
                 type_params,
                 receiver,
                 name,
@@ -1996,7 +2013,8 @@ impl Parser {
         let start = self.pos;
         self.pos += 1; // `{`
 
-        let stmts = self.in_block_scope(|parser| parser.parse_statements())?;
+        let mut errors = Vec::new();
+        let stmts = self.in_block_scope(|parser| parser.parse_statements(&mut errors))?;
         if !self.expect(
             |kind| matches!(kind, TokenKind::RBrace),
             "E-PARSE-EXPECTED-RBRACE",
@@ -2007,7 +2025,11 @@ impl Parser {
 
         let end = self.pos;
         let span = self.span_range(start, end);
-        let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+        let node = self.add_node(
+            SyntaxKind::Expr,
+            span,
+            self.children_with_errors(start, end, &errors),
+        );
         Some(ExprNode {
             ast: ExprAst {
                 kind: ExprKindAst::Block(stmts),
@@ -2019,7 +2041,10 @@ impl Parser {
         })
     }
 
-    fn parse_statements(&mut self) -> Option<Vec<StmtAst>> {
+    fn parse_statements(
+        &mut self,
+        errors: &mut Vec<(usize, usize, NodeId)>,
+    ) -> Option<Vec<StmtAst>> {
         let mut stmts = Vec::new();
         loop {
             self.skip_trivia();
@@ -2030,37 +2055,23 @@ impl Parser {
                 continue;
             }
 
-            if self.at_raw(|kind| matches!(kind, TokenKind::Var)) {
-                stmts.push(StmtAst::Var(self.parse_var()?));
-            } else if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
-                let (_, fun) = self.parse_fun_decl(false)?;
-                stmts.push(StmtAst::Fun(fun));
-            } else if self.at_raw(|kind| matches!(kind, TokenKind::Axiom)) {
-                let start = self.pos;
-                self.pos += 1;
-                let prop = self.parse_prop()?;
-                let span = self.span_range(start, self.pos);
-                stmts.push(StmtAst::Axiom { prop, span });
-            } else if self.at_raw(|kind| matches!(kind, TokenKind::Because)) {
-                let start = self.pos;
-                self.pos += 1;
-                let premise = self.parse_prop()?;
-                if !self.expect(
-                    |kind| matches!(kind, TokenKind::Therefore),
-                    "E-PARSE-EXPECTED-THEREFORE",
-                    "`∵` 后需要 `∴`",
-                ) {
-                    return None;
+            let stmt_start = self.pos;
+            match self.parse_one_statement() {
+                Some(stmt) => stmts.push(stmt),
+                None => {
+                    let end = self.recover_statement(stmt_start);
+                    if end > stmt_start {
+                        let span = self.span_range(stmt_start, end);
+                        let node = self.add_node(
+                            SyntaxKind::Error,
+                            span,
+                            self.raw_children(stmt_start, end),
+                        );
+                        self.recovered_errors += 1;
+                        errors.push((stmt_start, end, node));
+                    }
+                    continue;
                 }
-                let conclusion = self.parse_prop()?;
-                let span = self.span_range(start, self.pos);
-                stmts.push(StmtAst::Prove {
-                    premise,
-                    conclusion,
-                    span,
-                });
-            } else {
-                stmts.push(StmtAst::Expr(self.parse_expr()?.ast));
             }
 
             self.skip_trivia();
@@ -2075,6 +2086,70 @@ impl Parser {
             }
         }
         Some(stmts)
+    }
+
+    fn parse_one_statement(&mut self) -> Option<StmtAst> {
+        if self.at_raw(|kind| matches!(kind, TokenKind::Var)) {
+            return Some(StmtAst::Var(self.parse_var()?));
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
+            let (_, fun) = self.parse_fun_decl(false)?;
+            return Some(StmtAst::Fun(fun));
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Axiom)) {
+            let start = self.pos;
+            self.pos += 1;
+            let prop = self.parse_prop()?;
+            let span = self.span_range(start, self.pos);
+            return Some(StmtAst::Axiom { prop, span });
+        }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Because)) {
+            let start = self.pos;
+            self.pos += 1;
+            let premise = self.parse_prop()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Therefore),
+                "E-PARSE-EXPECTED-THEREFORE",
+                "`∵` 后需要 `∴`",
+            ) {
+                return None;
+            }
+            let conclusion = self.parse_prop()?;
+            let span = self.span_range(start, self.pos);
+            return Some(StmtAst::Prove {
+                premise,
+                conclusion,
+                span,
+            });
+        }
+        Some(StmtAst::Expr(self.parse_expr()?.ast))
+    }
+
+    /// Recover to the next statement boundary inside a block. Returns the end
+    /// token index of the skipped range. Newlines at nesting depth zero are
+    /// statement boundaries; a closing brace is never consumed.
+    fn recover_statement(&mut self, start: usize) -> usize {
+        if self.pos > start && self.at_line_start(self.pos) {
+            return self.pos;
+        }
+        if self.pos <= start {
+            self.pos = start + 1;
+        }
+
+        let mut depth = 0usize;
+        while let Some(token) = self.tokens.get(self.pos) {
+            match token.kind {
+                TokenKind::Eof | TokenKind::RBrace if depth == 0 => break,
+                TokenKind::Newline | TokenKind::Semi if depth == 0 => break,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.pos
     }
 
     fn parse_var(&mut self) -> Option<VarDeclAst> {
@@ -2136,6 +2211,34 @@ impl Parser {
             .collect()
     }
 
+    /// Build children for a token range, replacing recovered sub-ranges with
+    /// their `Error` CST nodes so the tree stays lossless.
+    fn children_with_errors(
+        &self,
+        start: usize,
+        end: usize,
+        errors: &[(usize, usize, NodeId)],
+    ) -> Vec<Element> {
+        let mut children = Vec::new();
+        let mut cursor = start;
+        for (error_start, error_end, node) in errors {
+            let error_start = (*error_start).clamp(start, end);
+            let error_end = (*error_end).clamp(error_start, end);
+            if error_start < cursor {
+                continue;
+            }
+            for index in cursor..error_start {
+                children.push(Element::Token(TokenId(index as u32)));
+            }
+            children.push(Element::Node(*node));
+            cursor = error_end;
+        }
+        for index in cursor..end {
+            children.push(Element::Token(TokenId(index as u32)));
+        }
+        children
+    }
+
     fn build_fun_children(&self, start: usize, end: usize, body: &ExprNode) -> Vec<Element> {
         let mut children = Vec::new();
         let mut index = start;
@@ -2158,6 +2261,7 @@ impl Parser {
         if end > start {
             let span = self.span_range(start, end);
             let node = self.add_node(SyntaxKind::Error, span, self.raw_children(start, end));
+            self.recovered_errors += 1;
             root_children.push(Element::Node(node));
         }
     }

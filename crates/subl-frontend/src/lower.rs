@@ -623,10 +623,16 @@ pub fn lower(
             if fun.module.is_empty() && fun.name == "main" {
                 entry = Some(sig.id);
             }
+            if fun.has_errors {
+                continue;
+            }
             lowerer.lower_function(fun, &sig);
         }
 
         for (index, ext) in &pending_exts {
+            if ast.funs[*index].has_errors {
+                continue;
+            }
             lowerer.lower_extension(&ast.funs[*index], ext);
         }
     }
