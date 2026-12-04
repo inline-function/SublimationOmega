@@ -13,4 +13,7 @@ fun main(): IO[Null] {
     var b: Shape = Wrap(9)
     print(toStr(total(a)))
     print(toStr(total(b)))
+
+    var f = { (_: Nat, _: Nat) => 7 }
+    print(toStr(f(1, 2)))
 }

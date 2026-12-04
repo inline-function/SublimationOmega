@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    var f = { (x: Nat, x: Nat) => x }
+    print(toStr(f(1, 2)))
+}

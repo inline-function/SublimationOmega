@@ -1,0 +1,7 @@
+struct Pair(a: Nat, b: Nat)
+
+fun f(p: Pair): Nat = when(p) {
+    is Pair(x, x) -> x
+}
+
+fun main(): IO[Null] = print(toStr(f(Pair(1, 2))))

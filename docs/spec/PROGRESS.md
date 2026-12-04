@@ -35,6 +35,10 @@
 - [x] 声明：`struct`、`type` 联合、构造子
 - [x] `when` / `is` 模式匹配 + 穷尽性检查
 - [x] 通配模式绑定 `_`（`is P(x, _, _)`）
+- [x] 模式重复绑定诊断 `E-DUPLICATE-PATTERN-BINDING`
+- [x] lambda 重复参数诊断 `E-DUPLICATE-BINDING`
+- [x] 未绑定名字诊断 `E-UNBOUND-NAME`
+- [x] 通配符误用诊断 `E-WILDCARD-MISUSE`
 - [x] `var` 与多语句块（换行 / `;` 分隔）
 - [x] 扩展函数 `fun T.m()` 与 `trait` 声明
 - [x] 泛型函数与约束 `[T: Show]`

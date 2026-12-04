@@ -1235,6 +1235,13 @@ impl<'a> Lowerer<'a> {
                 self.hir
                     .add_expr(ExprKind::Bool(*value), self.bool_ty, ast.span)
             }
+            ExprKindAst::Wildcard => {
+                self.diags.push(
+                    Diagnostic::error("E-WILDCARD-MISUSE", "`_` 只能出现在模式绑定中")
+                        .with_span(ast.span),
+                );
+                self.null_expr(ast.span)
+            }
             ExprKindAst::Null => {
                 let null = self.types.prim(Prim::Null);
                 self.hir.add_expr(ExprKind::Null, null, ast.span)
@@ -1355,7 +1362,7 @@ impl<'a> Lowerer<'a> {
         }
 
         self.diags.push(
-            Diagnostic::error("E-NAME-UNKNOWN", format!("未知名字 `{name}`")).with_span(span),
+            Diagnostic::error("E-UNBOUND-NAME", format!("未绑定名字 `{name}`")).with_span(span),
         );
         let null = self.types.prim(Prim::Null);
         self.hir
@@ -2669,6 +2676,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_var_decl(&mut self, decl: &VarDeclAst) -> ExprId {
+        if decl.name == "_" {
+            self.diags.push(
+                Diagnostic::error("E-WILDCARD-MISUSE", "`_` 不能作为 `var` 绑定名")
+                    .with_span(decl.span),
+            );
+        }
         let value = self.expr(&decl.value);
         let value_ty = self.type_of(value);
 
@@ -2688,7 +2701,9 @@ impl<'a> Lowerer<'a> {
             None => (value, value_ty),
         };
 
-        self.locals.insert(decl.name.clone(), ty);
+        if decl.name != "_" {
+            self.locals.insert(decl.name.clone(), ty);
+        }
         self.hir.add_expr(
             ExprKind::VarDecl {
                 name: decl.name.clone(),
@@ -2700,23 +2715,33 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_lambda(&mut self, params: &[ParamAst], body: &ExprAst, span: subl_ir::Span) -> ExprId {
-        let lowered: Vec<Param> = params
-            .iter()
-            .map(|param| {
-                let ty = resolve_type_in(
-                    self.types,
-                    self.type_names,
-                    &self.current_module,
-                    &self.type_params_map,
-                    &param.ty,
-                    self.diags,
-                );
-                Param {
-                    name: param.name.clone(),
-                    ty,
+        let mut seen_bindings = BTreeSet::new();
+        let mut lowered = Vec::new();
+        for (index, param) in params.iter().enumerate() {
+            let ty = resolve_type_in(
+                self.types,
+                self.type_names,
+                &self.current_module,
+                &self.type_params_map,
+                &param.ty,
+                self.diags,
+            );
+            let name = if param.name == "_" {
+                format!("__wild_{index}")
+            } else {
+                if !seen_bindings.insert(param.name.clone()) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-DUPLICATE-BINDING",
+                            format!("lambda 参数 `{}` 重复", param.name),
+                        )
+                        .with_span(span),
+                    );
                 }
-            })
-            .collect();
+                param.name.clone()
+            };
+            lowered.push(Param { name, ty });
+        }
 
         let saved = self.locals.clone();
         for param in &lowered {
@@ -2778,6 +2803,12 @@ impl<'a> Lowerer<'a> {
         rest_stmts: &[StmtAst],
         span: subl_ir::Span,
     ) -> ExprId {
+        if decl.name == "_" {
+            self.diags.push(
+                Diagnostic::error("E-WILDCARD-MISUSE", "`_` 不能作为 `<-` 绑定名")
+                    .with_span(decl.span),
+            );
+        }
         let action = self.expr(&decl.value);
         let action_ty = self.type_of(action);
         let inner = match self.types.get(action_ty).clone() {
@@ -2811,7 +2842,9 @@ impl<'a> Lowerer<'a> {
             }
             None => inner,
         };
-        self.locals.insert(decl.name.clone(), bind_ty);
+        if decl.name != "_" {
+            self.locals.insert(decl.name.clone(), bind_ty);
+        }
 
         let rest = if rest_stmts.is_empty() {
             self.null_expr(span)
@@ -3178,6 +3211,7 @@ impl<'a> Lowerer<'a> {
                 }
 
                 let mut lowered = Vec::new();
+                let mut seen_bindings = BTreeSet::new();
                 let args = self.pattern_member_args(scrutinee_ty, info.def);
                 let subst: BTreeMap<u32, TypeId> = args
                     .iter()
@@ -3187,6 +3221,15 @@ impl<'a> Lowerer<'a> {
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
                     let ty = self.substitute(field.ty, &subst);
                     if binding != "_" {
+                        if !seen_bindings.insert(binding.clone()) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-DUPLICATE-PATTERN-BINDING",
+                                    format!("模式绑定 `{binding}` 重复"),
+                                )
+                                .with_span(span),
+                            );
+                        }
                         self.locals.insert(binding.clone(), ty);
                     }
                     lowered.push(Binding {

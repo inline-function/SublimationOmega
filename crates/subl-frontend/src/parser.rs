@@ -152,6 +152,7 @@ pub enum ExprKindAst {
     Nat(u64),
     Rat(String),
     Bool(bool),
+    Wildcard,
     Null,
     Dollar,
     Var(String),
@@ -1319,6 +1320,20 @@ impl Parser {
                     end: self.pos,
                 })
             }
+            TokenKind::Underscore => {
+                self.pos += 1;
+                let span = token.span;
+                let node = self.add_expr_node(start, self.pos, SyntaxKind::Expr);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Wildcard,
+                        span,
+                    },
+                    node,
+                    start,
+                    end: self.pos,
+                })
+            }
             TokenKind::True | TokenKind::False => {
                 let value = matches!(token.kind, TokenKind::True);
                 self.pos += 1;
@@ -1341,6 +1356,20 @@ impl Parser {
                 Some(ExprNode {
                     ast: ExprAst {
                         kind: ExprKindAst::Dollar,
+                        span,
+                    },
+                    node,
+                    start,
+                    end: self.pos,
+                })
+            }
+            TokenKind::Ident(ref name) if name == "_" => {
+                self.pos += 1;
+                let span = token.span;
+                let node = self.add_expr_node(start, self.pos, SyntaxKind::Expr);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Wildcard,
                         span,
                     },
                     node,
@@ -2293,7 +2322,18 @@ impl Parser {
     fn parse_var(&mut self) -> Option<VarDeclAst> {
         let start = self.pos;
         self.pos += 1; // `var`
-        let (name, _, _) = self.parse_ident()?;
+        self.skip_trivia();
+        let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
+            Some(TokenKind::Underscore) => {
+                self.pos += 1;
+                "_".to_string()
+            }
+            Some(TokenKind::Ident(name)) if name == "_" => {
+                self.pos += 1;
+                "_".to_string()
+            }
+            _ => self.parse_ident()?.0,
+        };
         let ty = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             Some(self.parse_type()?)
         } else {
