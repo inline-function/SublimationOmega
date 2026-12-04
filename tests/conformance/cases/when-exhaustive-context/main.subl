@@ -1,0 +1,14 @@
+struct A
+struct B
+type AB = A | B
+
+fun pick(x: AB): Nat {
+    var n = when(x) {
+        A -> 1
+        B -> 2
+    }
+    ∴ x : A ∨ x : B
+    n
+}
+
+fun main(): IO[Null] = print(toStr(pick(A)))

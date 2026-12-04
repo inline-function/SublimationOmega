@@ -205,6 +205,7 @@ pub enum MethodResolution {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Arm {
     pub pattern: Pattern,
+    pub guard: Option<ExprId>,
     pub body: ExprId,
     pub span: Span,
 }

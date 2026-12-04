@@ -72,7 +72,7 @@ doExpr         = "do" block ;
 
 ifExpr         = "if" "(" expr ")" expr [ "else" expr ] ;
 whenExpr       = "when" "(" expr ")" "{" { arm [ ";" ] } "}" ;
-arm            = pattern ( "->" expr | ":>" block ) ;
+arm            = pattern [ "if" expr ] ( "->" expr | ":>" block ) ;
 lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>" ] expr "}" ;
 lambdaParams   = pattern { "," pattern } ;
 block          = "{" { stmt } "}" ;

@@ -2227,7 +2227,8 @@ impl<'a> Lowerer<'a> {
             }
             (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
             | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b))
-            | (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+            | (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b))
+            | (PropKind::Iff(left_a, left_b), PropKind::Iff(right_a, right_b)) => {
                 Self::collect_binder_renaming(left_a, right_a, renaming);
                 Self::collect_binder_renaming(left_b, right_b, renaming);
             }
@@ -2263,6 +2264,10 @@ impl<'a> Lowerer<'a> {
                 Box::new(Self::rename_prop_with(rhs, renaming)),
             ),
             PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(Self::rename_prop_with(lhs, renaming)),
+                Box::new(Self::rename_prop_with(rhs, renaming)),
+            ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
                 Box::new(Self::rename_prop_with(lhs, renaming)),
                 Box::new(Self::rename_prop_with(rhs, renaming)),
             ),
@@ -2387,7 +2392,8 @@ impl<'a> Lowerer<'a> {
                 Self::prop_alpha_eq_bound(left_a, right_a, bound)
                     && Self::prop_alpha_eq_bound(left_b, right_b, bound)
             }
-            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b))
+            | (PropKind::Iff(left_a, left_b), PropKind::Iff(right_a, right_b)) => {
                 Self::prop_alpha_eq_bound(left_a, right_a, bound)
                     && Self::prop_alpha_eq_bound(left_b, right_b, bound)
             }
@@ -2524,7 +2530,8 @@ impl<'a> Lowerer<'a> {
                 Self::prop_eq_ignore_span(left_a, right_a)
                     && Self::prop_eq_ignore_span(left_b, right_b)
             }
-            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b)) => {
+            (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b))
+            | (PropKind::Iff(left_a, left_b), PropKind::Iff(right_a, right_b)) => {
                 Self::prop_eq_ignore_span(left_a, right_a)
                     && Self::prop_eq_ignore_span(left_b, right_b)
             }
@@ -4135,6 +4142,35 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    fn pattern_branch_prop(
+        &mut self,
+        pattern: &PatternAst,
+        scrutinee: &ExprAst,
+        scrutinee_ty: TypeId,
+        span: subl_ir::Span,
+    ) -> Option<Prop> {
+        let term = term_of_ast(scrutinee)?;
+        match pattern {
+            PatternAst::Nat(value) => Some(Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: term,
+                    rhs: Term::Nat(*value),
+                },
+                span,
+            }),
+            PatternAst::Name(name) | PatternAst::Is { name, .. } => {
+                let info = self.resolve_struct(name)?;
+                let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
+                Some(Prop {
+                    kind: PropKind::TypeOf { term, ty },
+                    span,
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn lower_when(
         &mut self,
         scrutinee: &ExprAst,
@@ -4153,8 +4189,17 @@ impl<'a> Lowerer<'a> {
         let mut lowered = Vec::new();
         let mut result_ty: Option<TypeId> = None;
         let mut body_types: Vec<TypeId> = Vec::new();
+        let outer_facts = self.facts.clone();
+        let mut branch_props: Vec<Prop> = Vec::new();
 
         for arm in arms {
+            self.facts = outer_facts.clone();
+            for previous in &branch_props {
+                self.facts.push(Prop {
+                    kind: PropKind::Not(Box::new(previous.clone())),
+                    span: arm.span,
+                });
+            }
             let saved = self.locals.clone();
             let pattern = self.lower_pattern(
                 &arm.pattern,
@@ -4163,6 +4208,32 @@ impl<'a> Lowerer<'a> {
                 &mut has_wild,
                 arm.span,
             );
+
+            let mut branch_prop =
+                self.pattern_branch_prop(&arm.pattern, scrutinee, scrutinee_ty, arm.span);
+            let mut guard_id = None;
+            if let Some(guard) = &arm.guard {
+                let id = self.expr(guard);
+                guard_id = Some(id);
+                self.expect_ty(
+                    self.type_of(id),
+                    self.bool_ty,
+                    guard.span,
+                    "分支守卫必须是 `Bool`",
+                );
+                let guard_prop = Self::prop_of_bool_ast(guard);
+                branch_prop = Some(match branch_prop {
+                    Some(pattern_prop) => Prop {
+                        kind: PropKind::And(Box::new(pattern_prop), Box::new(guard_prop)),
+                        span: arm.span,
+                    },
+                    None => guard_prop,
+                });
+            }
+            if let Some(prop) = &branch_prop {
+                self.facts.push(prop.clone());
+                branch_props.push(prop.clone());
+            }
 
             let narrowed_def = match &arm.pattern {
                 PatternAst::Name(name) => self.resolve_struct(name).map(|info| info.def),
@@ -4224,6 +4295,7 @@ impl<'a> Lowerer<'a> {
             self.locals = saved;
             lowered.push(Arm {
                 pattern,
+                guard: guard_id,
                 body,
                 span: arm.span,
             });
@@ -4238,6 +4310,7 @@ impl<'a> Lowerer<'a> {
             }
         }
 
+        self.facts = outer_facts.clone();
         if !has_wild {
             let exhaustive = match &union_members {
                 Some(members) => members.iter().all(|member| covered.contains(member)),
@@ -4250,6 +4323,17 @@ impl<'a> Lowerer<'a> {
                     Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")
                         .with_span(span),
                 );
+            } else if branch_props.len() > 1 {
+                let mut iter = branch_props.iter().cloned();
+                if let Some(mut disjunction) = iter.next() {
+                    for prop in iter {
+                        disjunction = Prop {
+                            kind: PropKind::Or(Box::new(disjunction), Box::new(prop)),
+                            span,
+                        };
+                    }
+                    self.facts.push(disjunction);
+                }
             }
         }
 
@@ -4684,6 +4768,14 @@ fn prop_of_ast(
             )?),
         ),
         PropAst::Implies(lhs, rhs) => PropKind::Implies(
+            Box::new(prop_of_ast(
+                lhs, span, types, type_names, module, params, diags,
+            )?),
+            Box::new(prop_of_ast(
+                rhs, span, types, type_names, module, params, diags,
+            )?),
+        ),
+        PropAst::Iff(lhs, rhs) => PropKind::Iff(
             Box::new(prop_of_ast(
                 lhs, span, types, type_names, module, params, diags,
             )?),

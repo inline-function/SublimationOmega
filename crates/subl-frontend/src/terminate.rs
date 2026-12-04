@@ -152,6 +152,9 @@ impl<'a> Checker<'a> {
                 for arm in arms {
                     let mut arm_smaller = smaller.to_vec();
                     augment_pattern(scrutinee, &arm.pattern, &mut arm_smaller, params, self.hir);
+                    if let Some(guard) = arm.guard {
+                        self.walk(guard, &mut arm_smaller, current, params);
+                    }
                     self.walk(arm.body, &mut arm_smaller, current, params);
                 }
             }
@@ -463,6 +466,9 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
         ExprKind::When { scrutinee, arms } => {
             collect_edges(scrutinee, hir, def_index, out);
             for arm in arms {
+                if let Some(guard) = arm.guard {
+                    collect_edges(guard, hir, def_index, out);
+                }
                 collect_edges(arm.body, hir, def_index, out);
             }
         }

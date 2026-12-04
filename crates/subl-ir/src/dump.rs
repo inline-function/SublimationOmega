@@ -552,6 +552,9 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                     pattern_name(&arm.pattern, &ir.symbols)
                 )
                 .unwrap();
+                if let Some(guard) = arm.guard {
+                    dump_expr(ir, guard, indent + 4, out);
+                }
                 dump_expr(ir, arm.body, indent + 4, out);
             }
         }
@@ -611,6 +614,9 @@ fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
                 prop_kind_text(ir, premise),
                 prop_kind_text(ir, conclusion)
             )
+        }
+        PropKind::Iff(lhs, rhs) => {
+            format!("{} ↔ {}", prop_kind_text(ir, lhs), prop_kind_text(ir, rhs))
         }
         PropKind::Not(inner) => format!("¬{}", prop_kind_text(ir, inner)),
         PropKind::Companion { name, args } => format!(

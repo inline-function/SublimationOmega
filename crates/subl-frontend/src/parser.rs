@@ -133,6 +133,7 @@ pub enum PropAst {
     And(Box<PropAst>, Box<PropAst>),
     Or(Box<PropAst>, Box<PropAst>),
     Implies(Box<PropAst>, Box<PropAst>),
+    Iff(Box<PropAst>, Box<PropAst>),
     Not(Box<PropAst>),
     Forall {
         name: String,
@@ -268,6 +269,7 @@ pub struct VarDeclAst {
 
 pub struct ArmAst {
     pub pattern: PatternAst,
+    pub guard: Option<ExprAst>,
     pub body: ExprAst,
     pub span: Span,
 }
@@ -1703,6 +1705,11 @@ impl Parser {
             }
 
             let pattern = self.parse_pattern()?;
+            let guard = if self.eat(|kind| matches!(kind, TokenKind::If)) {
+                Some(self.parse_expr()?.ast)
+            } else {
+                None
+            };
             let body = if self.eat(|kind| matches!(kind, TokenKind::ColonGreater)) {
                 if !self.at(|kind| matches!(kind, TokenKind::LBrace)) {
                     self.error("E-PARSE-EXPECTED-BLOCK", "`:>` 后需要块");
@@ -1719,6 +1726,7 @@ impl Parser {
             let span = body.ast.span;
             arms.push(ArmAst {
                 pattern,
+                guard,
                 body: body.ast,
                 span,
             });
@@ -2053,7 +2061,16 @@ impl Parser {
     }
 
     fn parse_prop(&mut self) -> Option<PropAst> {
-        self.parse_prop_implies()
+        self.parse_prop_iff()
+    }
+
+    fn parse_prop_iff(&mut self) -> Option<PropAst> {
+        let mut lhs = self.parse_prop_implies()?;
+        while self.eat(|kind| matches!(kind, TokenKind::Iff)) {
+            let rhs = self.parse_prop_implies()?;
+            lhs = PropAst::Iff(Box::new(lhs), Box::new(rhs));
+        }
+        Some(lhs)
     }
 
     fn parse_prop_implies(&mut self) -> Option<PropAst> {

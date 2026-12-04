@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    ∴ True ↔ True
+    print("ok")
+}

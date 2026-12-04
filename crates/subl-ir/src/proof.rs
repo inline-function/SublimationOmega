@@ -59,6 +59,7 @@ pub enum PropKind {
     And(Box<Prop>, Box<Prop>),
     Or(Box<Prop>, Box<Prop>),
     Implies(Box<Prop>, Box<Prop>),
+    Iff(Box<Prop>, Box<Prop>),
     Not(Box<Prop>),
     Companion {
         name: String,

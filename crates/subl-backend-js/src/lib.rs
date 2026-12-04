@@ -1677,9 +1677,16 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 let test = pattern_test(ir, &arm.pattern);
                 let bindings = pattern_bindings(ir, &arm.pattern)?;
                 let value = emit_expr(ir, arm.body)?;
-                body.push_str(&format!(
-                    "  if ({test}) {{\n{bindings}    return {value};\n  }}\n"
-                ));
+                if let Some(guard) = arm.guard {
+                    let guard = emit_expr(ir, guard)?;
+                    body.push_str(&format!(
+                        "  if ({test}) {{\n{bindings}    if ({guard}) {{ return {value}; }}\n  }}\n"
+                    ));
+                } else {
+                    body.push_str(&format!(
+                        "  if ({test}) {{\n{bindings}    return {value};\n  }}\n"
+                    ));
+                }
             }
             body.push_str("  throw new Error(\"non-exhaustive when\");\n");
             format!("(() => {{\n{body}}})()")

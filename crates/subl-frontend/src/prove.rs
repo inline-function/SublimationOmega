@@ -93,6 +93,18 @@ fn prove_depth(
             extended.push((**premise).clone());
             prove_depth(&extended, conclusion, self_term, nat_ty, depth + 1)
         }
+        PropKind::Iff(lhs, rhs) => {
+            let forward = Prop {
+                kind: PropKind::Implies(lhs.clone(), rhs.clone()),
+                span: goal.span,
+            };
+            let backward = Prop {
+                kind: PropKind::Implies(rhs.clone(), lhs.clone()),
+                span: goal.span,
+            };
+            prove_depth(facts, &forward, self_term, nat_ty, depth + 1)
+                && prove_depth(facts, &backward, self_term, nat_ty, depth + 1)
+        }
         PropKind::Not(inner) => prove_not(facts, inner, self_term, nat_ty, depth + 1),
         PropKind::Rel { .. } => prove_rel(facts, goal, self_term),
         PropKind::TypeOf { .. } => facts
@@ -203,7 +215,10 @@ fn collect_terms(prop: &Prop, out: &mut Vec<Term>) {
             collect_term(rhs, out);
         }
         PropKind::TypeOf { term, .. } => collect_term(term, out),
-        PropKind::And(lhs, rhs) | PropKind::Or(lhs, rhs) | PropKind::Implies(lhs, rhs) => {
+        PropKind::And(lhs, rhs)
+        | PropKind::Or(lhs, rhs)
+        | PropKind::Implies(lhs, rhs)
+        | PropKind::Iff(lhs, rhs) => {
             collect_terms(lhs, out);
             collect_terms(rhs, out);
         }
@@ -259,6 +274,10 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
                 Box::new(subst_named(rhs, name, term)),
             ),
             PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(subst_named(lhs, name, term)),
+                Box::new(subst_named(rhs, name, term)),
+            ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
                 Box::new(subst_named(lhs, name, term)),
                 Box::new(subst_named(rhs, name, term)),
             ),
@@ -449,6 +468,7 @@ fn negate_nnf(prop: &Prop) -> Option<Prop> {
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
+        | PropKind::Iff(_, _)
         | PropKind::Companion { .. } => return None,
     };
     Some(Prop {
@@ -513,7 +533,8 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
-        | PropKind::Companion { .. } => None,
+        | PropKind::Companion { .. }
+        | PropKind::Iff(_, _) => None,
     }
 }
 
@@ -690,7 +711,8 @@ fn certificates_for(
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
-        | PropKind::Companion { .. } => None,
+        | PropKind::Companion { .. }
+        | PropKind::Iff(_, _) => None,
     };
     if direct.is_some() {
         return direct;
@@ -1002,7 +1024,8 @@ fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> 
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
         | PropKind::ExistsProp { .. }
-        | PropKind::Companion { .. } => None,
+        | PropKind::Companion { .. }
+        | PropKind::Iff(_, _) => None,
     }
 }
 
@@ -1745,6 +1768,10 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 Box::new(subst_self(lhs, Some(self_term))),
                 Box::new(subst_self(rhs, Some(self_term))),
             ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
+                Box::new(subst_self(lhs, Some(self_term))),
+                Box::new(subst_self(rhs, Some(self_term))),
+            ),
             PropKind::Not(inner) => PropKind::Not(Box::new(subst_self(inner, Some(self_term)))),
             PropKind::Forall { name, ty, body } => PropKind::Forall {
                 name: name.clone(),
@@ -1847,6 +1874,10 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                 Box::new(subst_prop_with(rhs, map)),
             ),
             PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(subst_prop_with(lhs, map)),
+                Box::new(subst_prop_with(rhs, map)),
+            ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
                 Box::new(subst_prop_with(lhs, map)),
                 Box::new(subst_prop_with(rhs, map)),
             ),
@@ -2194,5 +2225,38 @@ mod tests {
             .case
             .as_deref()
             .is_some_and(|case| case.contains("fact0"))));
+    }
+
+    #[test]
+    fn iff_is_proved_by_both_directions() {
+        let same = Prop {
+            kind: PropKind::Iff(
+                Box::new(Prop {
+                    kind: PropKind::True,
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+                Box::new(Prop {
+                    kind: PropKind::True,
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(prove(&[], &same, None, TypeId(0)));
+
+        let different = Prop {
+            kind: PropKind::Iff(
+                Box::new(Prop {
+                    kind: PropKind::True,
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+                Box::new(Prop {
+                    kind: PropKind::False,
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+            ),
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!prove(&[], &different, None, TypeId(0)));
     }
 }
