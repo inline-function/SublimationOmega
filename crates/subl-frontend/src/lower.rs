@@ -226,20 +226,48 @@ pub fn lower(
         let Some(id) = trait_ids.get(&decl.name).copied() else {
             continue;
         };
+        let mut params_map: TypeParams = BTreeMap::new();
+        for (index, param) in decl.type_params.iter().enumerate() {
+            params_map.insert(param.name.clone(), (index as u32, param.kind));
+        }
+
         let mut members = Vec::new();
         for member in &decl.members {
+            if !member.type_params.is_empty() {
+                diags.push(
+                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "trait 成员暂不支持类型参数")
+                        .with_span(decl.span),
+                );
+            }
             let params = member
                 .params
                 .iter()
-                .map(|param| resolve_type(&mut types, &type_names, &param.ty, &mut diags))
+                .map(|param| {
+                    resolve_type_in(&mut types, &type_names, &params_map, &param.ty, &mut diags)
+                })
                 .collect();
-            let ret = resolve_type(&mut types, &type_names, &member.ret, &mut diags);
+            let ret = resolve_type_in(
+                &mut types,
+                &type_names,
+                &params_map,
+                &member.ret,
+                &mut diags,
+            );
             members.push(TraitMember {
                 name: member.name.clone(),
                 params,
                 ret,
             });
         }
+        let type_params = decl
+            .type_params
+            .iter()
+            .map(|param| TypeParamDef {
+                name: param.name.clone(),
+                kind: param.kind,
+                constraint: None,
+            })
+            .collect::<Vec<_>>();
         let mut parents = Vec::new();
         for parent in &decl.parents {
             match type_names.get(parent).copied() {
@@ -262,6 +290,7 @@ pub fn lower(
         if let Some(def) = types.trait_def_mut(id) {
             def.members = members;
             def.parents = parents;
+            def.type_params = type_params;
         }
     }
 
@@ -1868,6 +1897,48 @@ impl<'a> Lowerer<'a> {
         let receiver_id = self.expr(receiver);
         let receiver_ty = self.type_of(receiver_id);
         let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+
+        if let Type::App { func, .. } = self.types.get(receiver_ty).clone() {
+            if let Type::Param(index) = self.types.get(func).clone() {
+                if let Some(constraint) = self.type_constraints.get(&index).cloned() {
+                    let Some(trait_def) = self.types.trait_def(constraint.trait_id).cloned() else {
+                        return self.error_expr(span);
+                    };
+                    let Some(member) = self.trait_member(&trait_def, method) else {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-UNKNOWN-METHOD",
+                                format!("trait `{}` 没有成员 `{method}`", trait_def.name),
+                            )
+                            .with_span(span),
+                        );
+                        return self.error_expr(span);
+                    };
+                    let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+                    if !trait_def.type_params.is_empty() {
+                        subst.insert(0, func);
+                    }
+                    let params: Vec<TypeId> = member
+                        .params
+                        .iter()
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .collect();
+                    let ret = self.substitute(member.ret, &subst);
+                    self.coerce_args(&mut arg_ids, &params, span);
+                    let mut call_args = vec![receiver_id];
+                    call_args.extend(arg_ids);
+                    return self.hir.add_expr(
+                        ExprKind::DictCall {
+                            dict: constraint.dict_name,
+                            method: method.to_string(),
+                            args: call_args,
+                        },
+                        ret,
+                        span,
+                    );
+                }
+            }
+        }
 
         if let Type::Param(index) = self.types.get(receiver_ty).clone() {
             let Some(constraint) = self.type_constraints.get(&index).cloned() else {

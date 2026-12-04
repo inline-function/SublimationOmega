@@ -19,10 +19,10 @@ field          = ident ":" type [ "=" expr ] ;
 typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
 
 typeParams     = "[" typeParam { "," typeParam } "]" ;
-typeParam      = ident [ ":" type ] ;
+typeParam      = ident [ "[" "_" "]" ] [ ":" type ] ;
 
 traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
-funSig         = "fun" ident "(" [ paramList ] ")" [ ":" type ] ;
+funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ ":" type ] ;
 
 funDecl        = { annotation } "fun" [ typeParams ] [ receiver ] ident
                  [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]

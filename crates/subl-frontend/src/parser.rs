@@ -34,6 +34,7 @@ pub struct UnionAst {
 
 pub struct TraitAst {
     pub name: String,
+    pub type_params: Vec<TypeParamAst>,
     pub parents: Vec<String>,
     pub members: Vec<FunSigAst>,
     pub span: Span,
@@ -41,6 +42,7 @@ pub struct TraitAst {
 
 pub struct FunSigAst {
     pub name: String,
+    pub type_params: Vec<TypeParamAst>,
     pub params: Vec<ParamAst>,
     pub ret: TypeAst,
 }
@@ -438,10 +440,11 @@ impl Parser {
         self.pos += 1; // `trait`
 
         let (name, _, _) = self.parse_ident()?;
-        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
-            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型 trait");
-            self.skip_bracketed();
-        }
+        let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.in_nesting(|parser| parser.parse_type_params())?
+        } else {
+            Vec::new()
+        };
         let mut parents = Vec::new();
         if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             loop {
@@ -474,6 +477,7 @@ impl Parser {
         let node = self.add_node(SyntaxKind::TraitDecl, span, self.raw_children(start, end));
         self.ast.traits.push(TraitAst {
             name,
+            type_params,
             parents,
             members,
             span,
@@ -498,6 +502,11 @@ impl Parser {
                 return None;
             }
             let (name, _, _) = self.parse_ident()?;
+            let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+                self.in_nesting(|parser| parser.parse_type_params())?
+            } else {
+                Vec::new()
+            };
             let params = self.parse_params()?;
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Colon),
@@ -507,7 +516,12 @@ impl Parser {
                 return None;
             }
             let ret = self.parse_type()?;
-            members.push(FunSigAst { name, params, ret });
+            members.push(FunSigAst {
+                name,
+                type_params,
+                params,
+                ret,
+            });
 
             self.skip_trivia();
             if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) {

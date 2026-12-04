@@ -1,0 +1,24 @@
+struct Box[T](value: Nat, tag: T)
+struct Pair[T](value: Nat, tag: T)
+
+trait Unpack[F[_]] {
+    fun unpack(): Nat
+}
+
+fun Box.unpack(): Nat = self.value
+fun Pair.unpack(): Nat = self.value + 100
+
+fun get[F[_]: Unpack](fa: F[Nat]): Nat = fa.unpack()
+
+fun getTwice[F[_]: Unpack](a: F[Nat], b: F[Nat]): Nat =
+    a.unpack() + b.unpack()
+
+fun total[X, F[_]: Unpack](x: X, a: F[Nat], b: F[Nat]): Nat =
+    getTwice(a, b)
+
+fun main(): IO[Null] {
+    print(toStr(get(Box(7, 8))))
+    print(toStr(get(Pair(7, 8))))
+    print(toStr(total("t", Box(3, 4), Box(5, 6))))
+    print(toStr(total("t", Pair(3, 4), Pair(5, 6))))
+}

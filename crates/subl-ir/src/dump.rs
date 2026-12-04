@@ -85,7 +85,29 @@ pub fn dump(ir: &IrFile) -> String {
             .map(|member| member.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        writeln!(out, "  [{}] {} {{ {members} }}", def.id.0, def.name).unwrap();
+        let params = def
+            .type_params
+            .iter()
+            .map(|param| {
+                if param.kind == Kind::Constructor {
+                    format!("{}[_]", param.name)
+                } else {
+                    param.name.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let params = if params.is_empty() {
+            String::new()
+        } else {
+            format!("[{params}]")
+        };
+        writeln!(
+            out,
+            "  [{}] {}{} {{ {members} }}",
+            def.id.0, def.name, params
+        )
+        .unwrap();
     }
 
     writeln!(out).unwrap();

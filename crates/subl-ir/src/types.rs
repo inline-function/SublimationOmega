@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{DefId, TypeId};
+use crate::{DefId, TypeId, TypeParamDef};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Prim {
@@ -91,6 +91,7 @@ pub struct TraitMember {
 pub struct TraitDef {
     pub id: DefId,
     pub name: String,
+    pub type_params: Vec<TypeParamDef>,
     pub parents: Vec<DefId>,
     pub members: Vec<TraitMember>,
 }
@@ -184,6 +185,7 @@ impl TypeTable {
         self.traits.push(TraitDef {
             id,
             name: name.into(),
+            type_params: Vec::new(),
             parents: Vec::new(),
             members: Vec::new(),
         });
