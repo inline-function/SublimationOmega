@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    print("a")
+    print("b")
+    print("c")
+}

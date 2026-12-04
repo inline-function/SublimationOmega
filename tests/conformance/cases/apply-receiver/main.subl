@@ -1,0 +1,7 @@
+struct Box(n: Nat)
+
+fun main(): IO[Null] {
+    var b = Box(3)
+    var c = b.apply { self.n }
+    print(toStr(c.n))
+}

@@ -92,6 +92,46 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         ExprKind::Str(value) => serde_json::to_string(value)?,
         ExprKind::Nat(value) => format!("BigInt({value})"),
         ExprKind::Bool(value) => value.to_string(),
+        ExprKind::Null => "null".to_string(),
+        ExprKind::Lambda { params, body } => {
+            let params = params
+                .iter()
+                .map(|param| sanitize(&param.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let body = emit_expr(ir, *body)?;
+            format!("(({params}) => {body})")
+        }
+        ExprKind::Apply { func, args } => {
+            let func = emit_expr(ir, *func)?;
+            let args = args
+                .iter()
+                .map(|arg| emit_expr(ir, *arg))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+            format!("{func}({args})")
+        }
+        ExprKind::Then { first, rest } => format!(
+            "__io.then({}, {})",
+            emit_expr(ir, *first)?,
+            emit_expr(ir, *rest)?
+        ),
+        ExprKind::Pure { value } => format!("__io.pure({})", emit_expr(ir, *value)?),
+        ExprKind::With {
+            receiver,
+            body,
+            returns_receiver,
+        } => {
+            let receiver = emit_expr(ir, *receiver)?;
+            let body = emit_expr(ir, *body)?;
+            if *returns_receiver {
+                format!(
+                    "(() => {{ const __r = {receiver}; const self = __r; {body}; return __r; }})()"
+                )
+            } else {
+                format!("(() => {{ const self = {receiver}; return {body}; }})()")
+            }
+        }
         ExprKind::Var(name) => sanitize(name),
         ExprKind::Call { callee, args } => {
             let args = args

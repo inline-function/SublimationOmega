@@ -187,6 +187,53 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
         ExprKind::Bool(value) => {
             writeln!(out, "{pad}bool {value} : {ty}").unwrap();
         }
+        ExprKind::Null => {
+            writeln!(out, "{pad}null : {ty}").unwrap();
+        }
+        ExprKind::Lambda { params, body } => {
+            let params = params
+                .iter()
+                .map(|param| {
+                    format!(
+                        "{}: {}",
+                        param.name,
+                        type_name(&ir.types, &ir.symbols, param.ty)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(out, "{pad}lambda ({params}) : {ty}").unwrap();
+            dump_expr(ir, *body, indent + 2, out);
+        }
+        ExprKind::Apply { func, args } => {
+            writeln!(out, "{pad}apply : {ty}").unwrap();
+            dump_expr(ir, *func, indent + 2, out);
+            for arg in args {
+                dump_expr(ir, *arg, indent + 2, out);
+            }
+        }
+        ExprKind::Then { first, rest } => {
+            writeln!(out, "{pad}then : {ty}").unwrap();
+            dump_expr(ir, *first, indent + 2, out);
+            dump_expr(ir, *rest, indent + 2, out);
+        }
+        ExprKind::Pure { value } => {
+            writeln!(out, "{pad}pure : {ty}").unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
+        ExprKind::With {
+            receiver,
+            body,
+            returns_receiver,
+        } => {
+            writeln!(
+                out,
+                "{pad}with (returns_receiver={returns_receiver}) : {ty}"
+            )
+            .unwrap();
+            dump_expr(ir, *receiver, indent + 2, out);
+            dump_expr(ir, *body, indent + 2, out);
+        }
         ExprKind::Var(name) => {
             writeln!(out, "{pad}var {name} : {ty}").unwrap();
         }

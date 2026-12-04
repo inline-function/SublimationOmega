@@ -71,6 +71,27 @@ pub enum ExprKind {
     Str(String),
     Nat(u64),
     Bool(bool),
+    Null,
+    Lambda {
+        params: Vec<Param>,
+        body: ExprId,
+    },
+    Apply {
+        func: ExprId,
+        args: Vec<ExprId>,
+    },
+    Then {
+        first: ExprId,
+        rest: ExprId,
+    },
+    Pure {
+        value: ExprId,
+    },
+    With {
+        receiver: ExprId,
+        body: ExprId,
+        returns_receiver: bool,
+    },
     Call {
         callee: Callee,
         args: Vec<ExprId>,

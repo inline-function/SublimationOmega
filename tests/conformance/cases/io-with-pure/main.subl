@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    print("a")
+    var x = 1
+    print(toStr(x + 1))
+}

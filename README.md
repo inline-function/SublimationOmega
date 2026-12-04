@@ -38,7 +38,8 @@ examples/                # 示例源码
 M0（管道打通）已完成：`hello.subl → .sir → .mjs → node`。
 M1/M2/M4 进行中：函数参数、`if`、算术、`struct`/`type` 联合、构造子、
 `when`/`is` 穷尽性匹配、`var` 与多语句块、字段访问、扩展函数、
-`trait` 与局部 witness 派发、泛型函数与 `[T: Show]` 字典传递、基础类型检查。
+`trait` 与局部 witness 派发、泛型函数与 `[T: Show]` 字典传递、
+lambda、`with/apply/run`、块内 IO 序列、基础类型检查。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

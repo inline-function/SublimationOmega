@@ -1,0 +1,6 @@
+struct User(name: Str)
+
+fun main(): IO[Null] {
+    var u = User("小明")
+    print(with(u) { self.name })
+}

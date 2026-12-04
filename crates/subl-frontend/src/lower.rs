@@ -8,7 +8,7 @@ use subl_ir::{
 };
 
 use crate::parser::{
-    ArmAst, Ast, ExprAst, ExprKindAst, FunAst, PatternAst, StmtAst, TypeAst, TypeKindAst,
+    ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, StmtAst, TypeAst, TypeKindAst,
     VarDeclAst,
 };
 
@@ -437,6 +437,20 @@ fn resolve_type_in(
             let inner = resolve_type_in(types, type_names, params, inner, diags);
             types.io(inner)
         }
+        TypeKindAst::Fun {
+            params: fun_params,
+            ret,
+        } => {
+            let resolved = fun_params
+                .iter()
+                .map(|param| resolve_type_in(types, type_names, params, param, diags))
+                .collect();
+            let ret = resolve_type_in(types, type_names, params, ret, diags);
+            types.intern(Type::Fun {
+                params: resolved,
+                ret,
+            })
+        }
         TypeKindAst::Named(name, args) => {
             if let Some(index) = params.get(name) {
                 if !args.is_empty() {
@@ -674,6 +688,12 @@ impl<'a> Lowerer<'a> {
                 method,
                 args,
             } => self.lower_method_call(receiver, method, args, ast.span),
+            ExprKindAst::Lambda { params, body } => self.lower_lambda(params, body, ast.span),
+            ExprKindAst::With {
+                receiver,
+                body,
+                returns_receiver,
+            } => self.lower_with(receiver, body, *returns_receiver, ast.span),
         }
     }
 
@@ -773,6 +793,23 @@ impl<'a> Lowerer<'a> {
                 builtin.ret,
                 span,
             );
+        }
+
+        if let Some(ty) = self.locals.get(callee).copied() {
+            if let Type::Fun { params, ret } = self.types.get(ty).clone() {
+                self.coerce_args(&mut arg_ids, &params, span);
+                let func = self
+                    .hir
+                    .add_expr(ExprKind::Var(callee.to_string()), ty, span);
+                return self.hir.add_expr(
+                    ExprKind::Apply {
+                        func,
+                        args: arg_ids,
+                    },
+                    ret,
+                    span,
+                );
+            }
         }
 
         self.diags.push(
@@ -1326,6 +1363,78 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    fn lower_lambda(&mut self, params: &[ParamAst], body: &ExprAst, span: subl_ir::Span) -> ExprId {
+        let lowered: Vec<Param> = params
+            .iter()
+            .map(|param| {
+                let ty = resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.type_params_map,
+                    &param.ty,
+                    self.diags,
+                );
+                Param {
+                    name: param.name.clone(),
+                    ty,
+                }
+            })
+            .collect();
+
+        let saved = self.locals.clone();
+        for param in &lowered {
+            self.locals.insert(param.name.clone(), param.ty);
+        }
+        let body_id = self.expr(body);
+        let ret = self.type_of(body_id);
+        self.locals = saved;
+
+        let fun_ty = self.types.intern(Type::Fun {
+            params: lowered.iter().map(|param| param.ty).collect(),
+            ret,
+        });
+        self.hir.add_expr(
+            ExprKind::Lambda {
+                params: lowered,
+                body: body_id,
+            },
+            fun_ty,
+            span,
+        )
+    }
+
+    fn lower_with(
+        &mut self,
+        receiver: &ExprAst,
+        body: &ExprAst,
+        returns_receiver: bool,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let receiver_id = self.expr(receiver);
+        let receiver_ty = self.type_of(receiver_id);
+
+        let saved = self.locals.clone();
+        self.locals.insert("self".to_string(), receiver_ty);
+        let body_id = self.expr(body);
+        let body_ty = self.type_of(body_id);
+        self.locals = saved;
+
+        let ty = if returns_receiver {
+            receiver_ty
+        } else {
+            body_ty
+        };
+        self.hir.add_expr(
+            ExprKind::With {
+                receiver: receiver_id,
+                body: body_id,
+                returns_receiver,
+            },
+            ty,
+            span,
+        )
+    }
+
     fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
         let saved = self.locals.clone();
         self.ext_scopes.push(Vec::new());
@@ -1366,20 +1475,66 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let ty = match value {
-            Some(value) => self.type_of(value),
-            None => self.null_ty,
+        let mut block_value = value;
+        let mut tail = match block_value {
+            Some(expr) => expr,
+            None => self.null_expr(span),
         };
+        let mut io_count = 0usize;
+        let mut kept = Vec::new();
+
+        for id in lowered.into_iter().rev() {
+            let ty = self.type_of(id);
+            if matches!(self.types.get(ty), Type::Io(_)) {
+                io_count += 1;
+                let rest = self.ensure_io(tail, span);
+                let rest_ty = self.type_of(rest);
+                tail = self
+                    .hir
+                    .add_expr(ExprKind::Then { first: id, rest }, rest_ty, span);
+            } else {
+                kept.push(id);
+            }
+        }
+        kept.reverse();
+        let lowered = kept;
+
+        let ty = if io_count > 0 {
+            block_value = Some(tail);
+            self.type_of(tail)
+        } else {
+            match block_value {
+                Some(expr) => self.type_of(expr),
+                None => self.null_ty,
+            }
+        };
+
         self.ext_scopes.pop();
         self.locals = saved;
         self.hir.add_expr(
             ExprKind::Block {
                 stmts: lowered,
-                value,
+                value: block_value,
             },
             ty,
             span,
         )
+    }
+
+    fn ensure_io(&mut self, expr: ExprId, span: subl_ir::Span) -> ExprId {
+        let ty = self.type_of(expr);
+        if matches!(self.types.get(ty), Type::Io(_)) {
+            expr
+        } else {
+            let io_ty = self.types.io(ty);
+            self.hir
+                .add_expr(ExprKind::Pure { value: expr }, io_ty, span)
+        }
+    }
+
+    fn null_expr(&mut self, span: subl_ir::Span) -> ExprId {
+        let null = self.types.prim(Prim::Null);
+        self.hir.add_expr(ExprKind::Null, null, span)
     }
 
     fn lower_when(&mut self, scrutinee: &ExprAst, arms: &[ArmAst], span: subl_ir::Span) -> ExprId {

@@ -1,0 +1,1 @@
+fun main(): IO[Null] = print(toStr(7.run { self * 2 }))
