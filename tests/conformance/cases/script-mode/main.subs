@@ -1,0 +1,5 @@
+fun twice(n: Nat): Nat = n * 2
+
+var x = 2 + 3
+print(toStr(x))
+print(toStr(twice(x)))

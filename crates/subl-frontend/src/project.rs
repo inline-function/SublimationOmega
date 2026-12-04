@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,7 @@ pub struct ProjectFile {
     pub module: String,
     pub relative: String,
     pub text: String,
+    pub script: bool,
 }
 
 pub struct Project {
@@ -27,44 +28,38 @@ pub fn load_project(root: &Path) -> Result<Project> {
     }
 
     let mounts = read_mounts(root)?;
-    let mut paths: Vec<(String, PathBuf)> = Vec::new();
+    let mut files = Vec::new();
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
 
-    for entry in sorted_entries(root)? {
-        let path = entry.path();
-        if path.is_file() && extension_is_subl(&path) {
-            paths.push((String::new(), path));
-        }
-    }
-
+    // Mounts are scanned first: a mounted directory owns its files, and its
+    // subdirectories become nested modules (`tool.deep`, ...).
+    let mut mount_roots: BTreeSet<PathBuf> = BTreeSet::new();
     for (mount, dir) in &mounts {
         if !dir.is_dir() {
             bail!("mount `{mount}` 指向的目录不存在: {}", dir.display());
         }
-        let mut files = Vec::new();
-        collect_subl(dir, &mut files)?;
-        for path in files {
-            paths.push((mount.clone(), path));
+        if let Ok(canonical) = fs::canonicalize(dir) {
+            mount_roots.insert(canonical);
         }
+        collect_module_files(root, dir, mount, &mut seen, &mut files)?;
     }
 
-    let mut files = Vec::new();
-    for (module, path) in paths {
-        let relative = relative_path(root, &path);
-        let text =
-            fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
-        files.push(ProjectFile {
-            module,
-            relative,
-            text,
-        });
-    }
+    // Root files and subdirectories are modules too. Directories already
+    // exposed by a mount are skipped to avoid duplicate module names.
+    collect_root_files(root, &mount_roots, &mut seen, &mut files)?;
+
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
 
-    let trusted = mounts
-        .iter()
-        .filter(|(name, _)| name.as_str() == "stdlib")
-        .map(|(name, _)| name.clone())
-        .collect();
+    let mut trusted = BTreeSet::new();
+    for file in &files {
+        for (mount, _) in &mounts {
+            if mount.as_str() == "stdlib"
+                && (file.module == mount.as_str() || file.module.starts_with("stdlib."))
+            {
+                trusted.insert(file.module.clone());
+            }
+        }
+    }
     let mount_names = mounts.iter().map(|(name, _)| name.clone()).collect();
 
     Ok(Project {
@@ -104,7 +99,11 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         hasher.update(b"\0");
 
         let lexed = crate::lexer::lex(file_id, &file.text);
-        let parsed = crate::parser::parse(file_id, lexed.tokens, lexed.diags);
+        let parsed = if file.script {
+            crate::parser::parse_script(file_id, lexed.tokens, lexed.diags)
+        } else {
+            crate::parser::parse(file_id, lexed.tokens, lexed.diags)
+        };
 
         let node_offset = nodes.len() as u32;
         let token_offset = tokens.len() as u32;
@@ -148,27 +147,45 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         root: root_id,
     };
 
+    let mut names: BTreeSet<String> = module_files.keys().cloned().collect();
+    names.insert(String::new());
+    let mut with_prefixes = names.clone();
+    for name in &names {
+        let mut prefix = name.as_str();
+        while let Some(position) = prefix.rfind('.') {
+            prefix = &prefix[..position];
+            with_prefixes.insert(prefix.to_string());
+        }
+    }
+    let ordered: Vec<String> = with_prefixes.into_iter().collect();
+    let ids: BTreeMap<String, ModuleId> = ordered
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), ModuleId(index as u32)))
+        .collect();
+
     let mut modules = Modules {
-        modules: vec![Module {
-            id: ModuleId(0),
-            name: String::new(),
-            files: module_files.get("").cloned().unwrap_or_default(),
-        }],
+        modules: ordered
+            .iter()
+            .map(|name| Module {
+                id: ids[name],
+                name: name.clone(),
+                files: module_files.get(name).cloned().unwrap_or_default(),
+            })
+            .collect(),
         mounts: Vec::new(),
         entry: None,
     };
 
-    for mount in &project.mounts {
-        let id = ModuleId(modules.modules.len() as u32);
-        modules.modules.push(Module {
-            id,
-            name: mount.clone(),
-            files: module_files.get(mount).cloned().unwrap_or_default(),
-        });
+    for name in ordered.iter().filter(|name| !name.is_empty()) {
+        let (parent, segment) = match name.rfind('.') {
+            Some(position) => (&name[..position], &name[position + 1..]),
+            None => ("", name.as_str()),
+        };
         modules.mounts.push(Mount {
-            parent: ModuleId(0),
-            name: mount.clone(),
-            child: id,
+            parent: ids[parent],
+            name: segment.to_string(),
+            child: ids[name],
         });
     }
 
@@ -224,20 +241,102 @@ fn sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
-fn collect_subl(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in sorted_entries(dir)? {
+fn collect_root_files(
+    root: &Path,
+    mount_roots: &BTreeSet<PathBuf>,
+    seen: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<ProjectFile>,
+) -> Result<()> {
+    for entry in sorted_entries(root)? {
         let path = entry.path();
-        if path.is_dir() {
-            collect_subl(&path, out)?;
-        } else if extension_is_subl(&path) {
-            out.push(path);
+        if path.is_file() {
+            if let Some(script) = source_kind(&path) {
+                add_file(root, &path, "", script, seen, out)?;
+            }
+            continue;
         }
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if skip_directory(&name) {
+            continue;
+        }
+        let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if mount_roots.contains(&canonical) {
+            continue;
+        }
+        collect_module_files(root, &path, &name, seen, out)?;
     }
     Ok(())
 }
 
-fn extension_is_subl(path: &Path) -> bool {
-    path.extension().map(|ext| ext == "subl").unwrap_or(false)
+fn collect_module_files(
+    root: &Path,
+    dir: &Path,
+    module: &str,
+    seen: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<ProjectFile>,
+) -> Result<()> {
+    for entry in sorted_entries(dir)? {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(script) = source_kind(&path) {
+                add_file(root, &path, module, script, seen, out)?;
+            }
+            continue;
+        }
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if skip_directory(&name) {
+            continue;
+        }
+        let child = if module.is_empty() {
+            name
+        } else {
+            format!("{module}.{name}")
+        };
+        collect_module_files(root, &path, &child, seen, out)?;
+    }
+    Ok(())
+}
+
+fn add_file(
+    root: &Path,
+    path: &Path,
+    module: &str,
+    script: bool,
+    seen: &mut BTreeSet<PathBuf>,
+    out: &mut Vec<ProjectFile>,
+) -> Result<()> {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if !seen.insert(canonical) {
+        return Ok(());
+    }
+    let relative = relative_path(root, path);
+    let text = fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    out.push(ProjectFile {
+        module: module.to_string(),
+        relative,
+        text,
+        script,
+    });
+    Ok(())
+}
+
+fn skip_directory(name: &str) -> bool {
+    name.starts_with('.') || matches!(name, "out" | "target" | "node_modules")
+}
+
+/// Returns `Some(is_script)` for `.subl` / `.subs` files.
+fn source_kind(path: &Path) -> Option<bool> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("subl") => Some(false),
+        Some("subs") => Some(true),
+        _ => None,
+    }
 }
 
 fn relative_path(root: &Path, path: &Path) -> String {

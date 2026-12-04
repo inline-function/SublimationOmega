@@ -1895,6 +1895,15 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_field(&mut self, receiver: &ExprAst, name: &str, span: subl_ir::Span) -> ExprId {
+        if let Some(path) = module_path(receiver) {
+            if !path.is_empty() && self.module_names.contains(&path) {
+                let key = format!("{path}.{name}");
+                if self.sigs.contains_key(&key) {
+                    return self.lower_fun_ref(&key, &[], span);
+                }
+            }
+        }
+
         let receiver_id = self.expr(receiver);
         let receiver_ty = self.type_of(receiver_id);
 
@@ -1933,9 +1942,9 @@ impl<'a> Lowerer<'a> {
         args: &[ExprAst],
         span: subl_ir::Span,
     ) -> ExprId {
-        if let ExprKindAst::Var(module) = &receiver.kind {
-            if !module.is_empty() && self.module_names.contains(module) {
-                let key = format!("{module}.{method}");
+        if let Some(path) = module_path(receiver) {
+            if !path.is_empty() && self.module_names.contains(&path) {
+                let key = format!("{path}.{method}");
                 if self.sigs.contains_key(&key) {
                     return self.lower_call(&key, &[], args, span);
                 }
@@ -3371,6 +3380,19 @@ fn unify(types: &TypeTable, a: TypeId, b: TypeId) -> Option<TypeId> {
         Some(a)
     } else {
         None
+    }
+}
+
+fn module_path(ast: &ExprAst) -> Option<String> {
+    match &ast.kind {
+        ExprKindAst::Var(name) => Some(name.clone()),
+        ExprKindAst::Field { receiver, name } => {
+            let mut path = module_path(receiver)?;
+            path.push('.');
+            path.push_str(name);
+            Some(path)
+        }
+        _ => None,
     }
 }
 

@@ -19,7 +19,11 @@ pub fn compile_source(path: &str, text: &str) -> Result<IrFile> {
     let file = sources.add(path, text);
 
     let lexed = lexer::lex(file, text);
-    let parsed = parser::parse(file, lexed.tokens, lexed.diags);
+    let parsed = if path.ends_with(".subs") {
+        parser::parse_script(file, lexed.tokens, lexed.diags)
+    } else {
+        parser::parse(file, lexed.tokens, lexed.diags)
+    };
 
     let syntax = Syntax {
         tokens: parsed.tokens,

@@ -222,6 +222,24 @@ pub fn parse(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) -> ParseR
         ast: Ast::default(),
         nesting: 0,
         in_block: 0,
+        script: false,
+    }
+    .run()
+}
+
+/// Parse a `.subs` script: top-level declarations followed by top-level
+/// statements, which are wrapped into a synthetic `main(): IO[Null]`.
+pub fn parse_script(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) -> ParseResult {
+    Parser {
+        file,
+        tokens,
+        pos: 0,
+        nodes: Vec::new(),
+        diags,
+        ast: Ast::default(),
+        nesting: 0,
+        in_block: 0,
+        script: true,
     }
     .run()
 }
@@ -237,6 +255,8 @@ struct Parser {
     nesting: usize,
     /// > 0 while parsing a statement list: newlines separate statements.
     in_block: usize,
+    /// `.subs` scripts allow top-level statements, wrapped into `main`.
+    script: bool,
 }
 
 struct ExprNode {
@@ -274,6 +294,61 @@ impl Parser {
                 } else {
                     self.pos += 1;
                 }
+                continue;
+            }
+
+            if self.script
+                && !self.at(|kind| {
+                    matches!(
+                        kind,
+                        TokenKind::Fun
+                            | TokenKind::At
+                            | TokenKind::Struct
+                            | TokenKind::Type
+                            | TokenKind::Trait
+                    )
+                })
+            {
+                let start = self.pos;
+                let Some(stmts) = self.in_block_scope(|parser| parser.parse_statements()) else {
+                    if !self.at_eof() {
+                        self.pos += 1;
+                    }
+                    continue;
+                };
+                if !self.at_eof() {
+                    self.error("E-PARSE-UNEXPECTED-TOP-LEVEL", "脚本语句后有多余内容");
+                    self.pos += 1;
+                }
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_node(SyntaxKind::FunDecl, span, self.raw_children(start, end));
+                root_children.push(Element::Node(node));
+
+                let null_ty = TypeAst {
+                    kind: TypeKindAst::Prim(Prim::Null),
+                    span,
+                };
+                let ret = TypeAst {
+                    kind: TypeKindAst::Io(Box::new(null_ty)),
+                    span,
+                };
+                self.ast.funs.push(FunAst {
+                    module: String::new(),
+                    is_root: false,
+                    type_params: Vec::new(),
+                    receiver: None,
+                    name: "main".to_string(),
+                    params: Vec::new(),
+                    ret,
+                    pre: None,
+                    post: None,
+                    body: ExprAst {
+                        kind: ExprKindAst::Block(stmts),
+                        span,
+                    },
+                    span,
+                });
                 continue;
             }
 
@@ -1883,9 +1958,7 @@ impl Parser {
         let mut stmts = Vec::new();
         loop {
             self.skip_trivia();
-            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace))
-                || self.at_raw(|kind| matches!(kind, TokenKind::Eof))
-            {
+            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) || self.at_eof() {
                 break;
             }
             if self.eat_separator() {
@@ -1926,7 +1999,7 @@ impl Parser {
             }
 
             self.skip_trivia();
-            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) {
+            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) || self.at_eof() {
                 break;
             }
             if !self.eat_separator() {
@@ -2117,10 +2190,10 @@ impl Parser {
     }
 
     fn at_eof(&self) -> bool {
-        matches!(
-            self.tokens.get(self.pos).map(|token| &token.kind),
-            Some(TokenKind::Eof)
-        )
+        self.tokens
+            .get(self.pos)
+            .map(|token| matches!(token.kind, TokenKind::Eof))
+            .unwrap_or(true)
     }
 
     fn in_nesting<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {

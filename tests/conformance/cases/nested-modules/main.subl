@@ -1,0 +1,7 @@
+fun main(): IO[Null] {
+    print(toStr(tool.base(2)))
+    print(toStr(tool.deep.triple(3)))
+    print(tool.deep.describe(2))
+    var f = tool.base
+    print(toStr(f(4)))
+}

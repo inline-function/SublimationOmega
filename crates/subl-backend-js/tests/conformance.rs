@@ -38,7 +38,14 @@ fn run_case(case: &Path) {
     let ir = if case.join(".settings").exists() {
         subl_frontend::compile_project(case)
     } else {
-        subl_frontend::compile_file(&case.join("main.subl"))
+        let entry = if case.join("main.subl").exists() {
+            case.join("main.subl")
+        } else if case.join("main.subs").exists() {
+            case.join("main.subs")
+        } else {
+            panic!("{name}: expected main.subl or main.subs");
+        };
+        subl_frontend::compile_file(&entry)
     }
     .unwrap_or_else(|error| panic!("{name}: compilation failed: {error:#}"));
 

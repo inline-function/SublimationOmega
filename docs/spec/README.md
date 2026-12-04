@@ -98,8 +98,9 @@ map  : IO[T].((T) => U) => IO[U]
 ### 模块与入口
 
 - 目录即模块；`.settings` 的 `mount` 挂载子目录；没有 `import`
+- 嵌套模块用点号：`tool.deep.triple(4)`；模块函数也可作为值 `tool.triple`
 - 限定名 `tool.triple(4)`、`list.size(xs)`
-- 入口 `fun main(): IO[Null]`
+- 入口 `fun main(): IO[Null]`；`.subs` 脚本把顶层语句包装成 `main`
 
 ## 当前实现状态
 
