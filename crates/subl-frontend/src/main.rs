@@ -52,7 +52,11 @@ fn run(command: Command) -> Result<i32> {
         Command::Check { paths } => {
             let mut failed = false;
             for path in paths {
-                let ir = subl_frontend::compile_file(&path)?;
+                let ir = if path.is_dir() {
+                    subl_frontend::compile_project(&path)?
+                } else {
+                    subl_frontend::compile_file(&path)?
+                };
                 failed |= report(&ir);
                 if !failed {
                     println!("ok: {}", path.display());
@@ -65,7 +69,11 @@ fn run(command: Command) -> Result<i32> {
             out,
             dump_ir,
         } => {
-            let ir = subl_frontend::compile_file(&entry)?;
+            let ir = if entry.is_dir() {
+                subl_frontend::compile_project(&entry)?
+            } else {
+                subl_frontend::compile_file(&entry)?
+            };
             if report(&ir) {
                 return Ok(1);
             }

@@ -43,6 +43,8 @@ pub struct FunSigAst {
 }
 
 pub struct FunAst {
+    pub module: String,
+    pub is_root: bool,
     pub type_params: Vec<TypeParamAst>,
     pub receiver: Option<TypeAst>,
     pub name: String,
@@ -107,6 +109,7 @@ pub enum ExprKindAst {
     Str(String),
     Nat(u64),
     Bool(bool),
+    Null,
     Dollar,
     Var(String),
     Call {
@@ -245,10 +248,24 @@ impl Parser {
             }
 
             let node = if self.at(|kind| matches!(kind, TokenKind::Fun)) {
-                self.parse_fun_decl().map(|(node, fun)| {
+                self.parse_fun_decl(false).map(|(node, fun)| {
                     self.ast.funs.push(fun);
                     node
                 })
+            } else if self.at(|kind| matches!(kind, TokenKind::At)) {
+                self.pos += 1;
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::Root),
+                    "E-PARSE-EXPECTED-ROOT",
+                    "`@` 后只支持 `root`",
+                ) {
+                    None
+                } else {
+                    self.parse_fun_decl(true).map(|(node, fun)| {
+                        self.ast.funs.push(fun);
+                        node
+                    })
+                }
             } else if self.at(|kind| matches!(kind, TokenKind::Struct)) {
                 self.parse_struct()
             } else if self.at(|kind| matches!(kind, TokenKind::Type)) {
@@ -465,7 +482,7 @@ impl Parser {
         Some(members)
     }
 
-    fn parse_fun_decl(&mut self) -> Option<(NodeId, FunAst)> {
+    fn parse_fun_decl(&mut self, is_root: bool) -> Option<(NodeId, FunAst)> {
         let start = self.pos;
         if !self.eat(|kind| matches!(kind, TokenKind::Fun)) {
             self.error("E-PARSE-EXPECTED-FUN", "期望 `fun`");
@@ -532,23 +549,41 @@ impl Parser {
             None
         };
 
-        let body = if self.eat(|kind| matches!(kind, TokenKind::Eq))
+        let body_node = if is_root {
+            None
+        } else if self.eat(|kind| matches!(kind, TokenKind::Eq))
             || self.at(|kind| matches!(kind, TokenKind::LBrace))
         {
-            self.parse_expr()?
+            Some(self.parse_expr()?)
         } else {
             self.error("E-PARSE-EXPECTED-BODY", "期望 `=` 或函数体");
             return None;
         };
 
-        let end = body.end.max(self.pos);
+        let end = body_node
+            .as_ref()
+            .map(|node| node.end)
+            .unwrap_or(self.pos)
+            .max(self.pos);
         let span = self.span_range(start, end);
-        let children = self.build_fun_children(start, end, &body);
+        let children = match &body_node {
+            Some(node) => self.build_fun_children(start, end, node),
+            None => self.raw_children(start, end),
+        };
         let node = self.add_node(SyntaxKind::FunDecl, span, children);
+        let body = match body_node {
+            Some(node) => node.ast,
+            None => ExprAst {
+                kind: ExprKindAst::Null,
+                span: self.span_range(start, end),
+            },
+        };
 
         Some((
             node,
             FunAst {
+                module: String::new(),
+                is_root,
                 type_params,
                 receiver,
                 name,
@@ -556,7 +591,7 @@ impl Parser {
                 ret,
                 pre,
                 post,
-                body: body.ast,
+                body,
                 span,
             },
         ))
@@ -1719,7 +1754,7 @@ impl Parser {
             if self.at_raw(|kind| matches!(kind, TokenKind::Var)) {
                 stmts.push(StmtAst::Var(self.parse_var()?));
             } else if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
-                let (_, fun) = self.parse_fun_decl()?;
+                let (_, fun) = self.parse_fun_decl(false)?;
                 stmts.push(StmtAst::Fun(fun));
             } else if self.at_raw(|kind| matches!(kind, TokenKind::Axiom)) {
                 let start = self.pos;

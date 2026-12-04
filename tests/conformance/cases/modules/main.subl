@@ -1,0 +1,1 @@
+fun main(): IO[Null] = print(toStr(tool.six(2)))

@@ -29,6 +29,10 @@ export const __io = {
   }),
   run: (action) => action.run(),
 };
+
+export const __root = {
+  hostDouble: (value) => value * BigInt(2),
+};
 "#;
 
 pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
@@ -37,7 +41,7 @@ pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
     fs::write(out_dir.join("runtime.mjs"), RUNTIME).context("写入 runtime.mjs 失败")?;
 
     let mut js = String::new();
-    js.push_str("import { __io } from \"./runtime.mjs\";\n\n");
+    js.push_str("import { __io, __root } from \"./runtime.mjs\";\n\n");
 
     for def in &ir.types.structs {
         emit_struct_class(&mut js, ir, def);
@@ -151,6 +155,10 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                     let name = &ir.symbols.get(*def).mangled;
                     format!("{name}({args})")
                 }
+                Callee::Root(name) => match name.as_str() {
+                    "hostDouble" => format!("__root.hostDouble({args})"),
+                    other => bail!("后端缺少 @root 实现 `{other}`"),
+                },
             }
         }
         ExprKind::If {

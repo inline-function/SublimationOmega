@@ -43,7 +43,10 @@
 
 ## M2 解析 / 类型 / 子类型
 
-- [ ] 模块载入与 `.settings`
+- [x] 模块载入与 `.settings` mount
+- [x] 限定名调用 `tool.f(...)` 与模块内非限定调用
+- [x] 受信 `stdlib` 模块的 `@root` 声明与后端注册表
+- [x] 非受信模块 `@root` 拒绝（`E-ROOT-NOT-TRUSTED`）
 - [x] 局部作用域与变量绑定（块级）
 - [x] 基础类型检查：`Nat`/`Str`/`Bool`/`Null`、`if`、算术/比较、函数调用、struct/union
 - [x] 基础子类型：数值放宽 + 联合成员
@@ -75,9 +78,10 @@
 - [x] 局部扩展函数
 - [x] 歧义诊断 `E-AMBIGUOUS-EXTENSION`
 - [x] 泛型约束字典传递 `[T: Show]`
-- [ ] 多 witness 与首个匹配
+- [x] 多 witness 与首个匹配
 - [ ] 隐式上转
-- [ ] `@root` 信任边界
+- [x] `@root` 信任边界（仅受信 `stdlib` 模块）
+- [ ] 完整 stdlib
 
 ## M5 stdlib / 后端
 

@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
-    Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FileId,
-    FunDef, FunKind, Header, Hir, IrFile, MethodResolution, Modules, Param, Pattern, Prim, Proofs,
-    Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef, SymbolKind,
-    SymbolTable, Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef, TypeTable,
+    Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FunDef,
+    FunKind, Header, Hir, IrFile, MethodResolution, Modules, Param, Pattern, Prim, Proofs, Prop,
+    PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef, SymbolKind, SymbolTable,
+    Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef, TypeTable,
 };
 
 use crate::parser::{
@@ -16,6 +16,9 @@ use crate::prove::{prove, subst_prop_with};
 #[derive(Clone)]
 struct FunSig {
     id: DefId,
+    module: String,
+    is_root: bool,
+    root_key: String,
     params: Vec<TypeId>,
     ret: TypeId,
     param_names: Vec<String>,
@@ -54,6 +57,7 @@ struct StructInfo {
 #[derive(Clone)]
 struct ExtSig {
     def: DefId,
+    module: String,
     receiver: TypeId,
     name: String,
     /// Explicit parameters; the receiver is not included.
@@ -68,17 +72,23 @@ enum LookupResult {
 }
 
 pub fn lower(
-    file: FileId,
     source_hash: [u8; 32],
     sources: Sources,
     syntax: Syntax,
     ast: Ast,
+    modules: Modules,
+    trusted_modules: BTreeSet<String>,
     mut diags: Vec<Diagnostic>,
 ) -> IrFile {
     let mut types = TypeTable::new();
     let mut symbols = SymbolTable::default();
     let mut hir = Hir::default();
     let mut props: Vec<Prop> = Vec::new();
+    let module_names: BTreeSet<String> = modules
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
 
     let str_ty = types.prim(Prim::Str);
     let nat_ty = types.prim(Prim::Nat);
@@ -270,20 +280,26 @@ pub fn lower(
             }
             let receiver = resolve_type(&mut types, &type_names, receiver_ast, &mut diags);
             let label = type_label(&types, &symbols, receiver);
+            let module_prefix = if fun.module.is_empty() {
+                String::new()
+            } else {
+                format!("{}_", mangle(&fun.module))
+            };
             let base = format!(
-                "{}_{}",
+                "{module_prefix}{}_{}",
                 type_mangle(&types, &symbols, receiver),
                 mangle(&fun.name)
             );
             let mangled = format!("{base}_{}", symbols.defs.len());
-            let id = symbols.add(
-                format!("{label}.{}", fun.name),
-                mangled,
-                SymbolKind::Fun,
-                fun.span,
-            );
+            let display = if fun.module.is_empty() {
+                format!("{label}.{}", fun.name)
+            } else {
+                format!("{}.{label}.{}", fun.module, fun.name)
+            };
+            let id = symbols.add(display, mangled, SymbolKind::Fun, fun.span);
             let ext = ExtSig {
                 def: id,
+                module: fun.module.clone(),
                 receiver,
                 name: fun.name.clone(),
                 params,
@@ -292,12 +308,31 @@ pub fn lower(
             global_exts.push(ext.clone());
             pending_exts.push((index, ext));
         } else {
-            if sigs.contains_key(&fun.name) {
+            let key = qualified(&fun.module, &fun.name);
+            if sigs.contains_key(&key) {
                 diags.push(
-                    Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义 `{}`", fun.name))
+                    Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义 `{key}`"))
                         .with_span(fun.span),
                 );
                 continue;
+            }
+
+            if fun.is_root {
+                if !trusted_modules.contains(&fun.module) {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-ROOT-NOT-TRUSTED",
+                            "只有受信 stdlib 模块可以声明 `@root`",
+                        )
+                        .with_span(fun.span),
+                    );
+                }
+                if !fun.type_params.is_empty() {
+                    diags.push(
+                        Diagnostic::error("E-ROOT-GENERIC", "`@root` 函数暂不支持类型参数")
+                            .with_span(fun.span),
+                    );
+                }
             }
 
             let mut type_params = Vec::new();
@@ -347,7 +382,16 @@ pub fn lower(
                 }
             }
 
-            let id = symbols.add(&fun.name, mangle(&fun.name), SymbolKind::Fun, fun.span);
+            let id = symbols.add(
+                &key,
+                mangle(&key),
+                if fun.is_root {
+                    SymbolKind::Root
+                } else {
+                    SymbolKind::Fun
+                },
+                fun.span,
+            );
             let param_names = fun.params.iter().map(|param| param.name.clone()).collect();
             let pre = match &fun.pre {
                 Some(ast) => prop_of_ast(
@@ -376,9 +420,12 @@ pub fn lower(
                 None => Vec::new(),
             };
             sigs.insert(
-                fun.name.clone(),
+                key,
                 FunSig {
                     id,
+                    module: fun.module.clone(),
+                    is_root: fun.is_root,
+                    root_key: fun.name.clone(),
                     params,
                     ret,
                     param_names,
@@ -415,16 +462,19 @@ pub fn lower(
             type_params_map: BTreeMap::new(),
             props: &mut props,
             facts: Vec::new(),
+            current_module: String::new(),
+            module_names: &module_names,
         };
 
         for fun in &ast.funs {
-            if fun.receiver.is_some() {
+            if fun.receiver.is_some() || fun.is_root {
                 continue;
             }
-            let Some(sig) = sigs.get(&fun.name).cloned() else {
+            let key = qualified(&fun.module, &fun.name);
+            let Some(sig) = sigs.get(&key).cloned() else {
                 continue;
             };
-            if fun.name == "main" {
+            if fun.module.is_empty() && fun.name == "main" {
                 entry = Some(sig.id);
             }
             lowerer.lower_function(fun, &sig);
@@ -441,9 +491,8 @@ pub fn lower(
     header.source_hash = source_hash;
     header.entry = entry;
 
-    let mut modules = Modules::single("");
+    let mut modules = modules;
     modules.entry = entry;
-    modules.modules[0].files.push(file);
 
     IrFile {
         header,
@@ -552,6 +601,8 @@ struct Lowerer<'a> {
     type_params_map: BTreeMap<String, u32>,
     props: &'a mut Vec<Prop>,
     facts: Vec<Prop>,
+    current_module: String,
+    module_names: &'a BTreeSet<String>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -567,6 +618,7 @@ impl<'a> Lowerer<'a> {
                 .collect(),
         );
         let saved_facts = std::mem::replace(&mut self.facts, sig.pre.clone());
+        let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
 
         let regular: Vec<Param> = fun
             .params
@@ -625,7 +677,7 @@ impl<'a> Lowerer<'a> {
         };
         self.hir.defs.push(Def::Fun(FunDef {
             id: sig.id,
-            name: fun.name.clone(),
+            name: qualified(&sig.module, &fun.name),
             params,
             ret: sig.ret,
             body,
@@ -640,6 +692,7 @@ impl<'a> Lowerer<'a> {
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
         self.facts = saved_facts;
+        self.current_module = saved_module;
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
@@ -647,6 +700,7 @@ impl<'a> Lowerer<'a> {
         let saved_constraints = std::mem::take(&mut self.type_constraints);
         let saved_map = std::mem::take(&mut self.type_params_map);
         let saved_facts = std::mem::take(&mut self.facts);
+        let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
         for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
@@ -693,6 +747,7 @@ impl<'a> Lowerer<'a> {
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
         self.facts = saved_facts;
+        self.current_module = saved_module;
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
@@ -721,6 +776,7 @@ impl<'a> Lowerer<'a> {
 
         ExtSig {
             def: id,
+            module: fun.module.clone(),
             receiver,
             name: fun.name.clone(),
             params,
@@ -741,6 +797,10 @@ impl<'a> Lowerer<'a> {
             ExprKindAst::Bool(value) => {
                 self.hir
                     .add_expr(ExprKind::Bool(*value), self.bool_ty, ast.span)
+            }
+            ExprKindAst::Null => {
+                let null = self.types.prim(Prim::Null);
+                self.hir.add_expr(ExprKind::Null, null, ast.span)
             }
             ExprKindAst::Dollar => {
                 self.diags.push(
@@ -812,6 +872,16 @@ impl<'a> Lowerer<'a> {
             .add_expr(ExprKind::Var(name.to_string()), null, span)
     }
 
+    fn resolve_sig(&self, name: &str) -> Option<FunSig> {
+        if !self.current_module.is_empty() {
+            let local = format!("{}.{}", self.current_module, name);
+            if let Some(sig) = self.sigs.get(&local) {
+                return Some(sig.clone());
+            }
+        }
+        self.sigs.get(name).cloned()
+    }
+
     fn lower_call(
         &mut self,
         callee: &str,
@@ -821,7 +891,24 @@ impl<'a> Lowerer<'a> {
     ) -> ExprId {
         let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
 
-        if let Some(sig) = self.sigs.get(callee).cloned() {
+        if let Some(sig) = self.resolve_sig(callee) {
+            if sig.is_root {
+                if !type_args.is_empty() {
+                    self.diags.push(
+                        Diagnostic::error("E-ROOT-GENERIC", "`@root` 函数不接受类型实参")
+                            .with_span(span),
+                    );
+                }
+                self.coerce_args(&mut arg_ids, &sig.params, span);
+                return self.hir.add_expr(
+                    ExprKind::Call {
+                        callee: Callee::Root(sig.root_key.clone()),
+                        args: arg_ids,
+                    },
+                    sig.ret,
+                    span,
+                );
+            }
             let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
             let params: Vec<TypeId> = sig
                 .params
@@ -1358,6 +1445,15 @@ impl<'a> Lowerer<'a> {
         args: &[ExprAst],
         span: subl_ir::Span,
     ) -> ExprId {
+        if let ExprKindAst::Var(module) = &receiver.kind {
+            if !module.is_empty() && self.module_names.contains(module) {
+                let key = format!("{module}.{method}");
+                if self.sigs.contains_key(&key) {
+                    return self.lower_call(&key, &[], args, span);
+                }
+            }
+        }
+
         let receiver_id = self.expr(receiver);
         let receiver_ty = self.type_of(receiver_id);
         let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
@@ -2381,6 +2477,14 @@ fn unify(types: &TypeTable, a: TypeId, b: TypeId) -> Option<TypeId> {
         Some(a)
     } else {
         None
+    }
+}
+
+fn qualified(module: &str, name: &str) -> String {
+    if module.is_empty() {
+        name.to_string()
+    } else {
+        format!("{module}.{name}")
     }
 }
 

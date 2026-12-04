@@ -1,0 +1,1 @@
+@root fun hostDouble(n: Nat): Nat

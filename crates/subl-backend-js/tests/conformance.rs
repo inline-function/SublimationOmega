@@ -35,8 +35,12 @@ fn run_case(case: &Path) {
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "<unknown>".to_string());
 
-    let ir = subl_frontend::compile_file(&case.join("main.subl"))
-        .unwrap_or_else(|error| panic!("{name}: compilation failed: {error:#}"));
+    let ir = if case.join(".settings").exists() {
+        subl_frontend::compile_project(case)
+    } else {
+        subl_frontend::compile_file(&case.join("main.subl"))
+    }
+    .unwrap_or_else(|error| panic!("{name}: compilation failed: {error:#}"));
 
     let expected_codes = read_lines(&case.join("expect/diagnostics.txt"));
     let actual_codes: Vec<String> = ir

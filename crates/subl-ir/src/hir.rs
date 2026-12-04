@@ -218,4 +218,6 @@ pub enum BinOp {
 pub enum Callee {
     Builtin(String),
     Def(DefId),
+    /// Host-provided `@root` function, resolved by the backend registry.
+    Root(String),
 }

@@ -1,13 +1,17 @@
 pub mod lexer;
 pub mod lower;
 pub mod parser;
+pub mod project;
 pub mod prove;
 pub mod terminate;
 
+pub use project::compile_project;
+
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use subl_ir::{IrFile, Sources, Syntax};
+use subl_ir::{IrFile, Modules, Sources, Syntax};
 
 /// Compile one in-memory source file into a complete IR package.
 pub fn compile_source(path: &str, text: &str) -> Result<IrFile> {
@@ -25,12 +29,16 @@ pub fn compile_source(path: &str, text: &str) -> Result<IrFile> {
 
     let source_hash = *blake3::hash(text.as_bytes()).as_bytes();
 
+    let mut modules = Modules::single("");
+    modules.modules[0].files.push(file);
+
     Ok(lower::lower(
-        file,
         source_hash,
         sources,
         syntax,
         parsed.ast,
+        modules,
+        BTreeSet::new(),
         parsed.diags,
     ))
 }

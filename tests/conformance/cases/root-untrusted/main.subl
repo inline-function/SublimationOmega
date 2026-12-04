@@ -1,0 +1,3 @@
+@root fun evil(n: Nat): Nat
+
+fun main(): IO[Null] = print("x")

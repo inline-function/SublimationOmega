@@ -405,6 +405,7 @@ fn callee_name(callee: &Callee, symbols: &SymbolTable) -> String {
     match callee {
         Callee::Builtin(name) => format!("builtin:{name}"),
         Callee::Def(id) => format!("def:{}", symbols.get(*id).name),
+        Callee::Root(name) => format!("root:{name}"),
     }
 }
 
