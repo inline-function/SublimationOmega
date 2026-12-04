@@ -1,0 +1,17 @@
+fun scaled(x: Int, y: Int)<x * 0.5 + 1.0 <= y * 0.5 + 1.0>: Null {
+    axiom True
+}
+
+fun relayScaled(x: Int, y: Int)<x <= y>: Null = scaled(x, y)
+
+fun strictLess(x: Int, y: Int)<x < y>: Null {
+    axiom True
+}
+
+fun relayStrict(x: Int, y: Int)<x + 1 <= y>: Null = strictLess(x, y)
+
+fun main(): IO[Null] {
+    relayScaled(1, 2)
+    relayStrict(1, 2)
+    print("ok")
+}

@@ -97,6 +97,7 @@
 - [x] 命题语法：`axiom`、`∵∴`、前后件、`$`
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
+- [x] 有理系数多变量/严格不等式证明用例
 - [x] 多变量线性算术（Fourier–Motzkin 消元）
 - [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
 - [x] forall 目标直接证明、forall 事实实例化
@@ -149,6 +150,8 @@
 - [x] M6 IO Result 错误通道 `readFileResult` / `writeFileResult`
 - [x] M6 泛型 `Result[T, E]` 与失败读写传播
 - [x] M6 并发 IO 组合子 `par2Result`（并行读取 + Result 聚合）
+- [x] M6 泛型并发组合子 `par2[A, B]`（`Pair[A, B]` + Result 错误聚合）
+- [x] M6 泛型 `@root`（`ioPure[A]`）与 `ioFail`
 - [x] M6 bind/do 与真实 stdin/文件读写
 - [x] M7 kind + HKT（类型层）
 - [x] M8 一等多态显式 `forall` / rank-2（显式实例化）

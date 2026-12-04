@@ -96,6 +96,7 @@ map  : IO[T].((T) => U) => IO[U]
 - `readLine` 读取 stdin，`readFile`/`writeFile` 走真实文件系统
 - `readFileResult` / `writeFileResult` 返回 `Result[T, Str]` 错误通道
 - `par2Result` 并行执行两个 Result 动作，聚合为 `Result[StrPair, Str]`
+- 泛型 `par2[A, B]` 聚合为 `Result[Pair[A, B], Str]`；`ioPure[A]` / `ioFail` 提供可控动作
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
 - 没有 `panic`；失败用 `Result`
 - async 不是语言特性：M6 只让运行时异步执行 IO

@@ -601,9 +601,13 @@ pub fn lower(
                         .with_span(fun.span),
                     );
                 }
-                if !fun.type_params.is_empty() {
+                if fun
+                    .type_params
+                    .iter()
+                    .any(|param| param.constraint.is_some())
+                {
                     diags.push(
-                        Diagnostic::error("E-ROOT-GENERIC", "`@root` 函数暂不支持类型参数")
+                        Diagnostic::error("E-ROOT-CONSTRAINED", "`@root` 函数暂不支持 trait 约束")
                             .with_span(fun.span),
                     );
                 }
@@ -1471,19 +1475,27 @@ impl<'a> Lowerer<'a> {
 
         if let Some(sig) = self.resolve_sig(callee) {
             if sig.is_root {
-                if !type_args.is_empty() {
+                if !sig.dict_params.is_empty() {
                     self.diags.push(
-                        Diagnostic::error("E-ROOT-GENERIC", "`@root` 函数不接受类型实参")
+                        Diagnostic::error("E-ROOT-CONSTRAINED", "`@root` 函数暂不支持 trait 约束")
                             .with_span(span),
                     );
+                    return self.error_expr(span);
                 }
-                self.coerce_args(&mut arg_ids, &sig.params, span);
+                let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                let params: Vec<TypeId> = sig
+                    .params
+                    .iter()
+                    .map(|ty| self.substitute(*ty, &subst))
+                    .collect();
+                let ret = self.substitute(sig.ret, &subst);
+                self.coerce_args(&mut arg_ids, &params, span);
                 return self.hir.add_expr(
                     ExprKind::Call {
                         callee: Callee::Root(sig.root_key.clone()),
                         args: arg_ids,
                     },
-                    sig.ret,
+                    ret,
                     span,
                 );
             }

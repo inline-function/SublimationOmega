@@ -1,0 +1,16 @@
+fun main(): IO[Null] {
+    var ok <- stdlib.par2(stdlib.ioPure(1), stdlib.ioPure("x"))
+    when(ok) {
+        is stdlib.Ok(pair) :> {
+            print(toStr(pair.first))
+            print(pair.second)
+        }
+        is stdlib.Err(e) -> print("unexpected")
+    }
+
+    var bad <- stdlib.par2(stdlib.ioPure(2), stdlib.ioFail("boom"))
+    when(bad) {
+        is stdlib.Ok(pair) -> print("unexpected")
+        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "failed" else "empty-error")
+    }
+}

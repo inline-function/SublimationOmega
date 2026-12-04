@@ -258,6 +258,30 @@ export const __root = {
       };
     },
   }),
+  ioPure: (value) => ({ run: async () => value }),
+  ioFail: (message) => ({
+    run: async () => {
+      throw new Error(message);
+    },
+  }),
+  par2: (first, second, okTag, errTag, pairTag) => ({
+    run: async () => {
+      const settled = await Promise.allSettled([first.run(), second.run()]);
+      for (const item of settled) {
+        if (item.status === "rejected") {
+          return { __tag: errTag, error: String(item.reason) };
+        }
+      }
+      return {
+        __tag: okTag,
+        value: {
+          __tag: pairTag,
+          first: settled[0].value,
+          second: settled[1].value,
+        },
+      };
+    },
+  }),
   now: () => ({ run: async () => BigInt(Date.now()) }),
   rand: () => ({ run: async () => __ratFromDecimal(Math.random().toFixed(6)) }),
 };
@@ -428,6 +452,9 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "readFileResult",
                         "writeFileResult",
                         "par2Result",
+                        "ioPure",
+                        "ioFail",
+                        "par2",
                         "now",
                         "rand",
                     ];
@@ -444,6 +471,15 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                             let ok = stdlib_type_tag(ir, "Ok")?;
                             let err = stdlib_type_tag(ir, "Err")?;
                             let pair = stdlib_type_tag(ir, "StrPair")?;
+                            format!(
+                                "__root.{}({args}, {ok:?}, {err:?}, {pair:?})",
+                                sanitize(name)
+                            )
+                        }
+                        "par2" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            let pair = stdlib_type_tag(ir, "Pair")?;
                             format!(
                                 "__root.{}({args}, {ok:?}, {err:?}, {pair:?})",
                                 sanitize(name)

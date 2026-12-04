@@ -2,6 +2,7 @@ struct Ok[T](value: T)
 struct Err[E](error: E)
 type Result[T, E] = Ok[T] | Err[E]
 
+struct Pair[A, B](first: A, second: B)
 struct StrPair(first: Str, second: Str)
 
 struct ResOk(value: Nat)
