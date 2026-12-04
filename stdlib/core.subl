@@ -21,5 +21,6 @@
 @root fun ioResultFail(message: Str): IO[Result[Null, Str]]
 @root fun par2Plain[A, B](a: IO[A], b: IO[B]): IO[Result[Pair[A, B], Str]]
 @root fun par2[A, B](a: IO[Result[A, Str]], b: IO[Result[B, Str]]): IO[Result[Pair[A, B], Str]]
+@root fun parAll[A](actions: List[IO[Result[A, Str]]]): IO[Result[List[A], Str]]
 @root fun now(): IO[Int]
 @root fun rand(): IO[Rat]

@@ -51,7 +51,8 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile、
 泛型联合类型与泛型类型别名、别名前向依赖、Rat 运行时与有理证明、
 隐式 forall 实例化、rank-N 嵌套 forall、通配模式绑定、模式/绑定作用域诊断、
-异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]` 与自动 Result 解包聚合。
+异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]` / 列表版 `parAll[A]`
+与自动 Result 解包聚合。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

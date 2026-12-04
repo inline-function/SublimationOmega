@@ -98,6 +98,7 @@ map  : IO[T].((T) => U) => IO[U]
 - `par2Result` 并行执行两个 Result 动作，聚合为 `Result[StrPair, Str]`
 - 泛型 `par2[A, B]` 输入 `IO[Result[A, Str]]`，自动解包为 `Result[Pair[A, B], Str]`
 - `par2Plain[A, B]` 并行普通 `IO[A]` / `IO[B]`；`ioPure[A]` / `ioOk[A]` / `ioFail` / `ioResultFail` 提供可控动作
+- 列表并发 `parAll[A]` 接受 `List[IO[Result[A, Str]]]`，聚合为 `Result[List[A], Str]`
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
 - 没有 `panic`；失败用 `Result`
 - async 不是语言特性：M6 只让运行时异步执行 IO

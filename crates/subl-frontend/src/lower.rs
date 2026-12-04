@@ -2176,6 +2176,25 @@ impl<'a> Lowerer<'a> {
                 if self.sigs.contains_key(&key) {
                     return self.lower_fun_ref(&key, &[], span);
                 }
+                if let Some(info) = self.structs.get(&key).cloned() {
+                    if !info.fields.is_empty() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-ARITY",
+                                format!("构造子 `{name}` 需要 {} 个实参", info.fields.len()),
+                            )
+                            .with_span(span),
+                        );
+                    }
+                    return self.hir.add_expr(
+                        ExprKind::Struct {
+                            def: info.def,
+                            args: Vec::new(),
+                        },
+                        info.ty,
+                        span,
+                    );
+                }
             }
         }
 
