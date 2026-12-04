@@ -1,0 +1,15 @@
+fun ratSum()<1.5 + 0.5 = 2>: Null {
+    axiom True
+}
+
+fun ratHalf(x: Int)<x / 2.0 + 0.5 <= 1.0>: Null {
+    axiom True
+}
+
+fun relay(): Null = ratHalf(1)
+
+fun main(): IO[Null] {
+    ratSum()
+    relay()
+    print("ok")
+}

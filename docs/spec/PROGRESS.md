@@ -87,6 +87,7 @@
 
 - [x] 命题语法：`axiom`、`∵∴`、前后件、`$`
 - [x] 逻辑项与线性算术证明器
+- [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
 - [x] 多变量线性算术（Fourier–Motzkin 消元）
 - [x] 量词语法 `∀ x : T. P` / `∃ x : T. P`
 - [x] forall 目标直接证明、forall 事实实例化
@@ -129,6 +130,7 @@
 - [x] 真实 `readLine` / `readFile` / `writeFile` 根原语
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
+- [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
 - [ ] 联合与字典运行时
 - [ ] conformance 套件
 

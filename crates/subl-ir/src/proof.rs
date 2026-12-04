@@ -60,6 +60,8 @@ pub enum RelOp {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Term {
     Nat(u64),
+    /// Exact rational literal, stored as `numerator / denominator`.
+    Rat(i64, i64),
     Var(String),
     SelfValue,
     Add(Box<Term>, Box<Term>),

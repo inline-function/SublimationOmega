@@ -27,6 +27,107 @@ const __nextLine = () => {
   return __stdinLines.length > 0 ? __stdinLines.shift() : "";
 };
 
+const __gcd = (a, b) => {
+  a = a < 0n ? -a : a;
+  b = b < 0n ? -b : b;
+  while (b !== 0n) {
+    const r = a % b;
+    a = b;
+    b = r;
+  }
+  return a === 0n ? 1n : a;
+};
+
+const __isRat = (value) =>
+  value !== null && typeof value === "object" && value.__rat === true;
+
+export const __rat = (numerator, denominator = 1n) => {
+  if (denominator < 0n) {
+    numerator = -numerator;
+    denominator = -denominator;
+  }
+  const divisor = __gcd(numerator, denominator);
+  return { __rat: true, n: numerator / divisor, d: denominator / divisor };
+};
+
+export const __ratFromDecimal = (text) => {
+  const [whole, fraction = ""] = text.split(".");
+  const numerator = BigInt(whole + fraction);
+  const denominator = 10n ** BigInt(fraction.length);
+  return __rat(numerator, denominator);
+};
+
+const __toRat = (value) => (__isRat(value) ? value : __rat(BigInt(value), 1n));
+
+export const __num = {
+  add: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return __rat(a.n * b.d + b.n * a.d, a.d * b.d);
+        })()
+      : a + b,
+  sub: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return __rat(a.n * b.d - b.n * a.d, a.d * b.d);
+        })()
+      : a - b,
+  mul: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return __rat(a.n * b.n, a.d * b.d);
+        })()
+      : a * b,
+  div: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return __rat(a.n * b.d, a.d * b.n);
+        })()
+      : a / b,
+  eq: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return a.n * b.d === b.n * a.d;
+        })()
+      : a === b,
+  ne: (a, b) => !__num.eq(a, b),
+  lt: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return a.n * b.d < b.n * a.d;
+        })()
+      : a < b,
+  le: (a, b) =>
+    __isRat(a) || __isRat(b)
+      ? (() => {
+          a = __toRat(a);
+          b = __toRat(b);
+          return a.n * b.d <= b.n * a.d;
+        })()
+      : a <= b,
+  gt: (a, b) => !__num.le(a, b),
+  ge: (a, b) => !__num.lt(a, b),
+};
+
+export const __toStr = (value) =>
+  __isRat(value)
+    ? value.d === 1n
+      ? String(value.n)
+      : `${value.n}/${value.d}`
+    : String(value);
+
 export const __io = {
   print: (value) => ({
     run: () => {
@@ -98,7 +199,7 @@ export const __root = {
     },
   }),
   now: () => ({ run: () => BigInt(Date.now()) }),
-  rand: () => ({ run: () => Math.random() }),
+  rand: () => ({ run: () => __ratFromDecimal(Math.random().toFixed(6)) }),
 };
 "#;
 
@@ -108,7 +209,9 @@ pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
     fs::write(out_dir.join("runtime.mjs"), RUNTIME).context("写入 runtime.mjs 失败")?;
 
     let mut js = String::new();
-    js.push_str("import { __io, __root } from \"./runtime.mjs\";\n\n");
+    js.push_str(
+        "import { __io, __num, __ratFromDecimal, __root, __toStr } from \"./runtime.mjs\";\n\n",
+    );
 
     for def in &ir.types.structs {
         emit_struct_class(&mut js, ir, def);
@@ -162,6 +265,10 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
     Ok(match &expr.kind {
         ExprKind::Str(value) => serde_json::to_string(value)?,
         ExprKind::Nat(value) => format!("BigInt({value})"),
+        ExprKind::Rat(value) => {
+            let text = serde_json::to_string(value)?;
+            format!("__ratFromDecimal({text})")
+        }
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::Null => "null".to_string(),
         ExprKind::Lambda { params, body } => {
@@ -225,7 +332,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             match callee {
                 Callee::Builtin(name) => match name.as_str() {
                     "print" => format!("__io.print({args})"),
-                    "toStr" => format!("String({args})"),
+                    "toStr" => format!("__toStr({args})"),
                     other => bail!("后端尚未实现内建函数 `{other}`"),
                 },
                 Callee::Def(def) => {
@@ -277,21 +384,26 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         ExprKind::BinOp { op, lhs, rhs } => {
             let lhs = emit_expr(ir, *lhs)?;
             let rhs = emit_expr(ir, *rhs)?;
-            let operator = match op {
-                BinOp::Add => "+",
-                BinOp::Sub => "-",
-                BinOp::Mul => "*",
-                BinOp::Div => "/",
-                BinOp::Eq => "===",
-                BinOp::Ne => "!==",
-                BinOp::Lt => "<",
-                BinOp::Le => "<=",
-                BinOp::Gt => ">",
-                BinOp::Ge => ">=",
-                BinOp::And => "&&",
-                BinOp::Or => "||",
+            let numeric = match op {
+                BinOp::Add => Some("add"),
+                BinOp::Sub => Some("sub"),
+                BinOp::Mul => Some("mul"),
+                BinOp::Div => Some("div"),
+                BinOp::Eq => Some("eq"),
+                BinOp::Ne => Some("ne"),
+                BinOp::Lt => Some("lt"),
+                BinOp::Le => Some("le"),
+                BinOp::Gt => Some("gt"),
+                BinOp::Ge => Some("ge"),
+                BinOp::And | BinOp::Or => None,
             };
-            format!("({lhs} {operator} {rhs})")
+            match numeric {
+                Some(operation) => format!("__num.{operation}({lhs}, {rhs})"),
+                None => {
+                    let operator = if matches!(op, BinOp::And) { "&&" } else { "||" };
+                    format!("({lhs} {operator} {rhs})")
+                }
+            }
         }
         ExprKind::Struct { def, args } => {
             let name = &ir.symbols.get(*def).mangled;

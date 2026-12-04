@@ -107,7 +107,8 @@ map  : IO[T].((T) => U) => IO[U]
 - 构造子模式可限定：`is a.User(n)`、`is b.User(n, age)`
 - 限定名 `tool.triple(4)`、`list.size(xs)`、`a.User("x")`
 - 泛型联合 `type Option[T] = Some[T] | None` 与泛型别名 `type Pair[T] = Box[T]`
-- 命题支持 `∀ x : T. P` / `∃ x : T. P`；证明器做量词实例化、witness 搜索与 Nat 归纳
+- `Rat` 用精确分数表示；字面量、四则运算、比较与 `toStr` 都走有理运行时
+- 命题支持 `∀ x : T. P` / `∃ x : T. P`；证明器做量词实例化、witness 搜索、Nat 归纳与有理线性算术
 - 语法错误后解析器跳到下一个顶层声明或块内下一条语句；被跳过区间在 CST 中是 `Error` 节点
 - 块内恢复后，同一函数中后续合法语句仍会被解析和检查
 - 入口 `fun main(): IO[Null]`；`.subs` 脚本把顶层语句包装成 `main`

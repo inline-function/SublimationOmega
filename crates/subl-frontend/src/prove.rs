@@ -156,7 +156,7 @@ fn collect_term(term: &Term, out: &mut Vec<Term>) {
             collect_term(lhs, out);
             collect_term(rhs, out);
         }
-        Term::Nat(_) | Term::Var(_) | Term::SelfValue => {}
+        Term::Nat(_) | Term::Rat(_, _) | Term::Var(_) | Term::SelfValue => {}
     }
 }
 
@@ -224,7 +224,7 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
 fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
     match term {
         Term::Var(variable) if variable == name => replacement.clone(),
-        Term::Var(_) | Term::Nat(_) | Term::SelfValue => term.clone(),
+        Term::Var(_) | Term::Nat(_) | Term::Rat(_, _) | Term::SelfValue => term.clone(),
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_named_term(lhs, name, replacement)),
             Box::new(subst_named_term(rhs, name, replacement)),
@@ -483,12 +483,8 @@ impl Inequality {
 fn encode_inequality(op: RelOp, lhs: &Term, rhs: &Term) -> Option<Inequality> {
     let diff = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())))?;
     let mut inequality = Inequality {
-        coeffs: diff
-            .coeffs
-            .into_iter()
-            .map(|(name, coefficient)| (name, i128::from(coefficient)))
-            .collect(),
-        constant: i128::from(diff.constant),
+        coeffs: diff.coeffs,
+        constant: diff.constant,
     };
     match op {
         RelOp::Le => Some(inequality),
@@ -600,7 +596,7 @@ fn check_relation(op: RelOp, lhs: &Term, rhs: &Term, bounds: &BTreeMap<String, B
     }
 }
 
-fn compare_constant(op: RelOp, value: i64) -> bool {
+fn compare_constant(op: RelOp, value: i128) -> bool {
     match op {
         RelOp::Eq => value == 0,
         RelOp::Ne => value != 0,
@@ -613,8 +609,8 @@ fn compare_constant(op: RelOp, value: i64) -> bool {
 
 #[derive(Clone, Copy, Default)]
 struct Bounds {
-    lower: Option<i64>,
-    upper: Option<i64>,
+    lower: Option<i128>,
+    upper: Option<i128>,
 }
 
 fn collect_bounds(facts: &[Prop], self_term: Option<&Term>) -> BTreeMap<String, Bounds> {
@@ -698,7 +694,7 @@ fn flip(op: RelOp) -> RelOp {
     }
 }
 
-fn div_floor(a: i64, b: i64) -> i64 {
+fn div_floor(a: i128, b: i128) -> i128 {
     let q = a / b;
     let r = a % b;
     if r != 0 && (r < 0) != (b < 0) {
@@ -708,40 +704,25 @@ fn div_floor(a: i64, b: i64) -> i64 {
     }
 }
 
-fn div_ceil(a: i64, b: i64) -> i64 {
+fn div_ceil(a: i128, b: i128) -> i128 {
     -div_floor(-a, b)
 }
 
 #[derive(Clone, Debug)]
 struct Linear {
-    coeffs: BTreeMap<String, i64>,
-    constant: i64,
+    coeffs: BTreeMap<String, i128>,
+    constant: i128,
 }
 
 impl Linear {
-    fn constant(value: i64) -> Self {
+    fn constant(value: i128) -> Self {
         Linear {
             coeffs: BTreeMap::new(),
             constant: value,
         }
     }
 
-    fn add(&mut self, other: &Linear) {
-        self.constant += other.constant;
-        for (name, coefficient) in &other.coeffs {
-            *self.coeffs.entry(name.clone()).or_insert(0) += coefficient;
-        }
-        self.coeffs.retain(|_, coefficient| *coefficient != 0);
-    }
-
-    fn scale(&mut self, factor: i64) {
-        self.constant *= factor;
-        for coefficient in self.coeffs.values_mut() {
-            *coefficient *= factor;
-        }
-    }
-
-    fn min(&self, bounds: &BTreeMap<String, Bounds>) -> Option<i64> {
+    fn min(&self, bounds: &BTreeMap<String, Bounds>) -> Option<i128> {
         let mut value = self.constant;
         for (name, coefficient) in &self.coeffs {
             let bound = bounds.get(name).copied().unwrap_or_default();
@@ -755,7 +736,7 @@ impl Linear {
         Some(value)
     }
 
-    fn max(&self, bounds: &BTreeMap<String, Bounds>) -> Option<i64> {
+    fn max(&self, bounds: &BTreeMap<String, Bounds>) -> Option<i128> {
         let mut value = self.constant;
         for (name, coefficient) in &self.coeffs {
             let bound = bounds.get(name).copied().unwrap_or_default();
@@ -770,36 +751,137 @@ impl Linear {
     }
 }
 
-fn to_linear(term: &Term) -> Option<Linear> {
+#[derive(Clone, Copy, Debug)]
+struct Fraction {
+    numerator: i128,
+    denominator: i128,
+}
+
+impl Fraction {
+    fn new(numerator: i128, denominator: i128) -> Option<Self> {
+        if denominator == 0 {
+            return None;
+        }
+        let (mut numerator, mut denominator) = (numerator, denominator);
+        if denominator < 0 {
+            numerator = -numerator;
+            denominator = -denominator;
+        }
+        let divisor = gcd_i128(numerator.abs(), denominator);
+        Some(Fraction {
+            numerator: numerator / divisor,
+            denominator: denominator / divisor,
+        })
+    }
+
+    fn from_integer(value: i128) -> Self {
+        Fraction {
+            numerator: value,
+            denominator: 1,
+        }
+    }
+
+    fn add(self, other: Self) -> Option<Self> {
+        Fraction::new(
+            self.numerator * other.denominator + other.numerator * self.denominator,
+            self.denominator * other.denominator,
+        )
+    }
+
+    fn mul(self, other: Self) -> Option<Self> {
+        Fraction::new(
+            self.numerator * other.numerator,
+            self.denominator * other.denominator,
+        )
+    }
+
+    fn div(self, other: Self) -> Option<Self> {
+        if other.numerator == 0 {
+            return None;
+        }
+        Fraction::new(
+            self.numerator * other.denominator,
+            self.denominator * other.numerator,
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RationalLinear {
+    coeffs: BTreeMap<String, Fraction>,
+    constant: Fraction,
+}
+
+impl RationalLinear {
+    fn integer(value: i128) -> Self {
+        RationalLinear {
+            coeffs: BTreeMap::new(),
+            constant: Fraction::from_integer(value),
+        }
+    }
+
+    fn add(&mut self, other: &RationalLinear) {
+        self.constant = self.constant.add(other.constant).unwrap_or(self.constant);
+        for (name, coefficient) in &other.coeffs {
+            let current = self
+                .coeffs
+                .get(name)
+                .copied()
+                .unwrap_or(Fraction::from_integer(0));
+            self.coeffs
+                .insert(name.clone(), current.add(*coefficient).unwrap_or(current));
+        }
+        self.coeffs
+            .retain(|_, coefficient| coefficient.numerator != 0);
+    }
+
+    fn scale(&mut self, factor: Fraction) {
+        self.constant = self.constant.mul(factor).unwrap_or(self.constant);
+        for coefficient in self.coeffs.values_mut() {
+            *coefficient = coefficient.mul(factor).unwrap_or(*coefficient);
+        }
+    }
+
+    fn is_constant(&self) -> bool {
+        self.coeffs.is_empty()
+    }
+}
+
+fn to_rational(term: &Term) -> Option<RationalLinear> {
     match term {
-        Term::Nat(value) => Some(Linear::constant(i64::try_from(*value).ok()?)),
+        Term::Nat(value) => Some(RationalLinear::integer(i128::from(*value))),
+        Term::Rat(numerator, denominator) => Some(RationalLinear {
+            coeffs: BTreeMap::new(),
+            constant: Fraction::new(i128::from(*numerator), i128::from(*denominator))?,
+        }),
         Term::Var(name) => {
-            let mut linear = Linear::constant(0);
-            linear.coeffs.insert(name.clone(), 1);
+            let mut linear = RationalLinear::integer(0);
+            linear
+                .coeffs
+                .insert(name.clone(), Fraction::from_integer(1));
             Some(linear)
         }
         Term::SelfValue => None,
         Term::Add(lhs, rhs) => {
-            let mut left = to_linear(lhs)?;
-            let right = to_linear(rhs)?;
-            left.add(&right);
+            let mut left = to_rational(lhs)?;
+            left.add(&to_rational(rhs)?);
             Some(left)
         }
         Term::Sub(lhs, rhs) => {
-            let mut left = to_linear(lhs)?;
-            let mut right = to_linear(rhs)?;
-            right.scale(-1);
+            let mut left = to_rational(lhs)?;
+            let mut right = to_rational(rhs)?;
+            right.scale(Fraction::from_integer(-1));
             left.add(&right);
             Some(left)
         }
         Term::Mul(lhs, rhs) => {
-            let left = to_linear(lhs)?;
-            let right = to_linear(rhs)?;
-            if left.coeffs.is_empty() {
+            let left = to_rational(lhs)?;
+            let right = to_rational(rhs)?;
+            if left.is_constant() {
                 let mut result = right;
                 result.scale(left.constant);
                 Some(result)
-            } else if right.coeffs.is_empty() {
+            } else if right.is_constant() {
                 let mut result = left;
                 result.scale(right.constant);
                 Some(result)
@@ -808,28 +890,56 @@ fn to_linear(term: &Term) -> Option<Linear> {
             }
         }
         Term::Div(lhs, rhs) => {
-            let left = to_linear(lhs)?;
-            let right = to_linear(rhs)?;
-            if !right.coeffs.is_empty() || right.constant == 0 {
+            let left = to_rational(lhs)?;
+            let right = to_rational(rhs)?;
+            if !right.is_constant() {
                 return None;
             }
-            if left.constant % right.constant != 0 {
-                return None;
-            }
-            if left
-                .coeffs
-                .values()
-                .any(|coefficient| coefficient % right.constant != 0)
-            {
-                return None;
-            }
-            let mut result = Linear::constant(left.constant / right.constant);
-            for (name, coefficient) in left.coeffs {
-                result.coeffs.insert(name, coefficient / right.constant);
-            }
+            let reciprocal = Fraction::from_integer(1).div(right.constant)?;
+            let mut result = left;
+            result.scale(reciprocal);
             Some(result)
         }
     }
+}
+
+fn to_linear(term: &Term) -> Option<Linear> {
+    let rational = to_rational(term)?;
+    let mut denominator = rational.constant.denominator;
+    for coefficient in rational.coeffs.values() {
+        denominator = lcm_i128(denominator, coefficient.denominator)?;
+    }
+    let scale = denominator;
+    let mut linear =
+        Linear::constant(rational.constant.numerator * (scale / rational.constant.denominator));
+    for (name, coefficient) in rational.coeffs {
+        linear.coeffs.insert(
+            name,
+            coefficient.numerator * (scale / coefficient.denominator),
+        );
+    }
+    Some(linear)
+}
+
+fn gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    if a == 0 {
+        1
+    } else {
+        a.abs()
+    }
+}
+
+fn lcm_i128(a: i128, b: i128) -> Option<i128> {
+    if a == 0 || b == 0 {
+        return Some(0);
+    }
+    let gcd = gcd_i128(a, b);
+    a.checked_div(gcd)?.checked_mul(b)
 }
 
 pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
@@ -882,6 +992,7 @@ pub fn subst_term(term: &Term, self_term: &Term) -> Term {
     match term {
         Term::SelfValue => self_term.clone(),
         Term::Nat(value) => Term::Nat(*value),
+        Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
         Term::Var(name) => Term::Var(name.clone()),
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term(lhs, self_term)),
@@ -907,6 +1018,7 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
         Term::Var(name) => map.get(name).cloned().unwrap_or_else(|| term.clone()),
         Term::SelfValue => term.clone(),
         Term::Nat(value) => Term::Nat(*value),
+        Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term_with(lhs, map)),
             Box::new(subst_term_with(rhs, map)),
@@ -1088,6 +1200,27 @@ mod tests {
             span: Span::new(FileId(0), 0, 0),
         };
         assert!(prove(&[], &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn proves_rational_constants() {
+        let goal = rel(
+            RelOp::Eq,
+            add(Term::Rat(3, 2), Term::Rat(1, 2)),
+            Term::Nat(2),
+        );
+        assert!(prove(&[], &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn proves_rational_division() {
+        let facts = vec![rel(RelOp::Le, v("x"), Term::Nat(2))];
+        let goal = rel(
+            RelOp::Le,
+            Term::Div(Box::new(v("x")), Box::new(Term::Rat(2, 1))),
+            Term::Nat(1),
+        );
+        assert!(prove(&facts, &goal, None, TypeId(0)));
     }
 
     #[test]

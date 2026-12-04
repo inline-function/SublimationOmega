@@ -232,6 +232,7 @@ impl<'a> Checker<'a> {
             | ExprKind::VarDecl { .. }
             | ExprKind::Str(_)
             | ExprKind::Nat(_)
+            | ExprKind::Rat(_)
             | ExprKind::Bool(_)
             | ExprKind::Null
             | ExprKind::Var(_) => {}

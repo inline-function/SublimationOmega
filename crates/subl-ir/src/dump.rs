@@ -262,6 +262,9 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
         ExprKind::Nat(value) => {
             writeln!(out, "{pad}nat {value} : {ty}").unwrap();
         }
+        ExprKind::Rat(value) => {
+            writeln!(out, "{pad}rat {value} : {ty}").unwrap();
+        }
         ExprKind::Bool(value) => {
             writeln!(out, "{pad}bool {value} : {ty}").unwrap();
         }
@@ -545,6 +548,13 @@ fn rel_text(op: RelOp) -> &'static str {
 pub fn term_text(term: &Term) -> String {
     match term {
         Term::Nat(value) => value.to_string(),
+        Term::Rat(numerator, denominator) => {
+            if *denominator == 1 {
+                numerator.to_string()
+            } else {
+                format!("{numerator}/{denominator}")
+            }
+        }
         Term::Var(name) => name.clone(),
         Term::SelfValue => "$".to_string(),
         Term::Add(lhs, rhs) => format!("({} + {})", term_text(lhs), term_text(rhs)),

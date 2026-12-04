@@ -96,6 +96,7 @@ pub fn lower(
 
     let str_ty = types.prim(Prim::Str);
     let nat_ty = types.prim(Prim::Nat);
+    let rat_ty = types.prim(Prim::Rat);
     let bool_ty = types.prim(Prim::Bool);
     let null_ty = types.prim(Prim::Null);
     let io_null = types.io(null_ty);
@@ -111,7 +112,7 @@ pub fn lower(
     builtins.insert(
         "toStr".to_string(),
         BuiltinSig {
-            params: vec![nat_ty],
+            params: vec![rat_ty],
             ret: str_ty,
         },
     );
@@ -669,6 +670,7 @@ pub fn lower(
             diags: &mut diags,
             str_ty,
             nat_ty,
+            rat_ty,
             bool_ty,
             null_ty,
             io_null,
@@ -914,6 +916,7 @@ struct Lowerer<'a> {
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
+    rat_ty: TypeId,
     bool_ty: TypeId,
     null_ty: TypeId,
     io_null: TypeId,
@@ -1162,6 +1165,10 @@ impl<'a> Lowerer<'a> {
             ExprKindAst::Nat(value) => {
                 self.hir
                     .add_expr(ExprKind::Nat(*value), self.nat_ty, ast.span)
+            }
+            ExprKindAst::Rat(value) => {
+                self.hir
+                    .add_expr(ExprKind::Rat(value.clone()), self.rat_ty, ast.span)
             }
             ExprKindAst::Bool(value) => {
                 self.hir
@@ -3223,6 +3230,37 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+fn rat_literal(text: &str) -> Option<(i64, i64)> {
+    let mut parts = text.split('.');
+    let whole = parts.next()?;
+    let fraction = parts.next().unwrap_or("");
+    if parts.next().is_some() {
+        return None;
+    }
+    let mut numerator: i64 = whole.parse().ok()?;
+    let mut denominator: i64 = 1;
+    for character in fraction.chars() {
+        let digit = character.to_digit(10)? as i64;
+        numerator = numerator.checked_mul(10)?.checked_add(digit)?;
+        denominator = denominator.checked_mul(10)?;
+    }
+    let divisor = gcd_i64(numerator.abs(), denominator);
+    Some((numerator / divisor, denominator / divisor))
+}
+
+fn gcd_i64(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    if a == 0 {
+        1
+    } else {
+        a.abs()
+    }
+}
+
 fn rel_op(op: BinOp) -> Option<RelOp> {
     Some(match op {
         BinOp::Eq => RelOp::Eq,
@@ -3238,6 +3276,10 @@ fn rel_op(op: BinOp) -> Option<RelOp> {
 fn term_of_ast(ast: &ExprAst) -> Option<Term> {
     match &ast.kind {
         ExprKindAst::Nat(value) => Some(Term::Nat(*value)),
+        ExprKindAst::Rat(value) => {
+            let (numerator, denominator) = rat_literal(value)?;
+            Some(Term::Rat(numerator, denominator))
+        }
         ExprKindAst::Var(name) => Some(Term::Var(name.clone())),
         ExprKindAst::Dollar => Some(Term::SelfValue),
         ExprKindAst::BinOp { op, lhs, rhs } => {

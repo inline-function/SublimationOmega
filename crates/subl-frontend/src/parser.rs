@@ -150,6 +150,7 @@ pub struct ExprAst {
 pub enum ExprKindAst {
     Str(String),
     Nat(u64),
+    Rat(String),
     Bool(bool),
     Null,
     Dollar,
@@ -1304,6 +1305,20 @@ impl Parser {
                     end: self.pos,
                 })
             }
+            TokenKind::Rat(value) => {
+                self.pos += 1;
+                let span = token.span;
+                let node = self.add_expr_node(start, self.pos, SyntaxKind::NatLit);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Rat(value),
+                        span,
+                    },
+                    node,
+                    start,
+                    end: self.pos,
+                })
+            }
             TokenKind::True | TokenKind::False => {
                 let value = matches!(token.kind, TokenKind::True);
                 self.pos += 1;
@@ -2063,6 +2078,13 @@ impl Parser {
                 self.pos += 1;
                 Some(ExprAst {
                     kind: ExprKindAst::Nat(value),
+                    span: token.span,
+                })
+            }
+            TokenKind::Rat(value) => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::Rat(value),
                     span: token.span,
                 })
             }

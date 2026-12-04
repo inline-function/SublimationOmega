@@ -73,6 +73,7 @@ pub struct Expr {
 pub enum ExprKind {
     Str(String),
     Nat(u64),
+    Rat(String),
     Bool(bool),
     Null,
     Lambda {
