@@ -1,0 +1,50 @@
+# Sublimation Omega
+
+一门“把保证写进代码、由编译器检查”的语言。当前正在用 Rust 重写编译器：
+前端产出一个二进制 IR 文件（`.sir`），后端读取它生成目标产物。
+
+## 快速开始
+
+```powershell
+# 1. 编译源码 -> 二进制 IR
+cargo run -p subl-frontend -- emit examples/hello.subl -o hello.sir --dump-ir hello.ir.txt
+
+# 2. IR -> JavaScript
+cargo run -p subl-backend-js -- build hello.sir -o dist
+
+# 3. 运行
+node dist/main.mjs
+```
+
+期望输出：
+
+```text
+hello
+```
+
+## 目录
+
+```
+crates/subl-ir/          # 前后端共享：IR 数据模型、容器、dump
+crates/subl-frontend/    # 词法、语法、降级、打包 .sir
+crates/subl-backend-js/  # .sir -> ES modules
+docs/spec/               # 规范（P0）
+docs/                    # 旧版文档，仅作参考
+examples/                # 示例源码
+```
+
+## 当前状态
+
+M0（管道打通）已完成：`hello.subl → .sir → .mjs → node`。
+语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
+决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
+
+## 开发
+
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+需要 Rust 1.87 与 Node 24（端到端测试会调用 `node`）。

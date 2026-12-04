@@ -1,0 +1,209 @@
+use std::fmt::Write as _;
+
+use crate::{Callee, Def, ExprId, ExprKind, IrFile, Span, SymbolTable, Type, TypeId, TypeTable};
+
+/// Deterministic, human-readable rendering of an IR file. This is the surface
+/// used by golden tests; byte-level determinism is checked separately.
+pub fn dump(ir: &IrFile) -> String {
+    let mut out = String::new();
+
+    writeln!(out, "Sublimation Omega IR").unwrap();
+    writeln!(out, "format: {}", ir.header.format).unwrap();
+    writeln!(out, "schema: 0x{:016x}", ir.header.schema).unwrap();
+    writeln!(out, "compiler: {}", ir.header.compiler).unwrap();
+    writeln!(out, "source_hash: {}", hex(&ir.header.source_hash)).unwrap();
+    writeln!(out, "stdlib_trusted: {}", ir.header.stdlib_trusted).unwrap();
+
+    match ir.header.entry {
+        Some(id) => writeln!(out, "entry: {}", ir.symbols.get(id).name).unwrap(),
+        None => writeln!(out, "entry: <none>").unwrap(),
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "sources:").unwrap();
+    for (index, file) in ir.sources.files.iter().enumerate() {
+        writeln!(out, "  [{index}] {} ({} bytes)", file.path, file.text.len()).unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(
+        out,
+        "syntax: {} nodes, {} tokens, root {:?}",
+        ir.syntax.nodes.len(),
+        ir.syntax.tokens.len(),
+        ir.syntax.root
+    )
+    .unwrap();
+
+    writeln!(out).unwrap();
+    writeln!(out, "types:").unwrap();
+    for index in 0..ir.types.types.len() {
+        let mut rendered = String::new();
+        write_type(&ir.types, &ir.symbols, TypeId(index as u32), &mut rendered);
+        writeln!(out, "  [{index}] {rendered}").unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "symbols:").unwrap();
+    for def in &ir.symbols.defs {
+        writeln!(
+            out,
+            "  [{}] {} ({:?}) -> {} @ {}",
+            def.id.0,
+            def.name,
+            def.kind,
+            def.mangled,
+            fmt_span(def.span)
+        )
+        .unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "defs:").unwrap();
+    for (index, def) in ir.hir.defs.iter().enumerate() {
+        match def {
+            Def::Fun(fun) => {
+                let ret = type_name(&ir.types, &ir.symbols, fun.ret);
+                writeln!(
+                    out,
+                    "  [{index}] fun {} ({:?}) : {ret} @ {}",
+                    fun.name,
+                    fun.kind,
+                    fmt_span(fun.span)
+                )
+                .unwrap();
+                dump_expr(ir, fun.body, 6, &mut out);
+            }
+        }
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "modules:").unwrap();
+    for module in &ir.modules.modules {
+        writeln!(
+            out,
+            "  [{}] {} files={:?}",
+            module.id.0, module.name, module.files
+        )
+        .unwrap();
+    }
+
+    if !ir.diags.is_empty() {
+        writeln!(out).unwrap();
+        writeln!(out, "diagnostics:").unwrap();
+        for diag in &ir.diags {
+            writeln!(out, "  {:?} {}: {}", diag.severity, diag.code, diag.message).unwrap();
+        }
+    }
+
+    out
+}
+
+fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
+    let expr = ir.hir.expr(id);
+    let pad = " ".repeat(indent);
+    let ty = type_name(&ir.types, &ir.symbols, expr.ty);
+
+    match &expr.kind {
+        ExprKind::Str(value) => {
+            writeln!(out, "{pad}str {value:?} : {ty}").unwrap();
+        }
+        ExprKind::Nat(value) => {
+            writeln!(out, "{pad}nat {value} : {ty}").unwrap();
+        }
+        ExprKind::Bool(value) => {
+            writeln!(out, "{pad}bool {value} : {ty}").unwrap();
+        }
+        ExprKind::Var(name) => {
+            writeln!(out, "{pad}var {name} : {ty}").unwrap();
+        }
+        ExprKind::Call { callee, args } => {
+            writeln!(out, "{pad}call {} : {ty}", callee_name(callee, &ir.symbols)).unwrap();
+            for arg in args {
+                dump_expr(ir, *arg, indent + 2, out);
+            }
+        }
+        ExprKind::Block { stmts, value } => {
+            writeln!(out, "{pad}block : {ty}").unwrap();
+            for stmt in stmts {
+                dump_expr(ir, *stmt, indent + 2, out);
+            }
+            if let Some(value) = value {
+                dump_expr(ir, *value, indent + 2, out);
+            }
+        }
+    }
+}
+
+fn callee_name(callee: &Callee, symbols: &SymbolTable) -> String {
+    match callee {
+        Callee::Builtin(name) => format!("builtin:{name}"),
+        Callee::Def(id) => format!("def:{}", symbols.get(*id).name),
+    }
+}
+
+pub fn type_name(types: &TypeTable, symbols: &SymbolTable, id: TypeId) -> String {
+    let mut out = String::new();
+    write_type(types, symbols, id, &mut out);
+    out
+}
+
+fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut String) {
+    match types.get(id) {
+        Type::Prim(prim) => out.push_str(prim.name()),
+        Type::Io(inner) => {
+            out.push_str("IO[");
+            write_type(types, symbols, *inner, out);
+            out.push(']');
+        }
+        Type::Named { def, args } => {
+            out.push_str(&symbols.get(*def).name);
+            if !args.is_empty() {
+                out.push('[');
+                for (index, arg) in args.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    write_type(types, symbols, *arg, out);
+                }
+                out.push(']');
+            }
+        }
+        Type::Union(members) => {
+            out.push('(');
+            for (index, member) in members.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(" | ");
+                }
+                write_type(types, symbols, *member, out);
+            }
+            out.push(')');
+        }
+        Type::Fun { params, ret } => {
+            out.push('(');
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                write_type(types, symbols, *param, out);
+            }
+            out.push_str(") => ");
+            write_type(types, symbols, *ret, out);
+        }
+        Type::Param(index) => {
+            let _ = write!(out, "T{index}");
+        }
+    }
+}
+
+fn fmt_span(span: Span) -> String {
+    format!("file {} {}..{}", span.file.0, span.start, span.end)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}

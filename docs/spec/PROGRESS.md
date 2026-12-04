@@ -1,0 +1,71 @@
+# 实现进度
+
+> 每个任务完成时勾选，并在 commit 信息里引用任务编号。
+
+## P0 规范汇编
+
+- [x] 目录与 git 初始化
+- [x] `grammar.ebnf` 初稿
+- [x] 决策日志 D-001–D-020
+- [x] 规范总览 `README.md`
+- [ ] 各章正文：01 词法、02 声明、03 类型、04 函数、05 命题、06 IO、07 trait、08 stdlib、09 模块、11 杂项
+- [ ] conformance 用例格式与 10 个种子用例
+- [ ] 未决项 G-01–G-12 清零或标记暂缓
+
+## M0 管道打通
+
+- [x] workspace、toolchain、`.gitignore`
+- [x] `subl-ir`：ID、Span、Sources、Header
+- [x] `subl-ir`：容器（magic/format/schema/目录/CRC）
+- [x] `subl-ir`：IR v0 schema（CST/HIR/types/symbols/proofs/modules/scopes/resolutions/diag）
+- [x] `subl-ir`：确定性 `dump`
+- [x] `subl-frontend`：CLI（check/emit/dump）
+- [x] `subl-frontend`：最小 lexer/parser/lower
+- [x] `subl-backend-js`：CLI、容器校验、JS 发射、IO runtime
+- [x] `hello.subl` 端到端跑通
+- [x] 两次 emit 字节一致（单元测试）
+- [x] schema 篡改 / 截断文件友好报错
+- [x] CI（fmt/clippy/test + node e2e）
+
+## M1 词法 / 语法 / CST
+
+- [ ] 完整 token 集与语句终止规则
+- [ ] 无损 CST 与 pretty-printer 往返
+- [ ] 全部声明、类型、表达式、模式
+- [ ] 错误恢复
+
+## M2 解析 / 类型 / 子类型
+
+- [ ] 模块载入与 `.settings`
+- [ ] 作用域与名字解析
+- [ ] 联合归一化
+- [ ] 子类型与变构
+- [ ] 类型检查与穷尽性
+
+## M3 证明 / refinement / 停机
+
+- [ ] 逻辑项与证明器
+- [ ] 后件实例化与收窄
+- [ ] 流敏感收窄
+- [ ] 结构递归停机检查
+
+## M4 trait / 见证 / 变构
+
+- [ ] 结构化满足
+- [ ] witness 与字典
+- [ ] 多 witness 与首个匹配
+- [ ] 局部扩展与隐式上转
+- [ ] `@root` 信任边界
+
+## M5 stdlib / 后端
+
+- [ ] 持久化 stdlib
+- [ ] 完整 IO 原语
+- [ ] 联合与字典运行时
+- [ ] conformance 套件
+
+## M6–M8
+
+- [ ] M6 IO 异步运行时
+- [ ] M7 kind + HKT
+- [ ] M8 一等多态 / rank-N

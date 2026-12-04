@@ -1,0 +1,2 @@
+// M0 sample: the smallest program that exercises the whole pipeline.
+fun main(): IO[Null] = print("hello")

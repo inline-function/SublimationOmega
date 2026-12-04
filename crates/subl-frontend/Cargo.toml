@@ -1,0 +1,22 @@
+[package]
+name = "subl-frontend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Sublimation Omega frontend: source -> .sir"
+
+[[bin]]
+name = "subl-frontend"
+path = "src/main.rs"
+
+[dependencies]
+subl-ir = { path = "../subl-ir" }
+clap.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+unicode-ident.workspace = true
+blake3.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

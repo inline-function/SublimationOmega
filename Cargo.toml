@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/subl-ir",
+    "crates/subl-frontend",
+    "crates/subl-backend-js",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Sublimation Omega"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "~1.1", features = ["alloc"] }
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+anyhow = "1"
+blake3 = "1"
+crc32fast = "1"
+unicode-ident = "1"
+serde_json = "1"
+
+[profile.release]
+lto = "thin"

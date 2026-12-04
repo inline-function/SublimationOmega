@@ -1,0 +1,121 @@
+(* Sublimation Omega — grammar draft (P0).
+   This file is normative for syntax once the corresponding decision is locked.
+   Comments are in (* ... *).  *)
+
+program        = { item } EOF ;
+
+item           = structDecl
+               | typeDecl
+               | traitDecl
+               | funDecl
+               | axiomDecl ;
+
+(* ── declarations ─────────────────────────────────────────────── *)
+
+structDecl     = "struct" ident [ typeParams ] [ "(" [ fieldList ] ")" ] ;
+fieldList      = field { "," field } [ "," ] ;
+field          = ident ":" type [ "=" expr ] ;
+
+typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
+
+typeParams     = "[" typeParam { "," typeParam } "]" ;
+typeParam      = ident [ ":" type ] ;
+
+traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
+funSig         = "fun" ident "(" [ paramList ] ")" [ ":" type ] ;
+
+funDecl        = { annotation } "fun" [ typeParams ] [ receiver ] ident
+                 [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]
+                 [ ":" type [ "<" prop ">" ] ]
+                 ( "=" expr | block ) ;
+
+receiver       = type "." | "(" type { "," type } ")" "." ;
+paramList      = param { "," param } [ "," ] ;
+param          = [ "@list" ] ident ":" type [ "=" expr ] ;
+annotation     = "@" ident ;
+
+axiomDecl      = "axiom" prop ;
+
+(* ── types ────────────────────────────────────────────────────── *)
+
+type           = atomType { "|" atomType } ;
+atomType       = ident [ typeArgs ]                  (* List[Nat], IO[Null] *)
+               | primType
+               | "(" [ typeList ] ")" "=>" type      (* (A, B) => C *)
+               | type "." "(" [ typeList ] ")" "=>" type  (* R.(A) => B *)
+               | tupleType                            (* (A, B) *)
+               | "(" type ")" ;                       (* grouping *)
+typeArgs       = "[" [ typeList ] "]" ;
+typeList       = type { "," type } [ "," ] ;
+tupleType      = "(" type "," { type "," } ")" ;
+primType       = "Nat" | "Int" | "Rat" | "Str" | "Bool" | "Null" ;
+
+(* ── expressions ──────────────────────────────────────────────── *)
+
+expr           = ifExpr
+               | whenExpr
+               | lambda
+               | block
+               | varExpr
+               | proofChain
+               | binary ;
+
+ifExpr         = "if" "(" expr ")" expr [ "else" expr ] ;
+whenExpr       = "when" "(" expr ")" "{" { arm [ ";" ] } "}" ;
+arm            = pattern ( "->" expr | ":>" block ) ;
+lambda         = "{" [ lambdaParams "=>" ] expr "}" ;
+lambdaParams   = pattern { "," pattern } ;
+block          = "{" { stmt } "}" ;
+stmt           = varExpr | expr ;
+varExpr        = "var" pattern [ ":" type ] "=" expr ;
+proofChain     = "∵" prop "∴" prop ;
+
+(* Pratt / precedence table lives in the type checker chapter.
+   Notable operators:  is  ==  !=  <  <=  >  >=  &&  ||  +  -  *  /
+   `is` is both a binary expression and part of a pattern.             *)
+binary         = expression-with-operator-precedence ;
+
+(* ── patterns ─────────────────────────────────────────────────── *)
+
+pattern        = literal
+               | ident [ "if" expr ]                 (* binding + guard *)
+               | "is" type [ "(" [ patternList ] ")" ]  (* type test / destructure *)
+               | "(" patternList ")"                 (* tuple *)
+               | "else"
+               | "_" ;
+patternList    = pattern { "," pattern } [ "," ] ;
+
+(* ── calls and postfix ────────────────────────────────────────── *)
+
+(* A postfix chain is:
+     primary { "(" [ argList ] ")" | "[" typeList "]" | "<" prop ">" | "." ident [ "(" [ argList ] ")" ] }
+   The three bracket kinds are distinct domains:
+     ()  value arguments
+     <>  evidence / propositions
+     []  type arguments
+*)
+
+argList        = expr { "," expr } [ "," ] ;
+
+(* ── propositions ─────────────────────────────────────────────── *)
+
+prop           = propAtom { ( "∧" | "∨" | "→" | "↔" ) propAtom } ;
+propAtom       = "¬" propAtom
+               | "∀" ident ":" type "." prop
+               | "∃" ident ":" type "." prop
+               | "(" prop ")"
+               | relation
+               | "⊤" | "⊥" ;
+relation       = expr ( "=" | "≠" | "<" | "≤" | ">" | "≥" | ":" ) expr ;
+
+(* ── lexical ──────────────────────────────────────────────────── *)
+
+ident          = ( XID_Start | "_" ) { XID_Continue } ;   (* Unicode allowed *)
+literal        = natLit | ratLit | strLit | "True" | "False" ;
+natLit         = digit { digit } ;
+ratLit         = digit { digit } "." digit { digit } ;
+strLit         = '"' { stringChar | escape } '"' ;
+escape         = "\\" ( "n" | "t" | "r" | '"' | "\\" | "$" ) ;
+
+(* Statement termination: newline or optional ";" .
+   Comments: "//" to end of line, "/* ... */" (non-nested). *)

@@ -1,0 +1,112 @@
+# Sublimation Omega — 规范
+
+> 状态：P0 草案（2026-12-05）
+> 本目录是规范性文档。与 `docs/` 下的旧三份文档冲突时，以本目录为准。
+
+## 优先级
+
+1. `docs/spec/`（本目录）
+2. `docs/spec/decisions.md`
+3. `docs/语言宪法-v2.md`（仅第 3–5 节的增量，且不与本目录冲突时）
+4. `docs/语言宪法-v1.md`
+5. `docs/新手入门.md`（仅作行为参考）
+
+## 阅读顺序
+
+1. [grammar.ebnf](grammar.ebnf) — 词法与语法骨架
+2. [decisions.md](decisions.md) — 已锁定决策与理由
+3. 本文件 — 类型、证明、IO、trait 的整体模型
+4. [PROGRESS.md](PROGRESS.md) — 实现进度
+
+## 术语
+
+| 术语 | 含义 |
+|---|---|
+| 纯 / pure | 求值不产生宿主副作用；效果只能装进 `IO` |
+| 总 / total | 所有函数必须通过结构递归停机检查 |
+| 不可变 | 绑定只出现一次，没有赋值语句 |
+| 稳定子类型 | `Nat <: Int <: Rat`、名义类型、联合成员，与作用域无关 |
+| trait | 结构化接口；满足关系由可见扩展函数决定 |
+| witness | 值上转进 trait 类型时固化的成员函数集合 |
+| 字典 / dictionary | 泛型约束在调用点构造的 witness 记录 |
+| refinement | 由后件与分支条件推出的更精确类型 |
+| 稳定类型 | 基础类型、名义类型、它们的联合；不含局部 trait 满足 |
+| root | 由宿主实现、在受信 stdlib 中用 `@root` 声明的原语 |
+
+## 整体模型
+
+```
+纯 + 总 + 不可变
+   └─ IO 承载效果
+        └─ 联合 + 子类型 + 变构
+             └─ trait = 结构化 + 词法 + 见证
+                  └─ 约束 → 字典传递
+                       └─ refinement 只作用于稳定类型
+```
+
+### 类型
+
+- 基础类型：`Nat`、`Int`、`Rat`、`Str`、`Bool`、`Null`
+- 名义类型：`struct`、`type`（联合）、泛型参数、HKT（M7）
+- 子类型：
+  - `Nat <: Int <: Rat`
+  - `S <: T` 当 `S` 在当前作用域结构上满足 trait `T`
+  - `A <: (A | B)`
+- 联合归一化：展平、去重、按稳定子类型吸收
+- 变构：函数参数逆变、返回协变；名义泛型从成员推断；`IO[T]` 协变
+
+### 函数与调用
+
+- 所有函数纯且总
+- `fun f[T: Show](x: T): R`：约束在调用点用可见扩展构造字典
+- 扩展函数 `fun T.m(...)`；接收者函数类型 `T.(A) => B` 等价 `(T, A) => B`
+- 无接收者调用的解析顺序：局部/形参/自由函数 → 当前作用域扩展 → 外层作用域 → 全局 → 歧义报错
+- 扩展解析允许隐式上转；精确匹配优先
+
+### trait 与见证
+
+- `trait Show[T] { fun show(): Str }`
+- 不写 `impl`；可见扩展覆盖全部成员即满足
+- 无默认实现；默认行为写成 trait 类型上的全局扩展：`fun Show.showTwice(): Str`
+- trait 值携带 witness；`Show | Eq` 上转时收集所有满足成员的 witness
+- `when` 按声明顺序首个匹配；`is Show` 检查 witness 集合
+- 联合类型没有成员方法，必须先 `when` / `if (v is T)` 收窄
+
+### 命题、证明与 refinement
+
+- 命题：`∧ ∨ → ↔ ¬ ∀ ∃`、关系 `= ≠ < ≤ > ≥`、类型归属 `e : T`
+- 事实来源：`axiom`、前件/后件、分支条件、调用点后件实例化
+- 证明器：MP、等式链、线性 `Nat/Int` 算术、全称实例化、简单 `Rat` 规范化
+- 后件失败 = 编译错误；调用点收窄失败 = 退回联合类型，不报错
+- 证明片段保持一阶；trait 满足不进入命题
+
+### IO
+
+```subl
+type IO[T]
+pure : (T) => IO[T]
+then : IO[T].(IO[U]) => IO[U]
+bind : IO[T].((T) => IO[U]) => IO[U]
+map  : IO[T].((T) => U) => IO[U]
+```
+
+- `print`、`readLine`、`readFile`、`writeFile`、`now`、`rand` 都是 `@root`，返回 `IO[...]`
+- `main(): IO[Null]`；宿主执行 `main` 返回的 thunk
+- 没有 `panic`；失败用 `Result`
+- async 不是语言特性：M6 只让运行时异步执行 IO
+
+### 模块与入口
+
+- 目录即模块；`.settings` 的 `mount` 挂载子目录；没有 `import`
+- 限定名 `tool.triple(4)`、`list.size(xs)`
+- 入口 `fun main(): IO[Null]`
+
+## 当前实现状态
+
+| 里程碑 | 状态 |
+|---|---|
+| P0 规范汇编 | 进行中 |
+| M0 管道打通 | 进行中：`hello.subl → .sir → .mjs → node` |
+| M1–M8 | 未开始 |
+
+实现细节见 [PROGRESS.md](PROGRESS.md)。

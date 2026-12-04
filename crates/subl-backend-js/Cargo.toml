@@ -1,0 +1,21 @@
+[package]
+name = "subl-backend-js"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Sublimation Omega JavaScript backend: .sir -> ES modules"
+
+[[bin]]
+name = "subl-backend-js"
+path = "src/main.rs"
+
+[dependencies]
+subl-ir = { path = "../subl-ir" }
+clap.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+subl-frontend = { path = "../subl-frontend" }
+tempfile = "3"

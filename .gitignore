@@ -1,0 +1,7 @@
+/target
+**/*.sir
+*.ir.txt
+/dist
+node_modules/
+*.log
+.DS_Store

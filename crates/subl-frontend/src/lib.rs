@@ -1,0 +1,45 @@
+pub mod lexer;
+pub mod lower;
+pub mod parser;
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use subl_ir::{IrFile, Sources, Syntax};
+
+/// Compile one in-memory source file into a complete IR package.
+pub fn compile_source(path: &str, text: &str) -> Result<IrFile> {
+    let mut sources = Sources::default();
+    let file = sources.add(path, text);
+
+    let lexed = lexer::lex(file, text);
+    let parsed = parser::parse(file, lexed.tokens, lexed.diags);
+
+    let syntax = Syntax {
+        tokens: parsed.tokens,
+        nodes: parsed.nodes,
+        root: parsed.root,
+    };
+
+    let source_hash = *blake3::hash(text.as_bytes()).as_bytes();
+
+    Ok(lower::lower(
+        file,
+        source_hash,
+        sources,
+        syntax,
+        parsed.ast,
+        parsed.diags,
+    ))
+}
+
+/// Compile a `.subl` file from disk.
+pub fn compile_file(path: &Path) -> Result<IrFile> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("input.subl");
+    compile_source(name, &text)
+}
