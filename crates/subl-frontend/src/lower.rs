@@ -1829,7 +1829,7 @@ impl<'a> Lowerer<'a> {
             let companion = Prop {
                 kind: PropKind::Companion {
                     name: callee.to_string(),
-                    type_args: resolved_args,
+                    type_args: resolved_args.clone(),
                     args: info
                         .fields
                         .iter()
@@ -1864,6 +1864,35 @@ impl<'a> Lowerer<'a> {
                 let post = subst_prop_with(&pre, &param_map);
                 self.facts.push(Prop {
                     kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                    span,
+                });
+            }
+            for ((field, arg), field_ty) in
+                info.fields.iter().zip(args.iter()).zip(field_tys.iter())
+            {
+                let Some(term) = term_of_ast(arg) else {
+                    continue;
+                };
+                let field_companion = Prop {
+                    kind: PropKind::Companion {
+                        name: format!("{callee}.{}", field.name),
+                        type_args: resolved_args.clone(),
+                        args: vec![term.clone()],
+                    },
+                    span,
+                };
+                self.facts.push(field_companion.clone());
+                self.facts.push(Prop {
+                    kind: PropKind::Implies(
+                        Box::new(field_companion),
+                        Box::new(Prop {
+                            kind: PropKind::TypeOf {
+                                term,
+                                ty: *field_ty,
+                            },
+                            span,
+                        }),
+                    ),
                     span,
                 });
             }
@@ -4450,10 +4479,16 @@ impl<'a> Lowerer<'a> {
                             field_map.insert(field.name.clone(), Term::Var(binding.clone()));
                         }
                     }
+                    let type_args = self.type_args_of(scrutinee_ty);
+                    let type_subst: BTreeMap<u32, TypeId> = type_args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, ty)| (index as u32, *ty))
+                        .collect();
                     let companion = Prop {
                         kind: PropKind::Companion {
                             name: name.clone(),
-                            type_args: self.type_args_of(scrutinee_ty),
+                            type_args: type_args.clone(),
                             args: bindings
                                 .iter()
                                 .filter(|binding| binding.as_str() != "_")
@@ -4467,6 +4502,32 @@ impl<'a> Lowerer<'a> {
                         let post = subst_prop_with(pre, &field_map);
                         self.facts.push(Prop {
                             kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                            span: arm.span,
+                        });
+                    }
+                    for (binding, field) in bindings.iter().zip(info.fields.iter()) {
+                        if binding == "_" {
+                            continue;
+                        }
+                        let term = Term::Var(binding.clone());
+                        let field_ty = self.substitute(field.ty, &type_subst);
+                        let field_companion = Prop {
+                            kind: PropKind::Companion {
+                                name: format!("{name}.{}", field.name),
+                                type_args: type_args.clone(),
+                                args: vec![term.clone()],
+                            },
+                            span: arm.span,
+                        };
+                        self.facts.push(field_companion.clone());
+                        self.facts.push(Prop {
+                            kind: PropKind::Implies(
+                                Box::new(field_companion),
+                                Box::new(Prop {
+                                    kind: PropKind::TypeOf { term, ty: field_ty },
+                                    span: arm.span,
+                                }),
+                            ),
                             span: arm.span,
                         });
                     }

@@ -1,0 +1,10 @@
+struct Box[T](value: T)
+
+fun unbox[T](b: Box[T]): T = when(b) {
+    is Box(v) :> {
+        ∴ v : T
+        v
+    }
+}
+
+fun main(): IO[Null] = print(toStr(unbox(Box(1))))

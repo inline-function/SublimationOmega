@@ -31,7 +31,13 @@ fn prove_depth(
             {
                 continue;
             }
-            if prove_depth(facts, premise, self_term, nat_ty, depth + 1) {
+            let premise_proven = if matches!(premise.kind, PropKind::Companion { .. }) {
+                facts.iter().any(|existing| existing.kind == premise.kind)
+            } else {
+                facts.iter().any(|existing| existing.kind == premise.kind)
+                    || prove_depth(facts, premise, self_term, nat_ty, depth + 1)
+            };
+            if premise_proven {
                 derived
                     .get_or_insert_with(|| facts.to_vec())
                     .push((**conclusion).clone());
