@@ -283,6 +283,15 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                 dump_expr(ir, *arg, indent + 2, out);
             }
         }
+        ExprKind::FunRef { def, type_args } => {
+            writeln!(
+                out,
+                "{pad}fun-ref {}<{}> : {ty}",
+                ir.symbols.get(*def).name,
+                type_args.len()
+            )
+            .unwrap();
+        }
         ExprKind::If {
             cond,
             then_branch,
@@ -514,6 +523,17 @@ fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut St
                 }
                 out.push(']');
             }
+        }
+        Type::App { func, args } => {
+            write_type(types, symbols, *func, out);
+            out.push('[');
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                write_type(types, symbols, *arg, out);
+            }
+            out.push(']');
         }
         Type::Union(members) => {
             out.push('(');

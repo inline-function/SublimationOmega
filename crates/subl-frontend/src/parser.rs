@@ -1,6 +1,6 @@
 use subl_ir::{
-    BinOp, CstNode, Diagnostic, Element, FileId, NodeId, Prim, RelOp, Span, SyntaxKind, Token,
-    TokenId, TokenKind,
+    BinOp, CstNode, Diagnostic, Element, FileId, Kind, NodeId, Prim, RelOp, Span, SyntaxKind,
+    Token, TokenId, TokenKind,
 };
 
 /// Frontend AST. Declarations are kept separately; resolution happens in
@@ -61,6 +61,7 @@ pub struct FunAst {
 
 pub struct TypeParamAst {
     pub name: String,
+    pub kind: Kind,
     pub constraint: Option<String>,
 }
 
@@ -119,6 +120,10 @@ pub enum ExprKindAst {
         callee: String,
         type_args: Vec<TypeAst>,
         args: Vec<ExprAst>,
+    },
+    FunRef {
+        callee: String,
+        type_args: Vec<TypeAst>,
     },
     If {
         cond: Box<ExprAst>,
@@ -793,13 +798,40 @@ impl Parser {
         if !self.at(|kind| matches!(kind, TokenKind::RBracket)) {
             loop {
                 let (name, _, _) = self.parse_ident()?;
+                let kind = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+                    self.skip_trivia();
+                    let is_wildcard = match self.tokens.get(self.pos).map(|token| &token.kind) {
+                        Some(TokenKind::Underscore) => true,
+                        Some(TokenKind::Ident(name)) if name == "_" => true,
+                        _ => false,
+                    };
+                    if !is_wildcard {
+                        self.error("E-PARSE-EXPECTED-WILDCARD", "高阶类型参数只支持 `F[_]`");
+                    } else {
+                        self.pos += 1;
+                    }
+                    if !self.expect(
+                        |kind| matches!(kind, TokenKind::RBracket),
+                        "E-PARSE-EXPECTED-RBRACKET",
+                        "`F[_]` 后期望 `]`",
+                    ) {
+                        return None;
+                    }
+                    Kind::Constructor
+                } else {
+                    Kind::Type
+                };
                 let constraint = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
                     let (trait_name, _, _) = self.parse_ident()?;
                     Some(trait_name)
                 } else {
                     None
                 };
-                params.push(TypeParamAst { name, constraint });
+                params.push(TypeParamAst {
+                    name,
+                    kind,
+                    constraint,
+                });
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
@@ -1072,8 +1104,21 @@ impl Parser {
                         end,
                     })
                 } else {
-                    self.error("E-PARSE-EXPECTED-CALL", "类型实参后需要调用");
-                    None
+                    let end = self.pos;
+                    let span = self.span_range(start, end);
+                    let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                    Some(ExprNode {
+                        ast: ExprAst {
+                            kind: ExprKindAst::FunRef {
+                                callee: name,
+                                type_args,
+                            },
+                            span,
+                        },
+                        node,
+                        start,
+                        end,
+                    })
                 }
             }
             TokenKind::If => self.parse_if(),

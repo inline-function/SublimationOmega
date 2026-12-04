@@ -25,11 +25,22 @@ impl Prim {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Type,
+    Constructor,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Type {
     Prim(Prim),
     Named {
         def: DefId,
+        args: Vec<TypeId>,
+    },
+    /// Type-constructor application: `F[A]` where `F` is a kind `* -> *` parameter.
+    App {
+        func: TypeId,
         args: Vec<TypeId>,
     },
     Union(Vec<TypeId>),

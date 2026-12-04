@@ -224,6 +224,7 @@ impl<'a> Checker<'a> {
             ExprKind::DictLit { .. }
             | ExprKind::Axiom { .. }
             | ExprKind::Prove { .. }
+            | ExprKind::FunRef { .. }
             | ExprKind::VarDecl { .. }
             | ExprKind::Str(_)
             | ExprKind::Nat(_)

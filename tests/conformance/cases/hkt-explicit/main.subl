@@ -1,0 +1,12 @@
+struct Box[T](value: T)
+
+fun boxMapNatStr(b: Box[Nat], f: (Nat) => Str): Box[Str] =
+    Box(f(b.value))
+
+fun fmap[F[_], A, B](map: (F[A], (A) => B) => F[B], fa: F[A], f: (A) => B): F[B] =
+    map(fa, f)
+
+fun main(): IO[Null] {
+    var b = fmap[Box, Nat, Str](boxMapNatStr, Box(1), { (n: Nat) => toStr(n) })
+    print(b.value)
+}

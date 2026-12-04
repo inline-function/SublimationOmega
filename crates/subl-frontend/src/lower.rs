@@ -2,10 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
     Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FunDef,
-    FunKind, Header, Hir, IrFile, MethodResolution, Modules, Param, Pattern, Prim, Proofs, Prop,
-    PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef, SymbolKind, SymbolTable,
-    Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef, TypeTable,
+    FunKind, Header, Hir, IrFile, Kind, MethodResolution, Modules, Param, Pattern, Prim, Proofs,
+    Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef, SymbolKind,
+    SymbolTable, Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef, TypeTable,
 };
+
+type TypeParams = BTreeMap<String, (u32, Kind)>;
 
 use crate::parser::{
     ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
@@ -179,9 +181,9 @@ pub fn lower(
             continue;
         };
         let mut fields = Vec::new();
-        let mut params_map: BTreeMap<String, u32> = BTreeMap::new();
+        let mut params_map: TypeParams = BTreeMap::new();
         for (index, param) in decl.type_params.iter().enumerate() {
-            params_map.insert(param.name.clone(), index as u32);
+            params_map.insert(param.name.clone(), (index as u32, Kind::Type));
         }
         for field in &decl.fields {
             let ty = resolve_type_in(&mut types, &type_names, &params_map, &field.ty, &mut diags);
@@ -309,9 +311,12 @@ pub fn lower(
     let mut pending_exts: Vec<(usize, ExtSig)> = Vec::new();
 
     for (index, fun) in ast.funs.iter().enumerate() {
-        let mut params_map: BTreeMap<String, u32> = BTreeMap::new();
+        let mut params_map: TypeParams = BTreeMap::new();
         for (param_index, type_param) in fun.type_params.iter().enumerate() {
-            params_map.insert(type_param.name.clone(), param_index as u32);
+            params_map.insert(
+                type_param.name.clone(),
+                (param_index as u32, type_param.kind),
+            );
         }
 
         let params: Vec<TypeId> = fun
@@ -427,6 +432,7 @@ pub fn lower(
 
                 type_params.push(TypeParamDef {
                     name: type_param.name.clone(),
+                    kind: type_param.kind,
                     constraint,
                 });
 
@@ -584,7 +590,7 @@ fn resolve_type(
 fn resolve_type_in(
     types: &mut TypeTable,
     type_names: &BTreeMap<String, TypeId>,
-    params: &BTreeMap<String, u32>,
+    params: &TypeParams,
     ast: &TypeAst,
     diags: &mut Vec<Diagnostic>,
 ) -> TypeId {
@@ -609,14 +615,29 @@ fn resolve_type_in(
             })
         }
         TypeKindAst::Named(name, args) => {
-            if let Some(index) = params.get(name) {
-                if !args.is_empty() {
-                    diags.push(
-                        Diagnostic::error("E-GENERICS-UNSUPPORTED", "类型参数不能带类型实参")
-                            .with_span(ast.span),
-                    );
+            if let Some((index, kind)) = params.get(name).copied() {
+                if args.is_empty() {
+                    return types.intern(Type::Param(index));
                 }
-                return types.intern(Type::Param(*index));
+                if kind != Kind::Constructor {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-KIND-MISMATCH",
+                            format!("类型参数 `{name}` 不是类型构造子"),
+                        )
+                        .with_span(ast.span),
+                    );
+                    return types.intern(Type::Param(index));
+                }
+                let resolved_args: Vec<TypeId> = args
+                    .iter()
+                    .map(|arg| resolve_type_in(types, type_names, params, arg, diags))
+                    .collect();
+                let func = types.intern(Type::Param(index));
+                return types.intern(Type::App {
+                    func,
+                    args: resolved_args,
+                });
             }
 
             let Some(base) = type_names.get(name).copied() else {
@@ -691,7 +712,7 @@ struct Lowerer<'a> {
     io_null: TypeId,
     locals: BTreeMap<String, TypeId>,
     type_constraints: BTreeMap<u32, ConstraintInfo>,
-    type_params_map: BTreeMap<String, u32>,
+    type_params_map: TypeParams,
     props: &'a mut Vec<Prop>,
     facts: Vec<Prop>,
     global_facts: &'a [Prop],
@@ -708,7 +729,7 @@ impl<'a> Lowerer<'a> {
             sig.type_params
                 .iter()
                 .enumerate()
-                .map(|(index, param)| (param.name.clone(), index as u32))
+                .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
                 .collect(),
         );
         let saved_facts = std::mem::replace(&mut self.facts, {
@@ -914,6 +935,9 @@ impl<'a> Lowerer<'a> {
                 type_args,
                 args,
             } => self.lower_call(callee, type_args, args, ast.span),
+            ExprKindAst::FunRef { callee, type_args } => {
+                self.lower_fun_ref(callee, type_args, ast.span)
+            }
             ExprKindAst::If {
                 cond,
                 then_branch,
@@ -942,6 +966,38 @@ impl<'a> Lowerer<'a> {
             return self.hir.add_expr(ExprKind::Var(name.to_string()), ty, span);
         }
 
+        if let Some(sig) = self.resolve_sig(name) {
+            if sig.is_root {
+                self.diags.push(
+                    Diagnostic::error("E-FUNREF-UNSUPPORTED", "暂不支持把 `@root` 当作值")
+                        .with_span(span),
+                );
+                return self.error_expr(span);
+            }
+            if !sig.type_params.is_empty() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-CANNOT-INFER",
+                        format!("泛型函数 `{name}` 作为值需要显式类型实参"),
+                    )
+                    .with_span(span),
+                );
+                return self.error_expr(span);
+            }
+            let ty = self.types.intern(Type::Fun {
+                params: sig.params.clone(),
+                ret: sig.ret,
+            });
+            return self.hir.add_expr(
+                ExprKind::FunRef {
+                    def: sig.id,
+                    type_args: Vec::new(),
+                },
+                ty,
+                span,
+            );
+        }
+
         if let Some(info) = self.structs.get(name).cloned() {
             if !info.fields.is_empty() {
                 self.diags.push(
@@ -968,6 +1024,82 @@ impl<'a> Lowerer<'a> {
         let null = self.types.prim(Prim::Null);
         self.hir
             .add_expr(ExprKind::Var(name.to_string()), null, span)
+    }
+
+    fn lower_fun_ref(
+        &mut self,
+        callee: &str,
+        type_args: &[TypeAst],
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let Some(sig) = self.resolve_sig(callee) else {
+            self.diags.push(
+                Diagnostic::error("E-NAME-UNKNOWN", format!("未知函数 `{callee}`")).with_span(span),
+            );
+            return self.error_expr(span);
+        };
+
+        if sig.is_root {
+            self.diags.push(
+                Diagnostic::error("E-FUNREF-UNSUPPORTED", "暂不支持把 `@root` 当作值")
+                    .with_span(span),
+            );
+            return self.error_expr(span);
+        }
+        if !sig.dict_params.is_empty() {
+            self.diags.push(
+                Diagnostic::error("E-FUNREF-CONSTRAINED", "暂不支持带 trait 约束的泛型函数值")
+                    .with_span(span),
+            );
+            return self.error_expr(span);
+        }
+
+        if type_args.len() != sig.type_params.len() {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-ARITY",
+                    format!(
+                        "`{callee}` 期望 {} 个类型实参，实际 {} 个",
+                        sig.type_params.len(),
+                        type_args.len()
+                    ),
+                )
+                .with_span(span),
+            );
+        }
+
+        let mut resolved = Vec::new();
+        for ast in type_args {
+            resolved.push(resolve_type_in(
+                self.types,
+                self.type_names,
+                &self.type_params_map,
+                ast,
+                self.diags,
+            ));
+        }
+        let subst: BTreeMap<u32, TypeId> = resolved
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| (index as u32, *ty))
+            .collect();
+
+        let params = sig
+            .params
+            .iter()
+            .map(|ty| self.substitute(*ty, &subst))
+            .collect();
+        let ret = self.substitute(sig.ret, &subst);
+        let ty = self.types.intern(Type::Fun { params, ret });
+
+        self.hir.add_expr(
+            ExprKind::FunRef {
+                def: sig.id,
+                type_args: resolved,
+            },
+            ty,
+            span,
+        )
     }
 
     fn resolve_sig(&self, name: &str) -> Option<FunSig> {
@@ -1249,6 +1381,23 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 let ret = self.substitute(ret, subst);
                 self.types.intern(Type::Fun { params, ret })
+            }
+            Type::App { func, args } => {
+                let func = self.substitute(func, subst);
+                let args: Vec<TypeId> = args
+                    .into_iter()
+                    .map(|arg| self.substitute(arg, subst))
+                    .collect();
+                if let Type::Named {
+                    def,
+                    args: existing,
+                } = self.types.get(func).clone()
+                {
+                    if existing.is_empty() {
+                        return self.types.intern(Type::Named { def, args });
+                    }
+                }
+                self.types.intern(Type::App { func, args })
             }
             Type::Union(members) => {
                 let members = members
@@ -2493,7 +2642,7 @@ fn prop_of_ast(
     span: subl_ir::Span,
     types: &mut TypeTable,
     type_names: &BTreeMap<String, TypeId>,
-    params: &BTreeMap<String, u32>,
+    params: &TypeParams,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<Prop> {
     let kind = match ast {
@@ -2550,6 +2699,18 @@ fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
         Type::Named { def, .. } => symbols.get(*def).name.clone(),
         Type::Io(inner) => format!("IO[{}]", type_label(types, symbols, *inner)),
         Type::Param(index) => format!("T{index}"),
+        Type::App { func, args } => {
+            let mut out = type_label(types, symbols, *func);
+            out.push('[');
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&type_label(types, symbols, *arg));
+            }
+            out.push(']');
+            out
+        }
         Type::Dict(def) => format!("Dict[{}]", symbols.get(*def).name),
         _ => "?".to_string(),
     }
@@ -2561,6 +2722,7 @@ fn type_mangle(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
         Type::Named { def, .. } => symbols.get(*def).mangled.clone(),
         Type::Io(_) => "io".to_string(),
         Type::Param(index) => format!("t{index}"),
+        Type::App { .. } => "app".to_string(),
         Type::Dict(_) => "dict".to_string(),
         _ => "t".to_string(),
     }
@@ -2661,6 +2823,41 @@ fn unify_pattern(
     }
 
     match (types.get(pattern).clone(), types.get(actual).clone()) {
+        (
+            Type::App {
+                func,
+                args: pattern_args,
+            },
+            Type::Named {
+                def,
+                args: actual_args,
+            },
+        ) if pattern_args.len() == actual_args.len() => {
+            let Some(constructor) = types.type_of_def(def) else {
+                return false;
+            };
+            unify_pattern(types, func, constructor, subst)
+                && pattern_args
+                    .iter()
+                    .zip(actual_args.iter())
+                    .all(|(pattern, actual)| unify_pattern(types, *pattern, *actual, subst))
+        }
+        (
+            Type::App {
+                func: pattern_func,
+                args: pattern_args,
+            },
+            Type::App {
+                func: actual_func,
+                args: actual_args,
+            },
+        ) if pattern_args.len() == actual_args.len() => {
+            unify_pattern(types, pattern_func, actual_func, subst)
+                && pattern_args
+                    .iter()
+                    .zip(actual_args.iter())
+                    .all(|(pattern, actual)| unify_pattern(types, *pattern, *actual, subst))
+        }
         (Type::Io(p), Type::Io(a)) => unify_pattern(types, p, a, subst),
         (Type::Named { def: pd, args: pa }, Type::Named { def: ad, args: aa })
             if pd == ad && pa.len() == aa.len() =>

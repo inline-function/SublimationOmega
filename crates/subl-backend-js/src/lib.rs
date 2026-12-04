@@ -233,6 +233,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 }
             }
         }
+        ExprKind::FunRef { def, .. } => ir.symbols.get(*def).mangled.clone(),
         ExprKind::If {
             cond,
             then_branch,

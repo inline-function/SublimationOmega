@@ -42,7 +42,8 @@ M1/M2/M3/M4 进行中：函数参数、`if`、算术、`struct`/`type` 联合、
 lambda、`with/apply/run`、块内 IO 序列、`axiom`/`∵∴`、前后件与
 `$` 后件收窄、结构递归停机检查、`.settings` 模块挂载、限定名调用、
 受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
-trait 继承、set/map/axioms、JSON/IO/时间/随机根原语。
+trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参数
+与多态函数值实例化。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 
