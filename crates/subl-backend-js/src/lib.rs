@@ -215,6 +215,37 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 .join(", ");
             format!("{{ __trait: {trait_name:?}, __value: {value}, __dict: {{ {entries} }} }}")
         }
+        ExprKind::DictLit {
+            trait_def,
+            extensions,
+        } => {
+            let members = ir
+                .types
+                .trait_def(*trait_def)
+                .map(|def| def.members.clone())
+                .unwrap_or_default();
+            let entries = members
+                .iter()
+                .zip(extensions.iter())
+                .map(|(member, ext)| {
+                    format!(
+                        "{}: {}",
+                        sanitize(&member.name),
+                        ir.symbols.get(*ext).mangled
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{ {entries} }}")
+        }
+        ExprKind::DictCall { dict, method, args } => {
+            let args = args
+                .iter()
+                .map(|arg| emit_expr(ir, *arg))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+            format!("{}.{}({args})", sanitize(dict), sanitize(method))
+        }
         ExprKind::When { scrutinee, arms } => {
             let mut body = String::new();
             body.push_str(&format!("  const __v = {};\n", emit_expr(ir, *scrutinee)?));

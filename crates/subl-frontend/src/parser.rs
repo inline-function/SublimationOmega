@@ -43,12 +43,18 @@ pub struct FunSigAst {
 }
 
 pub struct FunAst {
+    pub type_params: Vec<TypeParamAst>,
     pub receiver: Option<TypeAst>,
     pub name: String,
     pub params: Vec<ParamAst>,
     pub ret: TypeAst,
     pub body: ExprAst,
     pub span: Span,
+}
+
+pub struct TypeParamAst {
+    pub name: String,
+    pub constraint: Option<String>,
 }
 
 pub struct ParamAst {
@@ -79,6 +85,7 @@ pub enum ExprKindAst {
     Var(String),
     Call {
         callee: String,
+        type_args: Vec<TypeAst>,
         args: Vec<ExprAst>,
     },
     If {
@@ -420,11 +427,6 @@ impl Parser {
             return None;
         }
 
-        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
-            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型函数");
-            self.skip_bracketed();
-        }
-
         let receiver = if self.is_receiver_ahead() {
             let ty = self.parse_type()?;
             if !self.expect(
@@ -440,10 +442,11 @@ impl Parser {
         };
 
         let (name, _, _) = self.parse_ident()?;
-        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
-            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型函数");
-            self.skip_bracketed();
-        }
+        let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.in_nesting(|parser| parser.parse_type_params())?
+        } else {
+            Vec::new()
+        };
 
         let params = self.parse_params()?;
 
@@ -473,6 +476,7 @@ impl Parser {
         Some((
             node,
             FunAst {
+                type_params,
                 receiver,
                 name,
                 params,
@@ -600,6 +604,33 @@ impl Parser {
             kind: TypeKindAst::Named(name, args),
             span: span.merge(end_span),
         })
+    }
+
+    fn parse_type_params(&mut self) -> Option<Vec<TypeParamAst>> {
+        let mut params = Vec::new();
+        if !self.at(|kind| matches!(kind, TokenKind::RBracket)) {
+            loop {
+                let (name, _, _) = self.parse_ident()?;
+                let constraint = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+                    let (trait_name, _, _) = self.parse_ident()?;
+                    Some(trait_name)
+                } else {
+                    None
+                };
+                params.push(TypeParamAst { name, constraint });
+                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+            }
+        }
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBracket),
+            "E-PARSE-EXPECTED-RBRACKET",
+            "类型参数后期望 `]`",
+        ) {
+            return None;
+        }
+        Some(params)
     }
 
     fn parse_type_args(&mut self) -> Option<Vec<TypeAst>> {
@@ -774,6 +805,11 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.pos += 1;
+                let mut type_args = Vec::new();
+                if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+                    type_args = self.in_nesting(|parser| parser.parse_type_args())?;
+                }
+
                 if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
                     let args = self.in_nesting(|parser| parser.parse_call_args())?;
                     let end = self.pos;
@@ -781,14 +817,18 @@ impl Parser {
                     let node = self.add_expr_node(start, end, SyntaxKind::CallExpr);
                     Some(ExprNode {
                         ast: ExprAst {
-                            kind: ExprKindAst::Call { callee: name, args },
+                            kind: ExprKindAst::Call {
+                                callee: name,
+                                type_args,
+                                args,
+                            },
                             span,
                         },
                         node,
                         start,
                         end,
                     })
-                } else {
+                } else if type_args.is_empty() {
                     let end = self.pos;
                     let node = self.add_expr_node(start, end, SyntaxKind::Expr);
                     Some(ExprNode {
@@ -800,6 +840,9 @@ impl Parser {
                         start,
                         end,
                     })
+                } else {
+                    self.error("E-PARSE-EXPECTED-CALL", "类型实参后需要调用");
+                    None
                 }
             }
             TokenKind::If => self.parse_if(),

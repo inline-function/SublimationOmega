@@ -1,0 +1,13 @@
+trait Show {
+    fun show(): Str
+}
+
+struct User(name: Str)
+
+fun User.show(): Str = self.name
+
+fun render[T: Show](x: T): Str = x.show()
+
+fun twice[T: Show](x: T): Str = render(x)
+
+fun main(): IO[Null] = print(twice(User("小明")))

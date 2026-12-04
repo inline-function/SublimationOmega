@@ -4,7 +4,7 @@ use subl_ir::{
     Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FileId,
     FunDef, FunKind, Header, Hir, IrFile, MethodResolution, Modules, Param, Pattern, Prim, Proofs,
     Resolutions, Scopes, Sources, StructDef, SymbolKind, SymbolTable, Syntax, TraitDef,
-    TraitMember, Type, TypeId, TypeTable,
+    TraitMember, Type, TypeId, TypeParamDef, TypeTable,
 };
 
 use crate::parser::{
@@ -17,6 +17,21 @@ struct FunSig {
     id: DefId,
     params: Vec<TypeId>,
     ret: TypeId,
+    type_params: Vec<TypeParamDef>,
+    dict_params: Vec<DictParamInfo>,
+}
+
+#[derive(Clone)]
+struct DictParamInfo {
+    name: String,
+    trait_id: DefId,
+    type_param: u32,
+}
+
+#[derive(Clone)]
+struct ConstraintInfo {
+    trait_id: DefId,
+    dict_name: String,
 }
 
 #[derive(Clone)]
@@ -221,14 +236,27 @@ pub fn lower(
     let mut pending_exts: Vec<(usize, ExtSig)> = Vec::new();
 
     for (index, fun) in ast.funs.iter().enumerate() {
+        let mut params_map: BTreeMap<String, u32> = BTreeMap::new();
+        for (param_index, type_param) in fun.type_params.iter().enumerate() {
+            params_map.insert(type_param.name.clone(), param_index as u32);
+        }
+
         let params: Vec<TypeId> = fun
             .params
             .iter()
-            .map(|param| resolve_type(&mut types, &type_names, &param.ty, &mut diags))
+            .map(|param| {
+                resolve_type_in(&mut types, &type_names, &params_map, &param.ty, &mut diags)
+            })
             .collect();
-        let ret = resolve_type(&mut types, &type_names, &fun.ret, &mut diags);
+        let ret = resolve_type_in(&mut types, &type_names, &params_map, &fun.ret, &mut diags);
 
         if let Some(receiver_ast) = &fun.receiver {
+            if !fun.type_params.is_empty() {
+                diags.push(
+                    Diagnostic::error("E-GENERIC-EXT-UNSUPPORTED", "暂不支持带类型参数的扩展函数")
+                        .with_span(fun.span),
+                );
+            }
             let receiver = resolve_type(&mut types, &type_names, receiver_ast, &mut diags);
             let label = type_label(&types, &symbols, receiver);
             let base = format!(
@@ -260,8 +288,65 @@ pub fn lower(
                 );
                 continue;
             }
+
+            let mut type_params = Vec::new();
+            let mut dict_params = Vec::new();
+            for (param_index, type_param) in fun.type_params.iter().enumerate() {
+                let constraint = match &type_param.constraint {
+                    Some(name) => match type_names.get(name).copied() {
+                        Some(ty) => match types.trait_of_type(ty) {
+                            Some(def) => Some(def.id),
+                            None => {
+                                diags.push(
+                                    Diagnostic::error(
+                                        "E-TRAIT-UNKNOWN",
+                                        format!("类型参数约束 `{name}` 不是 trait"),
+                                    )
+                                    .with_span(fun.span),
+                                );
+                                None
+                            }
+                        },
+                        None => {
+                            diags.push(
+                                Diagnostic::error(
+                                    "E-TRAIT-UNKNOWN",
+                                    format!("未知 trait `{name}`"),
+                                )
+                                .with_span(fun.span),
+                            );
+                            None
+                        }
+                    },
+                    None => None,
+                };
+
+                type_params.push(TypeParamDef {
+                    name: type_param.name.clone(),
+                    constraint,
+                });
+
+                if let Some(trait_id) = constraint {
+                    let trait_name = symbols.get(trait_id).mangled.clone();
+                    dict_params.push(DictParamInfo {
+                        name: format!("dict_{}_{}", trait_name, type_param.name),
+                        trait_id,
+                        type_param: param_index as u32,
+                    });
+                }
+            }
+
             let id = symbols.add(&fun.name, mangle(&fun.name), SymbolKind::Fun, fun.span);
-            sigs.insert(fun.name.clone(), FunSig { id, params, ret });
+            sigs.insert(
+                fun.name.clone(),
+                FunSig {
+                    id,
+                    params,
+                    ret,
+                    type_params,
+                    dict_params,
+                },
+            );
         }
     }
 
@@ -285,6 +370,8 @@ pub fn lower(
             null_ty,
             io_null,
             locals: BTreeMap::new(),
+            type_constraints: BTreeMap::new(),
+            type_params_map: BTreeMap::new(),
         };
 
         for fun in &ast.funs {
@@ -334,13 +421,33 @@ fn resolve_type(
     ast: &TypeAst,
     diags: &mut Vec<Diagnostic>,
 ) -> TypeId {
+    resolve_type_in(types, type_names, &BTreeMap::new(), ast, diags)
+}
+
+fn resolve_type_in(
+    types: &mut TypeTable,
+    type_names: &BTreeMap<String, TypeId>,
+    params: &BTreeMap<String, u32>,
+    ast: &TypeAst,
+    diags: &mut Vec<Diagnostic>,
+) -> TypeId {
     match &ast.kind {
         TypeKindAst::Prim(prim) => types.prim(*prim),
         TypeKindAst::Io(inner) => {
-            let inner = resolve_type(types, type_names, inner, diags);
+            let inner = resolve_type_in(types, type_names, params, inner, diags);
             types.io(inner)
         }
         TypeKindAst::Named(name, args) => {
+            if let Some(index) = params.get(name) {
+                if !args.is_empty() {
+                    diags.push(
+                        Diagnostic::error("E-GENERICS-UNSUPPORTED", "类型参数不能带类型实参")
+                            .with_span(ast.span),
+                    );
+                }
+                return types.intern(Type::Param(*index));
+            }
+
             if !args.is_empty() {
                 diags.push(
                     Diagnostic::error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型类型实参")
@@ -378,11 +485,24 @@ struct Lowerer<'a> {
     null_ty: TypeId,
     io_null: TypeId,
     locals: BTreeMap<String, TypeId>,
+    type_constraints: BTreeMap<u32, ConstraintInfo>,
+    type_params_map: BTreeMap<String, u32>,
 }
 
 impl<'a> Lowerer<'a> {
     fn lower_function(&mut self, fun: &FunAst, sig: &FunSig) {
-        let params: Vec<Param> = fun
+        let saved_locals = self.locals.clone();
+        let saved_constraints = std::mem::take(&mut self.type_constraints);
+        let saved_map = std::mem::replace(
+            &mut self.type_params_map,
+            sig.type_params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| (param.name.clone(), index as u32))
+                .collect(),
+        );
+
+        let regular: Vec<Param> = fun
             .params
             .iter()
             .zip(sig.params.iter())
@@ -392,11 +512,26 @@ impl<'a> Lowerer<'a> {
             })
             .collect();
 
-        let saved = self.locals.clone();
-        self.locals = params
+        self.locals = regular
             .iter()
             .map(|param| (param.name.clone(), param.ty))
             .collect();
+
+        let mut params = regular;
+        for dict in &sig.dict_params {
+            let ty = self.types.intern(Type::Dict(dict.trait_id));
+            params.push(Param {
+                name: dict.name.clone(),
+                ty,
+            });
+            self.type_constraints.insert(
+                dict.type_param,
+                ConstraintInfo {
+                    trait_id: dict.trait_id,
+                    dict_name: dict.name.clone(),
+                },
+            );
+        }
 
         let body = self.expr(&fun.body);
         let body_ty = self.type_of(body);
@@ -415,13 +550,18 @@ impl<'a> Lowerer<'a> {
             body,
             span: fun.span,
             kind,
+            type_params: sig.type_params.clone(),
         }));
 
-        self.locals = saved;
+        self.locals = saved_locals;
+        self.type_constraints = saved_constraints;
+        self.type_params_map = saved_map;
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
         let saved = self.locals.clone();
+        let saved_constraints = std::mem::take(&mut self.type_constraints);
+        let saved_map = std::mem::take(&mut self.type_params_map);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
         for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
@@ -459,9 +599,12 @@ impl<'a> Lowerer<'a> {
             body,
             span: fun.span,
             kind: FunKind::Normal,
+            type_params: Vec::new(),
         }));
 
         self.locals = saved;
+        self.type_constraints = saved_constraints;
+        self.type_params_map = saved_map;
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
@@ -512,7 +655,11 @@ impl<'a> Lowerer<'a> {
                     .add_expr(ExprKind::Bool(*value), self.bool_ty, ast.span)
             }
             ExprKindAst::Var(name) => self.lower_var_expr(name, ast.span),
-            ExprKindAst::Call { callee, args } => self.lower_call(callee, args, ast.span),
+            ExprKindAst::Call {
+                callee,
+                type_args,
+                args,
+            } => self.lower_call(callee, type_args, args, ast.span),
             ExprKindAst::If {
                 cond,
                 then_branch,
@@ -563,18 +710,43 @@ impl<'a> Lowerer<'a> {
             .add_expr(ExprKind::Var(name.to_string()), null, span)
     }
 
-    fn lower_call(&mut self, callee: &str, args: &[ExprAst], span: subl_ir::Span) -> ExprId {
+    fn lower_call(
+        &mut self,
+        callee: &str,
+        type_args: &[TypeAst],
+        args: &[ExprAst],
+        span: subl_ir::Span,
+    ) -> ExprId {
         let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
 
         if let Some(sig) = self.sigs.get(callee).cloned() {
-            self.coerce_args(&mut arg_ids, &sig.params, span);
+            let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+            let params: Vec<TypeId> = sig
+                .params
+                .iter()
+                .map(|ty| self.substitute(*ty, &subst))
+                .collect();
+            let ret = self.substitute(sig.ret, &subst);
+            self.coerce_args(&mut arg_ids, &params, span);
+
+            for dict in &sig.dict_params {
+                let arg = self.build_dict_arg(dict, &subst, span);
+                arg_ids.push(arg);
+            }
+
             return self.hir.add_expr(
                 ExprKind::Call {
                     callee: Callee::Def(sig.id),
                     args: arg_ids,
                 },
-                sig.ret,
+                ret,
                 span,
+            );
+        }
+
+        if !type_args.is_empty() {
+            self.diags.push(
+                Diagnostic::error("E-GENERICS-UNSUPPORTED", "该调用不接受类型实参").with_span(span),
             );
         }
 
@@ -614,6 +786,151 @@ impl<'a> Lowerer<'a> {
             self.io_null,
             span,
         )
+    }
+
+    fn build_substitution(
+        &mut self,
+        sig: &FunSig,
+        type_args: &[TypeAst],
+        args: &[ExprId],
+        span: subl_ir::Span,
+    ) -> BTreeMap<u32, TypeId> {
+        let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+
+        if !type_args.is_empty() {
+            if type_args.len() != sig.type_params.len() {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-ARITY",
+                        format!(
+                            "`{}` 期望 {} 个类型实参，实际 {} 个",
+                            sig.id.0,
+                            sig.type_params.len(),
+                            type_args.len()
+                        ),
+                    )
+                    .with_span(span),
+                );
+            }
+            for (index, ast) in type_args.iter().enumerate() {
+                let ty = resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.type_params_map,
+                    ast,
+                    self.diags,
+                );
+                subst.insert(index as u32, ty);
+            }
+        } else {
+            for (param_ty, arg) in sig.params.iter().zip(args.iter()) {
+                let actual = self.type_of(*arg);
+                unify_pattern(self.types, *param_ty, actual, &mut subst);
+            }
+        }
+
+        for index in 0..sig.type_params.len() {
+            if !subst.contains_key(&(index as u32)) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-CANNOT-INFER",
+                        format!("无法推断类型参数 `{}`", sig.type_params[index].name),
+                    )
+                    .with_span(span),
+                );
+            }
+        }
+
+        subst
+    }
+
+    fn substitute(&mut self, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
+        match self.types.get(ty).clone() {
+            Type::Param(index) => subst.get(&index).copied().unwrap_or(ty),
+            Type::Io(inner) => {
+                let inner = self.substitute(inner, subst);
+                self.types.io(inner)
+            }
+            Type::Named { def, args } => {
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.substitute(arg, subst))
+                    .collect();
+                self.types.intern(Type::Named { def, args })
+            }
+            Type::Fun { params, ret } => {
+                let params = params
+                    .into_iter()
+                    .map(|param| self.substitute(param, subst))
+                    .collect();
+                let ret = self.substitute(ret, subst);
+                self.types.intern(Type::Fun { params, ret })
+            }
+            Type::Union(members) => {
+                let members = members
+                    .into_iter()
+                    .map(|member| self.substitute(member, subst))
+                    .collect();
+                self.types.intern(Type::Union(members))
+            }
+            Type::Prim(_) | Type::Dict(_) => ty,
+        }
+    }
+
+    fn build_dict_arg(
+        &mut self,
+        dict: &DictParamInfo,
+        subst: &BTreeMap<u32, TypeId>,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let Some(concrete) = subst.get(&dict.type_param).copied() else {
+            self.diags.push(
+                Diagnostic::error("E-CANNOT-INFER", "无法推断受约束的类型参数").with_span(span),
+            );
+            return self.error_expr(span);
+        };
+
+        let dict_ty = self.types.intern(Type::Dict(dict.trait_id));
+
+        if let Type::Param(index) = self.types.get(concrete).clone() {
+            if let Some(constraint) = self.type_constraints.get(&index).cloned() {
+                if constraint.trait_id == dict.trait_id {
+                    return self
+                        .hir
+                        .add_expr(ExprKind::Var(constraint.dict_name), dict_ty, span);
+                }
+            }
+            self.diags.push(
+                Diagnostic::error("E-TRAIT-NOT-SATISFIED", "类型参数缺少所需的 trait 约束")
+                    .with_span(span),
+            );
+            return self.error_expr(span);
+        }
+
+        let Some(trait_def) = self.types.trait_def(dict.trait_id).cloned() else {
+            return self.error_expr(span);
+        };
+
+        match self.trait_extensions(concrete, &trait_def, span) {
+            Some(extensions) => self.hir.add_expr(
+                ExprKind::DictLit {
+                    trait_def: dict.trait_id,
+                    extensions,
+                },
+                dict_ty,
+                span,
+            ),
+            None => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-TRAIT-NOT-SATISFIED",
+                        format!("当前作用域内类型不满足 trait `{}`", trait_def.name),
+                    )
+                    .with_span(span),
+                );
+                self.error_expr(span)
+            }
+        }
     }
 
     fn lower_if(
@@ -734,6 +1051,46 @@ impl<'a> Lowerer<'a> {
         let receiver_id = self.expr(receiver);
         let receiver_ty = self.type_of(receiver_id);
         let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+
+        if let Type::Param(index) = self.types.get(receiver_ty).clone() {
+            let Some(constraint) = self.type_constraints.get(&index).cloned() else {
+                self.diags.push(
+                    Diagnostic::error("E-TRAIT-NOT-SATISFIED", "类型参数没有可用的 trait 约束")
+                        .with_span(span),
+                );
+                return self.error_expr(span);
+            };
+            let Some(trait_def) = self.types.trait_def(constraint.trait_id).cloned() else {
+                return self.error_expr(span);
+            };
+            let Some(member) = trait_def
+                .members
+                .iter()
+                .find(|member| member.name == method)
+                .cloned()
+            else {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-UNKNOWN-METHOD",
+                        format!("trait `{}` 没有成员 `{method}`", trait_def.name),
+                    )
+                    .with_span(span),
+                );
+                return self.error_expr(span);
+            };
+            self.coerce_args(&mut arg_ids, &member.params, span);
+            let mut call_args = vec![receiver_id];
+            call_args.extend(arg_ids);
+            return self.hir.add_expr(
+                ExprKind::DictCall {
+                    dict: constraint.dict_name,
+                    method: method.to_string(),
+                    args: call_args,
+                },
+                member.ret,
+                span,
+            );
+        }
 
         if let Some(trait_def) = self.types.trait_of_type(receiver_ty).cloned() {
             let Some(member) = trait_def
@@ -876,6 +1233,12 @@ impl<'a> Lowerer<'a> {
             return value;
         }
 
+        if matches!(self.types.get(expected), Type::Param(_)) {
+            self.diags
+                .push(Diagnostic::error("E-TYPE-MISMATCH", "类型参数不匹配").with_span(span));
+            return value;
+        }
+
         if let Some(trait_def) = self.types.trait_of_type(expected).cloned() {
             if let Some(actual_trait) = self.types.trait_of_type(actual) {
                 if actual_trait.id == trait_def.id {
@@ -939,7 +1302,13 @@ impl<'a> Lowerer<'a> {
 
         let (value, ty) = match &decl.ty {
             Some(annotation) => {
-                let expected = resolve_type(self.types, self.type_names, annotation, self.diags);
+                let expected = resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.type_params_map,
+                    annotation,
+                    self.diags,
+                );
                 let value = self.coerce(value, value_ty, expected, decl.span);
                 (value, expected)
             }
@@ -1271,6 +1640,8 @@ fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
         Type::Prim(prim) => prim.name().to_string(),
         Type::Named { def, .. } => symbols.get(*def).name.clone(),
         Type::Io(inner) => format!("IO[{}]", type_label(types, symbols, *inner)),
+        Type::Param(index) => format!("T{index}"),
+        Type::Dict(def) => format!("Dict[{}]", symbols.get(*def).name),
         _ => "?".to_string(),
     }
 }
@@ -1280,6 +1651,8 @@ fn type_mangle(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
         Type::Prim(prim) => prim.name().to_string(),
         Type::Named { def, .. } => symbols.get(*def).mangled.clone(),
         Type::Io(_) => "io".to_string(),
+        Type::Param(index) => format!("t{index}"),
+        Type::Dict(_) => "dict".to_string(),
         _ => "t".to_string(),
     }
 }
@@ -1339,6 +1712,58 @@ fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
             | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
             | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat))
     )
+}
+
+fn unify_pattern(
+    types: &TypeTable,
+    pattern: TypeId,
+    actual: TypeId,
+    subst: &mut BTreeMap<u32, TypeId>,
+) -> bool {
+    if let Type::Param(index) = types.get(pattern).clone() {
+        if let Some(bound) = subst.get(&index) {
+            return *bound == actual;
+        }
+        subst.insert(index, actual);
+        return true;
+    }
+
+    if pattern == actual {
+        return true;
+    }
+
+    match (types.get(pattern).clone(), types.get(actual).clone()) {
+        (Type::Io(p), Type::Io(a)) => unify_pattern(types, p, a, subst),
+        (Type::Named { def: pd, args: pa }, Type::Named { def: ad, args: aa })
+            if pd == ad && pa.len() == aa.len() =>
+        {
+            pa.iter()
+                .zip(aa.iter())
+                .all(|(p, a)| unify_pattern(types, *p, *a, subst))
+        }
+        (
+            Type::Fun {
+                params: pp,
+                ret: pr,
+            },
+            Type::Fun {
+                params: ap,
+                ret: ar,
+            },
+        ) if pp.len() == ap.len() => {
+            pp.iter()
+                .zip(ap.iter())
+                .all(|(p, a)| unify_pattern(types, *p, *a, subst))
+                && unify_pattern(types, pr, ar, subst)
+        }
+        (Type::Union(pm), Type::Union(am)) if pm.len() == am.len() => pm
+            .iter()
+            .zip(am.iter())
+            .all(|(p, a)| unify_pattern(types, *p, *a, subst)),
+        (Type::Prim(p), Type::Prim(a)) => p == a,
+        (Type::Dict(p), Type::Dict(a)) => p == a,
+        _ => is_subtype(types, actual, pattern),
+    }
 }
 
 fn unify(types: &TypeTable, a: TypeId, b: TypeId) -> Option<TypeId> {

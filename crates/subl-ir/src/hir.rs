@@ -43,6 +43,13 @@ pub struct FunDef {
     pub body: ExprId,
     pub span: Span,
     pub kind: FunKind,
+    pub type_params: Vec<TypeParamDef>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TypeParamDef {
+    pub name: String,
+    pub constraint: Option<DefId>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -96,6 +103,15 @@ pub enum ExprKind {
         value: ExprId,
         trait_def: DefId,
         extensions: Vec<DefId>,
+    },
+    DictLit {
+        trait_def: DefId,
+        extensions: Vec<DefId>,
+    },
+    DictCall {
+        dict: String,
+        method: String,
+        args: Vec<ExprId>,
     },
     When {
         scrutinee: ExprId,

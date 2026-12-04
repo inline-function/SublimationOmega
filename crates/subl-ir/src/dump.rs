@@ -109,9 +109,37 @@ pub fn dump(ir: &IrFile) -> String {
         match def {
             Def::Fun(fun) => {
                 let ret = type_name(&ir.types, &ir.symbols, fun.ret);
+                let params = fun
+                    .params
+                    .iter()
+                    .map(|param| {
+                        format!(
+                            "{}: {}",
+                            param.name,
+                            type_name(&ir.types, &ir.symbols, param.ty)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let type_params = if fun.type_params.is_empty() {
+                    String::new()
+                } else {
+                    let names = fun
+                        .type_params
+                        .iter()
+                        .map(|param| match param.constraint {
+                            Some(def) => {
+                                format!("{}: {}", param.name, ir.symbols.get(def).name)
+                            }
+                            None => param.name.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("[{names}]")
+                };
                 writeln!(
                     out,
-                    "  [{index}] fun {} ({:?}) : {ret} @ {}",
+                    "  [{index}] fun {}{type_params}({params}) ({:?}) : {ret} @ {}",
                     fun.name,
                     fun.kind,
                     fmt_span(fun.span)
@@ -235,6 +263,28 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             .unwrap();
             dump_expr(ir, *value, indent + 2, out);
         }
+        ExprKind::DictLit {
+            trait_def,
+            extensions,
+        } => {
+            let extensions = extensions
+                .iter()
+                .map(|def| ir.symbols.get(*def).name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                out,
+                "{pad}dict {} [{extensions}] : {ty}",
+                ir.symbols.get(*trait_def).name
+            )
+            .unwrap();
+        }
+        ExprKind::DictCall { dict, method, args } => {
+            writeln!(out, "{pad}dict-call {dict}.{method} : {ty}").unwrap();
+            for arg in args {
+                dump_expr(ir, *arg, indent + 2, out);
+            }
+        }
         ExprKind::When { scrutinee, arms } => {
             writeln!(out, "{pad}when : {ty}").unwrap();
             dump_expr(ir, *scrutinee, indent + 2, out);
@@ -340,6 +390,11 @@ fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut St
         }
         Type::Param(index) => {
             let _ = write!(out, "T{index}");
+        }
+        Type::Dict(def) => {
+            out.push_str("Dict[");
+            out.push_str(&symbols.get(*def).name);
+            out.push(']');
         }
     }
 }

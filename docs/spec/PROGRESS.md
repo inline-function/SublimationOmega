@@ -36,6 +36,7 @@
 - [x] `when` / `is` 模式匹配 + 穷尽性检查
 - [x] `var` 与多语句块（换行 / `;` 分隔）
 - [x] 扩展函数 `fun T.m()` 与 `trait` 声明
+- [x] 泛型函数与约束 `[T: Show]`
 - [ ] 剩余：lambda、`with/apply/run`、trait 继承
 - [ ] 错误恢复
 
@@ -46,6 +47,8 @@
 - [x] 基础类型检查：`Nat`/`Str`/`Bool`/`Null`、`if`、算术/比较、函数调用、struct/union
 - [x] 基础子类型：数值放宽 + 联合成员
 - [x] trait 上转与 witness 构造（作用域内扩展 → `__dict`）
+- [x] 类型参数、简单推断与替换
+- [x] 约束字典构造与向被调函数转发
 - [ ] 联合归一化
 - [ ] 变构
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -63,6 +66,7 @@
 - [x] witness 与字典传递（trait 值携带 `__dict`）
 - [x] 局部扩展函数
 - [x] 歧义诊断 `E-AMBIGUOUS-EXTENSION`
+- [x] 泛型约束字典传递 `[T: Show]`
 - [ ] 多 witness 与首个匹配
 - [ ] 隐式上转
 - [ ] `@root` 信任边界

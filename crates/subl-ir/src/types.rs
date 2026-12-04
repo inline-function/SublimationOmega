@@ -28,11 +28,19 @@ impl Prim {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Type {
     Prim(Prim),
-    Named { def: DefId, args: Vec<TypeId> },
+    Named {
+        def: DefId,
+        args: Vec<TypeId>,
+    },
     Union(Vec<TypeId>),
-    Fun { params: Vec<TypeId>, ret: TypeId },
+    Fun {
+        params: Vec<TypeId>,
+        ret: TypeId,
+    },
     Io(TypeId),
     Param(u32),
+    /// Hidden dictionary parameter for a constrained type parameter.
+    Dict(DefId),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

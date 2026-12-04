@@ -21,7 +21,7 @@ pub use error::IrError;
 pub use header::Header;
 pub use hir::{
     Arm, BinOp, Binding, Callee, Def, Expr, ExprKind, FunDef, FunKind, Hir, MethodResolution,
-    Param, Pattern,
+    Param, Pattern, TypeParamDef,
 };
 pub use ids::*;
 pub use modules::{Module, Modules, Mount};

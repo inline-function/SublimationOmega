@@ -1,0 +1,12 @@
+trait Show {
+    fun show(): Str
+}
+
+struct Dog(name: Str)
+
+fun render[T: Show](x: T): Str = x.show()
+
+fun main(): IO[Null] {
+    var s = render(Dog("dog"))
+    print("x")
+}
