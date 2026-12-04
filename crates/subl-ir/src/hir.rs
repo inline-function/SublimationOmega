@@ -232,6 +232,8 @@ pub enum Pattern {
     LitNat(u64),
     LitStr(String),
     LitBool(bool),
+    /// `is T` — runtime type test without field bindings.
+    IsType(TypeId),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

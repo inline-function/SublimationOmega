@@ -1586,6 +1586,23 @@ impl<'a> Lowerer<'a> {
         scoped_get(self.structs, &self.current_module, name).cloned()
     }
 
+    fn resolve_value_type_name(&self, name: &str) -> Option<TypeId> {
+        match name {
+            "Nat" => Some(self.nat_ty),
+            "Int" => self
+                .types
+                .types
+                .iter()
+                .position(|ty| matches!(ty, Type::Prim(Prim::Int)))
+                .map(|index| TypeId(index as u32)),
+            "Rat" => Some(self.rat_ty),
+            "Str" => Some(self.str_ty),
+            "Bool" => Some(self.bool_ty),
+            "Null" => Some(self.null_ty),
+            _ => lookup_type(self.type_names, &self.current_module, name),
+        }
+    }
+
     fn resolve_sig(&self, name: &str) -> Option<FunSig> {
         if !self.current_module.is_empty() {
             let local = format!("{}.{}", self.current_module, name);
@@ -4159,7 +4176,7 @@ impl<'a> Lowerer<'a> {
                 },
                 span,
             }),
-            PatternAst::Name(name) | PatternAst::Is { name, .. } => {
+            PatternAst::Name(name) => {
                 let info = self.resolve_struct(name)?;
                 let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
                 Some(Prop {
@@ -4167,7 +4184,43 @@ impl<'a> Lowerer<'a> {
                     span,
                 })
             }
+            PatternAst::Is { name, .. } => {
+                if let Some(info) = self.resolve_struct(name) {
+                    let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
+                    Some(Prop {
+                        kind: PropKind::TypeOf { term, ty },
+                        span,
+                    })
+                } else {
+                    let ty = self.resolve_value_type_name(name)?;
+                    Some(Prop {
+                        kind: PropKind::TypeOf { term, ty },
+                        span,
+                    })
+                }
+            }
             _ => None,
+        }
+    }
+
+    fn join_branch_types(&mut self, types: &[TypeId]) -> TypeId {
+        let mut members: Vec<TypeId> = Vec::new();
+        for ty in types {
+            if members
+                .iter()
+                .any(|member| is_subtype(self.types, *ty, *member))
+            {
+                continue;
+            }
+            members.retain(|member| !is_subtype(self.types, *member, *ty));
+            if !members.contains(ty) {
+                members.push(*ty);
+            }
+        }
+        match members.as_slice() {
+            [] => self.null_ty,
+            [single] => *single,
+            _ => self.types.intern(Type::Union(members)),
         }
     }
 
@@ -4253,43 +4306,7 @@ impl<'a> Lowerer<'a> {
 
             result_ty = Some(match result_ty {
                 None => body_ty,
-                Some(previous) => {
-                    if let Some(expected_ty) = expected {
-                        if is_subtype(self.types, previous, expected_ty)
-                            && is_subtype(self.types, body_ty, expected_ty)
-                        {
-                            expected_ty
-                        } else {
-                            match unify(self.types, previous, body_ty) {
-                                Some(ty) => ty,
-                                None => {
-                                    self.diags.push(
-                                        Diagnostic::error(
-                                            "E-TYPE-MISMATCH",
-                                            "`when` 分支的返回类型不一致",
-                                        )
-                                        .with_span(arm.span),
-                                    );
-                                    previous
-                                }
-                            }
-                        }
-                    } else {
-                        match unify(self.types, previous, body_ty) {
-                            Some(ty) => ty,
-                            None => {
-                                self.diags.push(
-                                    Diagnostic::error(
-                                        "E-TYPE-MISMATCH",
-                                        "`when` 分支的返回类型不一致",
-                                    )
-                                    .with_span(arm.span),
-                                );
-                                previous
-                            }
-                        }
-                    }
-                }
+                Some(previous) => unify(self.types, previous, body_ty).unwrap_or(previous),
             });
 
             self.locals = saved;
@@ -4311,8 +4328,9 @@ impl<'a> Lowerer<'a> {
         }
 
         self.facts = outer_facts.clone();
+        let mut exhaustive = has_wild;
         if !has_wild {
-            let exhaustive = match &union_members {
+            exhaustive = match &union_members {
                 Some(members) => members.iter().all(|member| covered.contains(member)),
                 None => scrutinee_struct
                     .map(|def| covered.contains(&def))
@@ -4337,7 +4355,22 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let ty = result_ty.unwrap_or(self.null_ty);
+        let ty = if let Some(expected_ty) = expected {
+            if body_types
+                .iter()
+                .all(|body_ty| is_subtype(self.types, *body_ty, expected_ty))
+            {
+                expected_ty
+            } else if exhaustive {
+                self.join_branch_types(&body_types)
+            } else {
+                result_ty.unwrap_or(self.null_ty)
+            }
+        } else if exhaustive {
+            self.join_branch_types(&body_types)
+        } else {
+            result_ty.unwrap_or(self.null_ty)
+        };
         self.hir.add_expr(
             ExprKind::When {
                 scrutinee: scrutinee_id,
@@ -4383,6 +4416,11 @@ impl<'a> Lowerer<'a> {
             }
             PatternAst::Is { name, bindings } => {
                 let Some(info) = self.resolve_struct(name) else {
+                    if bindings.is_empty() {
+                        if let Some(ty) = self.resolve_value_type_name(name) {
+                            return Pattern::IsType(ty);
+                        }
+                    }
                     self.diags.push(
                         Diagnostic::error("E-TYPE-UNKNOWN", format!("未知构造子 `{name}`"))
                             .with_span(span),

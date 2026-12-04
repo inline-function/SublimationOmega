@@ -1,0 +1,12 @@
+struct A(value: Nat)
+struct B(text: Str)
+
+fun make(flag: Bool): Nat {
+    var item = when(flag) {
+        True -> A(1)
+        else -> B("x")
+    }
+    0
+}
+
+fun main(): IO[Null] = print(toStr(make(True)))

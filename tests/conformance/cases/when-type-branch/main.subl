@@ -1,0 +1,12 @@
+fun kind(x: Int): Str = when(x) {
+    is Nat :> {
+        ∴ x : Nat
+        "nat"
+    }
+    else -> "nonnat"
+}
+
+fun main(): IO[Null] {
+    print(kind(3))
+    print(kind(0 - 1))
+}

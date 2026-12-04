@@ -1,0 +1,9 @@
+fun bad(x: Nat): Str = when(x) {
+    is Nat :> {
+        ∴ x : Str
+        "x"
+    }
+    else -> "y"
+}
+
+fun main(): IO[Null] = print("x")

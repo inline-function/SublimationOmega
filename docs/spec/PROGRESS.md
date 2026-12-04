@@ -38,6 +38,8 @@
 - [x] 顺序分支否定：后分支继承前分支命题的否定
 - [x] 穷尽 `when` 注入分支析取事实
 - [x] `↔` 语法与双向蕴含证明
+- [x] `is T` 类型分支与运行时类型测试
+- [x] 穷尽 `when` 返回分支类型归一化联合
 - [x] 通配模式绑定 `_`（`is P(x, _, _)`）
 - [x] 模式重复绑定诊断 `E-DUPLICATE-PATTERN-BINDING`
 - [x] lambda 重复参数诊断 `E-DUPLICATE-BINDING`

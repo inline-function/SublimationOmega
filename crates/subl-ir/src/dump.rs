@@ -549,7 +549,7 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                 writeln!(
                     out,
                     "{pad}  case {}:",
-                    pattern_name(&arm.pattern, &ir.symbols)
+                    pattern_name(&arm.pattern, &ir.symbols, &ir.types)
                 )
                 .unwrap();
                 if let Some(guard) = arm.guard {
@@ -674,7 +674,7 @@ pub fn term_text(term: &Term) -> String {
     }
 }
 
-fn pattern_name(pattern: &Pattern, symbols: &SymbolTable) -> String {
+fn pattern_name(pattern: &Pattern, symbols: &SymbolTable, types: &TypeTable) -> String {
     match pattern {
         Pattern::Wild => "else".to_string(),
         Pattern::Bind(name) => name.clone(),
@@ -690,6 +690,7 @@ fn pattern_name(pattern: &Pattern, symbols: &SymbolTable) -> String {
         Pattern::LitNat(value) => value.to_string(),
         Pattern::LitStr(value) => format!("{value:?}"),
         Pattern::LitBool(value) => value.to_string(),
+        Pattern::IsType(ty) => format!("is {}", type_name(types, symbols, *ty)),
     }
 }
 

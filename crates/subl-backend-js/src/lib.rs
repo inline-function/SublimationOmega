@@ -3,8 +3,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use subl_ir::{
-    BinOp, Callee, Def, DefId, ExprId, ExprKind, FunKind, IrFile, MethodResolution, Pattern,
-    StructDef, TraitMember,
+    BinOp, Callee, Def, DefId, ExprId, ExprKind, FunKind, IrFile, MethodResolution, Pattern, Prim,
+    StructDef, TraitMember, Type, TypeId,
 };
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
@@ -1739,11 +1739,48 @@ fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
             format!("__v.__tag === {tag:?}")
         }
         Pattern::LitNat(value) => format!("__v === BigInt({value})"),
+        Pattern::IsType(ty) => type_test(ir, *ty),
         Pattern::LitStr(value) => match serde_json::to_string(value) {
             Ok(value) => format!("__v === {value}"),
             Err(_) => "false".to_string(),
         },
         Pattern::LitBool(value) => format!("__v === {value}"),
+    }
+}
+
+fn type_test(ir: &IrFile, ty: TypeId) -> String {
+    match ir.types.get(ty) {
+        Type::Prim(Prim::Nat) => "(typeof __v === \"bigint\" && __v >= 0n)".to_string(),
+        Type::Prim(Prim::Int) => "(typeof __v === \"bigint\")".to_string(),
+        Type::Prim(Prim::Rat) => {
+            "(typeof __v === \"bigint\" || (__v !== null && typeof __v === \"object\" && __v.__rat === true))".to_string()
+        }
+        Type::Prim(Prim::Str) => "(typeof __v === \"string\")".to_string(),
+        Type::Prim(Prim::Bool) => "(typeof __v === \"boolean\")".to_string(),
+        Type::Prim(Prim::Null) => "(__v === null)".to_string(),
+        Type::Named { def, .. } => {
+            if let Some(union) = ir.types.union_def(*def) {
+                union
+                    .members
+                    .iter()
+                    .map(|member| type_test(ir, *member))
+                    .collect::<Vec<_>>()
+                    .join(" || ")
+            } else {
+                let tag = &ir.symbols.get(*def).mangled;
+                format!("(__v !== null && __v.__tag === {tag:?})")
+            }
+        }
+        Type::Union(members) => members
+            .iter()
+            .map(|member| type_test(ir, *member))
+            .collect::<Vec<_>>()
+            .join(" || "),
+        Type::Io(_) | Type::Fun { .. } => {
+            "(typeof __v === \"function\" || (__v !== null && typeof __v === \"object\" && typeof __v.run === \"function\"))"
+                .to_string()
+        }
+        _ => "true".to_string(),
     }
 }
 
