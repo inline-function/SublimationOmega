@@ -19,7 +19,7 @@ pub use container::{ContainerMeta, FORMAT_VERSION, MAGIC};
 pub use diag::{Diagnostic, Severity};
 pub use error::IrError;
 pub use header::Header;
-pub use hir::{Callee, Def, Expr, ExprKind, FunDef, FunKind, Hir, Param};
+pub use hir::{BinOp, Callee, Def, Expr, ExprKind, FunDef, FunKind, Hir, Param};
 pub use ids::*;
 pub use modules::{Module, Modules, Mount};
 pub use proof::{Fact, Obligation, Proofs};

@@ -68,11 +68,37 @@ pub enum ExprKind {
         callee: Callee,
         args: Vec<ExprId>,
     },
+    If {
+        cond: ExprId,
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+    },
+    BinOp {
+        op: BinOp,
+        lhs: ExprId,
+        rhs: ExprId,
+    },
     Block {
         stmts: Vec<ExprId>,
         value: Option<ExprId>,
     },
     Var(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

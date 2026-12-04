@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use subl_ir::{Callee, Def, ExprId, ExprKind, IrFile};
+use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile};
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
 /// an action is pure and the host decides when to run it.
@@ -80,6 +80,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             match callee {
                 Callee::Builtin(name) => match name.as_str() {
                     "print" => format!("__io.print({args})"),
+                    "toStr" => format!("String({args})"),
                     other => bail!("后端尚未实现内建函数 `{other}`"),
                 },
                 Callee::Def(def) => {
@@ -88,15 +89,55 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 }
             }
         }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond = emit_expr(ir, *cond)?;
+            let then_branch = emit_expr(ir, *then_branch)?;
+            match else_branch {
+                Some(branch) => {
+                    format!("({cond} ? {then_branch} : {})", emit_expr(ir, *branch)?)
+                }
+                None => format!("({cond} ? {then_branch} : null)"),
+            }
+        }
+        ExprKind::BinOp { op, lhs, rhs } => {
+            let lhs = emit_expr(ir, *lhs)?;
+            let rhs = emit_expr(ir, *rhs)?;
+            let operator = match op {
+                BinOp::Add => "+",
+                BinOp::Sub => "-",
+                BinOp::Mul => "*",
+                BinOp::Div => "/",
+                BinOp::Eq => "===",
+                BinOp::Ne => "!==",
+                BinOp::Lt => "<",
+                BinOp::Le => "<=",
+                BinOp::Gt => ">",
+                BinOp::Ge => ">=",
+                BinOp::And => "&&",
+                BinOp::Or => "||",
+            };
+            format!("({lhs} {operator} {rhs})")
+        }
         ExprKind::Block { stmts, value } => {
-            let mut body = String::new();
-            for stmt in stmts {
-                body.push_str(&format!("  {};\n", emit_expr(ir, *stmt)?));
+            if stmts.is_empty() {
+                match value {
+                    Some(value) => emit_expr(ir, *value)?,
+                    None => "null".to_string(),
+                }
+            } else {
+                let mut body = String::new();
+                for stmt in stmts {
+                    body.push_str(&format!("  {};\n", emit_expr(ir, *stmt)?));
+                }
+                if let Some(value) = value {
+                    body.push_str(&format!("  return {};\n", emit_expr(ir, *value)?));
+                }
+                format!("(() => {{\n{body}}})()")
             }
-            if let Some(value) = value {
-                body.push_str(&format!("  return {};\n", emit_expr(ir, *value)?));
-            }
-            format!("(() => {{\n{body}}})()")
         }
     })
 }

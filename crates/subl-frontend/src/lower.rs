@@ -1,12 +1,25 @@
 use std::collections::BTreeMap;
 
 use subl_ir::{
-    Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FileId, FunDef, FunKind, Header, Hir, IrFile,
-    Modules, Param, Prim, Proofs, Resolutions, Scopes, Sources, SymbolKind, SymbolTable, Syntax,
-    TypeId, TypeTable,
+    BinOp, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FileId, FunDef, FunKind, Header, Hir,
+    IrFile, Modules, Param, Prim, Proofs, Resolutions, Scopes, Sources, SymbolKind, SymbolTable,
+    Syntax, Type, TypeId, TypeTable,
 };
 
 use crate::parser::{Ast, ExprAst, ExprKindAst, TypeAst, TypeKindAst};
+
+#[derive(Clone)]
+struct FunSig {
+    id: DefId,
+    params: Vec<TypeId>,
+    ret: TypeId,
+}
+
+#[derive(Clone)]
+struct BuiltinSig {
+    params: Vec<TypeId>,
+    ret: TypeId,
+}
 
 pub fn lower(
     file: FileId,
@@ -26,8 +39,24 @@ pub fn lower(
     let null_ty = types.prim(Prim::Null);
     let io_null = types.io(null_ty);
 
+    let mut builtins: BTreeMap<String, BuiltinSig> = BTreeMap::new();
+    builtins.insert(
+        "print".to_string(),
+        BuiltinSig {
+            params: vec![str_ty],
+            ret: io_null,
+        },
+    );
+    builtins.insert(
+        "toStr".to_string(),
+        BuiltinSig {
+            params: vec![nat_ty],
+            ret: str_ty,
+        },
+    );
+
     // Pass 1: declare signatures so calls can resolve before bodies are lowered.
-    let mut sigs: BTreeMap<String, (DefId, TypeId)> = BTreeMap::new();
+    let mut sigs: BTreeMap<String, FunSig> = BTreeMap::new();
     for fun in &ast.funs {
         if sigs.contains_key(&fun.name) {
             diags.push(
@@ -36,24 +65,30 @@ pub fn lower(
             );
             continue;
         }
+        let params = fun
+            .params
+            .iter()
+            .map(|param| lower_type(&mut types, &param.ty, &mut diags))
+            .collect();
         let ret = lower_type(&mut types, &fun.ret, &mut diags);
         let id = symbols.add(&fun.name, mangle(&fun.name), SymbolKind::Fun, fun.span);
-        sigs.insert(fun.name.clone(), (id, ret));
+        sigs.insert(fun.name.clone(), FunSig { id, params, ret });
     }
 
-    // Pass 2: bodies.
+    // Pass 2: bodies and type checking.
     let mut entry = None;
     for fun in &ast.funs {
-        let Some((id, ret)) = sigs.get(&fun.name).copied() else {
+        let Some(sig) = sigs.get(&fun.name).cloned() else {
             continue;
         };
 
         let params: Vec<Param> = fun
             .params
             .iter()
-            .map(|param| Param {
+            .zip(sig.params.iter())
+            .map(|(param, ty)| Param {
                 name: param.name.clone(),
-                ty: lower_type(&mut types, &param.ty, &mut diags),
+                ty: *ty,
             })
             .collect();
 
@@ -66,27 +101,40 @@ pub fn lower(
             types: &mut types,
             hir: &mut hir,
             sigs: &sigs,
+            builtins: &builtins,
             diags: &mut diags,
             str_ty,
             nat_ty,
             bool_ty,
+            null_ty,
             io_null,
             locals,
         };
         let body = lowerer.expr(&fun.body);
+        let body_ty = hir.expr(body).ty;
+
+        if !is_subtype(&types, body_ty, sig.ret) {
+            diags.push(
+                Diagnostic::error(
+                    "E-TYPE-MISMATCH",
+                    format!("函数 `{}` 的返回类型不匹配", fun.name),
+                )
+                .with_span(fun.body.span),
+            );
+        }
 
         let kind = if fun.name == "main" {
-            entry = Some(id);
+            entry = Some(sig.id);
             FunKind::Main
         } else {
             FunKind::Normal
         };
 
         hir.defs.push(Def::Fun(FunDef {
-            id,
+            id: sig.id,
             name: fun.name.clone(),
             params,
-            ret,
+            ret: sig.ret,
             body,
             span: fun.span,
             kind,
@@ -127,7 +175,7 @@ fn lower_type(types: &mut TypeTable, ast: &TypeAst, diags: &mut Vec<Diagnostic>)
             diags.push(
                 Diagnostic::error(
                     "E-TYPE-UNSUPPORTED",
-                    format!("M0 尚不支持命名类型 `{name}`"),
+                    format!("M1 尚不支持命名类型 `{name}`"),
                 )
                 .with_span(ast.span),
             );
@@ -140,11 +188,13 @@ fn lower_type(types: &mut TypeTable, ast: &TypeAst, diags: &mut Vec<Diagnostic>)
 struct Lowerer<'a> {
     types: &'a mut TypeTable,
     hir: &'a mut Hir,
-    sigs: &'a BTreeMap<String, (DefId, TypeId)>,
+    sigs: &'a BTreeMap<String, FunSig>,
+    builtins: &'a BTreeMap<String, BuiltinSig>,
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
     bool_ty: TypeId,
+    null_ty: TypeId,
     io_null: TypeId,
     locals: BTreeMap<String, TypeId>,
 }
@@ -179,40 +229,26 @@ impl<'a> Lowerer<'a> {
             }
             ExprKindAst::Call { callee, args } => {
                 let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+                let arg_tys: Vec<TypeId> = arg_ids.iter().map(|id| self.type_of(*id)).collect();
 
-                if callee == "print" {
-                    if arg_ids.len() != 1 {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "E-ARITY",
-                                format!("`print` 期望 1 个实参，实际 {}", arg_ids.len()),
-                            )
-                            .with_span(ast.span),
-                        );
-                    } else {
-                        let arg_ty = self.hir.expr(arg_ids[0]).ty;
-                        if arg_ty != self.str_ty {
-                            self.diags.push(
-                                Diagnostic::error("E-TYPE-MISMATCH", "`print` 的实参必须是 `Str`")
-                                    .with_span(ast.span),
-                            );
-                        }
-                    }
+                if let Some(builtin) = self.builtins.get(callee).cloned() {
+                    self.check_call(callee, &builtin.params, &arg_tys, ast.span);
                     self.hir.add_expr(
                         ExprKind::Call {
-                            callee: Callee::Builtin("print".to_string()),
+                            callee: Callee::Builtin(callee.clone()),
                             args: arg_ids,
                         },
-                        self.io_null,
+                        builtin.ret,
                         ast.span,
                     )
-                } else if let Some((def, ret)) = self.sigs.get(callee).copied() {
+                } else if let Some(sig) = self.sigs.get(callee).cloned() {
+                    self.check_call(callee, &sig.params, &arg_tys, ast.span);
                     self.hir.add_expr(
                         ExprKind::Call {
-                            callee: Callee::Def(def),
+                            callee: Callee::Def(sig.id),
                             args: arg_ids,
                         },
-                        ret,
+                        sig.ret,
                         ast.span,
                     )
                 } else {
@@ -230,7 +266,209 @@ impl<'a> Lowerer<'a> {
                     )
                 }
             }
+            ExprKindAst::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let cond_id = self.expr(cond);
+                self.expect_ty(
+                    self.type_of(cond_id),
+                    self.bool_ty,
+                    cond.span,
+                    "`if` 条件必须是 `Bool`",
+                );
+
+                let then_id = self.expr(then_branch);
+                let then_ty = self.type_of(then_id);
+
+                let (else_id, result_ty) = match else_branch {
+                    Some(branch) => {
+                        let else_id = self.expr(branch);
+                        let else_ty = self.type_of(else_id);
+                        let result_ty = match unify(self.types, then_ty, else_ty) {
+                            Some(ty) => ty,
+                            None => {
+                                self.diags.push(
+                                    Diagnostic::error("E-TYPE-MISMATCH", "`if` 两个分支类型不一致")
+                                        .with_span(ast.span),
+                                );
+                                then_ty
+                            }
+                        };
+                        (Some(else_id), result_ty)
+                    }
+                    None => {
+                        if !is_subtype(self.types, then_ty, self.null_ty) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-TYPE-MISMATCH",
+                                    "没有 `else` 的 `if` 分支必须是 `Null`",
+                                )
+                                .with_span(ast.span),
+                            );
+                        }
+                        (None, self.null_ty)
+                    }
+                };
+
+                self.hir.add_expr(
+                    ExprKind::If {
+                        cond: cond_id,
+                        then_branch: then_id,
+                        else_branch: else_id,
+                    },
+                    result_ty,
+                    ast.span,
+                )
+            }
+            ExprKindAst::BinOp { op, lhs, rhs } => {
+                let lhs_id = self.expr(lhs);
+                let rhs_id = self.expr(rhs);
+                let lhs_ty = self.type_of(lhs_id);
+                let rhs_ty = self.type_of(rhs_id);
+                let result_ty = self.binop_type(*op, lhs_ty, rhs_ty, ast.span);
+
+                self.hir.add_expr(
+                    ExprKind::BinOp {
+                        op: *op,
+                        lhs: lhs_id,
+                        rhs: rhs_id,
+                    },
+                    result_ty,
+                    ast.span,
+                )
+            }
+            ExprKindAst::Block(inner) => {
+                let inner_id = self.expr(inner);
+                let ty = self.type_of(inner_id);
+                self.hir.add_expr(
+                    ExprKind::Block {
+                        stmts: Vec::new(),
+                        value: Some(inner_id),
+                    },
+                    ty,
+                    ast.span,
+                )
+            }
         }
+    }
+
+    fn binop_type(&mut self, op: BinOp, lhs: TypeId, rhs: TypeId, span: subl_ir::Span) -> TypeId {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+                if is_numeric(self.types, lhs) && is_numeric(self.types, rhs) {
+                    match unify(self.types, lhs, rhs) {
+                        Some(ty) => ty,
+                        None => {
+                            self.diags.push(
+                                Diagnostic::error("E-TYPE-MISMATCH", "算术运算两侧类型不一致")
+                                    .with_span(span),
+                            );
+                            lhs
+                        }
+                    }
+                } else {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "算术运算需要数值操作数")
+                            .with_span(span),
+                    );
+                    lhs
+                }
+            }
+            BinOp::Eq | BinOp::Ne => {
+                if unify(self.types, lhs, rhs).is_none() {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "比较两侧类型不一致").with_span(span),
+                    );
+                }
+                self.bool_ty
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if !(is_numeric(self.types, lhs) && is_numeric(self.types, rhs)) {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "大小比较需要数值操作数")
+                            .with_span(span),
+                    );
+                }
+                self.bool_ty
+            }
+            BinOp::And | BinOp::Or => {
+                self.expect_ty(lhs, self.bool_ty, span, "逻辑运算需要 `Bool`");
+                self.expect_ty(rhs, self.bool_ty, span, "逻辑运算需要 `Bool`");
+                self.bool_ty
+            }
+        }
+    }
+
+    fn check_call(&mut self, name: &str, params: &[TypeId], args: &[TypeId], span: subl_ir::Span) {
+        if params.len() != args.len() {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-ARITY",
+                    format!(
+                        "`{name}` 期望 {} 个实参，实际 {} 个",
+                        params.len(),
+                        args.len()
+                    ),
+                )
+                .with_span(span),
+            );
+        }
+
+        for (index, (actual, expected)) in args.iter().zip(params.iter()).enumerate() {
+            if !is_subtype(self.types, *actual, *expected) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-TYPE-MISMATCH",
+                        format!("`{name}` 的第 {} 个实参类型不匹配", index + 1),
+                    )
+                    .with_span(span),
+                );
+            }
+        }
+    }
+
+    fn expect_ty(&mut self, actual: TypeId, expected: TypeId, span: subl_ir::Span, message: &str) {
+        if !is_subtype(self.types, actual, expected) {
+            self.diags
+                .push(Diagnostic::error("E-TYPE-MISMATCH", message).with_span(span));
+        }
+    }
+
+    fn type_of(&self, id: ExprId) -> TypeId {
+        self.hir.expr(id).ty
+    }
+}
+
+fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
+    matches!(
+        types.get(id),
+        Type::Prim(Prim::Nat) | Type::Prim(Prim::Int) | Type::Prim(Prim::Rat)
+    )
+}
+
+fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
+    if actual == expected {
+        return true;
+    }
+    matches!(
+        (types.get(actual), types.get(expected)),
+        (Type::Prim(Prim::Nat), Type::Prim(Prim::Int))
+            | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
+            | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat))
+    )
+}
+
+fn unify(types: &TypeTable, a: TypeId, b: TypeId) -> Option<TypeId> {
+    if a == b {
+        Some(a)
+    } else if is_subtype(types, a, b) {
+        Some(b)
+    } else if is_subtype(types, b, a) {
+        Some(a)
+    } else {
+        None
     }
 }
 

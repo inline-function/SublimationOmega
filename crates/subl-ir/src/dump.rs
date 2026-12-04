@@ -123,6 +123,25 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                 dump_expr(ir, *arg, indent + 2, out);
             }
         }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            writeln!(out, "{pad}if : {ty}").unwrap();
+            dump_expr(ir, *cond, indent + 2, out);
+            writeln!(out, "{pad}  then:").unwrap();
+            dump_expr(ir, *then_branch, indent + 4, out);
+            if let Some(branch) = else_branch {
+                writeln!(out, "{pad}  else:").unwrap();
+                dump_expr(ir, *branch, indent + 4, out);
+            }
+        }
+        ExprKind::BinOp { op, lhs, rhs } => {
+            writeln!(out, "{pad}binop {op:?} : {ty}").unwrap();
+            dump_expr(ir, *lhs, indent + 2, out);
+            dump_expr(ir, *rhs, indent + 2, out);
+        }
         ExprKind::Block { stmts, value } => {
             writeln!(out, "{pad}block : {ty}").unwrap();
             for stmt in stmts {

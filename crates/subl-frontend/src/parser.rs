@@ -1,10 +1,10 @@
 use subl_ir::{
-    CstNode, Diagnostic, Element, FileId, NodeId, Prim, Span, Syntax, SyntaxKind, Token, TokenId,
-    TokenKind,
+    BinOp, CstNode, Diagnostic, Element, FileId, NodeId, Prim, Span, Syntax, SyntaxKind, Token,
+    TokenId, TokenKind,
 };
 
-/// Small frontend AST. It is intentionally narrower than the eventual language:
-/// M0 only needs `fun` declarations with expression bodies and calls.
+/// Small frontend AST. M1 grows it in place: declarations, types, expressions
+/// and patterns all live here before resolution.
 #[derive(Default)]
 pub struct Ast {
     pub funs: Vec<FunAst>,
@@ -43,8 +43,22 @@ pub enum ExprKindAst {
     Str(String),
     Nat(u64),
     Bool(bool),
-    Call { callee: String, args: Vec<ExprAst> },
     Var(String),
+    Call {
+        callee: String,
+        args: Vec<ExprAst>,
+    },
+    If {
+        cond: Box<ExprAst>,
+        then_branch: Box<ExprAst>,
+        else_branch: Option<Box<ExprAst>>,
+    },
+    BinOp {
+        op: BinOp,
+        lhs: Box<ExprAst>,
+        rhs: Box<ExprAst>,
+    },
+    Block(Box<ExprAst>),
 }
 
 pub struct ParseResult {
@@ -106,6 +120,7 @@ impl Parser {
                 }
             } else {
                 self.error("E-PARSE-UNEXPECTED-TOP-LEVEL", "顶层只允许声明");
+                root_children.push(Element::Token(TokenId(self.pos as u32)));
                 self.pos += 1;
             }
         }
@@ -145,15 +160,15 @@ impl Parser {
         }
         let ret = self.parse_type()?;
 
-        if !self.expect(
-            |kind| matches!(kind, TokenKind::Eq),
-            "E-PARSE-EXPECTED-EQ",
-            "期望 `=`",
-        ) {
+        let body = if self.eat(|kind| matches!(kind, TokenKind::Eq))
+            || self.at(|kind| matches!(kind, TokenKind::LBrace))
+        {
+            self.parse_expr()?
+        } else {
+            self.error("E-PARSE-EXPECTED-BODY", "期望 `=` 或函数体");
             return None;
-        }
+        };
 
-        let body = self.parse_expr()?;
         let end = body.end.max(self.pos);
         let span = self.span_range(start, end);
         let children = self.build_fun_children(start, end, &body);
@@ -272,9 +287,52 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Option<ExprNode> {
+        self.parse_binary(0)
+    }
+
+    fn parse_binary(&mut self, min_precedence: u8) -> Option<ExprNode> {
+        let mut lhs = self.parse_primary()?;
+
+        loop {
+            let Some((op, precedence)) = self.peek_binop() else {
+                break;
+            };
+            if precedence < min_precedence {
+                break;
+            }
+
+            self.pos += 1; // operator
+            let rhs = self.parse_binary(precedence + 1)?;
+
+            let start = lhs.start;
+            let end = rhs.end;
+            let span = lhs.ast.span.merge(rhs.ast.span);
+            let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+            let lhs_ast = lhs.ast;
+            let rhs_ast = rhs.ast;
+
+            lhs = ExprNode {
+                ast: ExprAst {
+                    kind: ExprKindAst::BinOp {
+                        op,
+                        lhs: Box::new(lhs_ast),
+                        rhs: Box::new(rhs_ast),
+                    },
+                    span,
+                },
+                node,
+                start,
+                end,
+            };
+        }
+
+        Some(lhs)
+    }
+
+    fn parse_primary(&mut self) -> Option<ExprNode> {
         self.skip_trivia();
         let start = self.pos;
-        let token = self.tokens.get(self.pos)?.clone();
+        let token = self.tokens.get(start)?.clone();
 
         match token.kind {
             TokenKind::Str(value) => {
@@ -365,6 +423,32 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::If => self.parse_if(),
+            TokenKind::LBrace => self.parse_block(),
+            TokenKind::LParen => {
+                self.pos += 1;
+                let inner = self.parse_expr()?;
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::RParen),
+                    "E-PARSE-EXPECTED-RPAREN",
+                    "期望 `)`",
+                ) {
+                    return None;
+                }
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let inner_ast = inner.ast;
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: inner_ast.kind,
+                        span,
+                    },
+                    node,
+                    start,
+                    end,
+                })
+            }
             _ => {
                 self.diags.push(
                     Diagnostic::error("E-PARSE-EXPECTED-EXPR", "期望表达式").with_span(token.span),
@@ -372,6 +456,97 @@ impl Parser {
                 None
             }
         }
+    }
+
+    fn parse_if(&mut self) -> Option<ExprNode> {
+        let start = self.pos;
+        self.pos += 1; // `if`
+
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LParen),
+            "E-PARSE-EXPECTED-LPAREN",
+            "`if` 后期望 `(`",
+        ) {
+            return None;
+        }
+        let cond = self.parse_expr()?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RParen),
+            "E-PARSE-EXPECTED-RPAREN",
+            "`if` 条件后期望 `)`",
+        ) {
+            return None;
+        }
+        let then_branch = self.parse_expr()?;
+        let else_branch = if self.eat(|kind| matches!(kind, TokenKind::Else)) {
+            Some(Box::new(self.parse_expr()?.ast))
+        } else {
+            None
+        };
+
+        let end = self.pos;
+        let span = self.span_range(start, end);
+        let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+        Some(ExprNode {
+            ast: ExprAst {
+                kind: ExprKindAst::If {
+                    cond: Box::new(cond.ast),
+                    then_branch: Box::new(then_branch.ast),
+                    else_branch,
+                },
+                span,
+            },
+            node,
+            start,
+            end,
+        })
+    }
+
+    fn parse_block(&mut self) -> Option<ExprNode> {
+        let start = self.pos;
+        self.pos += 1; // `{`
+
+        let inner = self.parse_expr()?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBrace),
+            "E-PARSE-EXPECTED-RBRACE",
+            "块后期望 `}`",
+        ) {
+            return None;
+        }
+
+        let end = self.pos;
+        let span = self.span_range(start, end);
+        let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+        Some(ExprNode {
+            ast: ExprAst {
+                kind: ExprKindAst::Block(Box::new(inner.ast)),
+                span,
+            },
+            node,
+            start,
+            end,
+        })
+    }
+
+    fn peek_binop(&mut self) -> Option<(BinOp, u8)> {
+        self.skip_trivia();
+        let kind = &self.tokens.get(self.pos)?.kind;
+        Some(match kind {
+            TokenKind::Star => (BinOp::Mul, 6),
+            TokenKind::Slash => (BinOp::Div, 6),
+            TokenKind::Plus => (BinOp::Add, 5),
+            TokenKind::Minus => (BinOp::Sub, 5),
+            TokenKind::Lt => (BinOp::Lt, 4),
+            TokenKind::Le => (BinOp::Le, 4),
+            TokenKind::Gt => (BinOp::Gt, 4),
+            TokenKind::Ge => (BinOp::Ge, 4),
+            TokenKind::EqEq => (BinOp::Eq, 3),
+            TokenKind::NotEq => (BinOp::Ne, 3),
+            TokenKind::AmpAmp => (BinOp::And, 2),
+            TokenKind::PipePipe => (BinOp::Or, 1),
+            _ => return None,
+        })
     }
 
     fn add_expr_node(&mut self, start: usize, end: usize, kind: SyntaxKind) -> NodeId {
