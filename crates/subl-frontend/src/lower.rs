@@ -2637,8 +2637,17 @@ impl<'a> Lowerer<'a> {
         if is_subtype(self.types, actual, expected) {
             value
         } else {
-            self.diags
-                .push(Diagnostic::error("E-TYPE-MISMATCH", "类型不匹配").with_span(span));
+            self.diags.push(
+                Diagnostic::error(
+                    "E-TYPE-MISMATCH",
+                    format!(
+                        "类型不匹配：实际 `{}`，期望 `{}`",
+                        type_label(self.types, self.symbols, actual),
+                        type_label(self.types, self.symbols, expected)
+                    ),
+                )
+                .with_span(span),
+            );
             value
         }
     }
@@ -3557,8 +3566,24 @@ fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
             out.push_str(&type_label(types, symbols, *body));
             out
         }
+        Type::Fun { params, ret } => {
+            let mut out = String::from("(");
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&type_label(types, symbols, *param));
+            }
+            out.push_str(") => ");
+            out.push_str(&type_label(types, symbols, *ret));
+            out
+        }
+        Type::Union(members) => members
+            .iter()
+            .map(|member| type_label(types, symbols, *member))
+            .collect::<Vec<_>>()
+            .join(" | "),
         Type::Dict(def) => format!("Dict[{}]", symbols.get(*def).name),
-        _ => "?".to_string(),
     }
 }
 
@@ -3584,6 +3609,22 @@ fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
 
 fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     is_subtype_with(types, actual, &BTreeMap::new(), expected, &BTreeMap::new())
+}
+
+fn instantiate_forall_subtype(
+    types: &TypeTable,
+    params: &[(u32, Kind)],
+    body: TypeId,
+    expected: TypeId,
+) -> bool {
+    let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+    if !unify_pattern(types, body, expected, &mut subst) {
+        return false;
+    }
+    if params.iter().any(|(index, _)| !subst.contains_key(index)) {
+        return false;
+    }
+    is_subtype_with(types, body, &subst, expected, &BTreeMap::new())
 }
 
 fn resolve_subst_type(types: &TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
@@ -3692,6 +3733,23 @@ fn is_subtype_with(
 
             false
         }
+        (
+            Type::Forall {
+                params: actual_params,
+                body: actual_body,
+            },
+            Type::Forall {
+                params: expected_params,
+                body: expected_body,
+            },
+        ) => {
+            actual_params.len() == expected_params.len()
+                && alpha_eq(types, *actual_body, *expected_body, &BTreeMap::new())
+        }
+        (Type::Forall { params, body }, _) => {
+            instantiate_forall_subtype(types, params, *body, expected)
+        }
+        (_, Type::Forall { .. }) => false,
         (Type::Io(actual), Type::Io(expected)) => {
             is_subtype_with(types, *actual, actual_subst, *expected, expected_subst)
         }

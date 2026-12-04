@@ -50,7 +50,7 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 模块级 axiom、限定构造子模式、`.subs` 脚本模式、顶层与语句级解析错误恢复、
 量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile、
 泛型联合类型与泛型类型别名、别名前向依赖、Rat 运行时与有理证明、
-隐式 forall 实例化、通配模式绑定、异步 IO 与 IO Result 错误通道。
+隐式 forall 实例化、rank-N 嵌套 forall、通配模式绑定、异步 IO 与 IO Result 错误通道。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

@@ -82,7 +82,8 @@
 - [x] 显式 `forall` 类型与 rank-2 多态函数值
 - [x] 高阶 `forall [F[_], A] ...` 与构造子实例化
 - [x] 隐式 forall 实例化（函数值 coercion + 调用点推断）
-- [ ] 完整 rank-N
+- [x] 嵌套函数类型中的 rank-N forall（rank-3 用例）
+- [x] rank-N 函数参数/返回中的 forall 子类型检查与实例化
 - [ ] 联合归一化
 - [ ] 变构
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -151,4 +152,4 @@
 - [x] M8 泛型扩展函数与方法调用
 - [x] M9 嵌套模块与 `.subs` 脚本入口
 - [x] M8 隐式 forall 实例化
-- [ ] M8 完整 rank-N
+- [x] M8 嵌套 forall / rank-N 函数类型
