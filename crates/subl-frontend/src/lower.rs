@@ -1710,6 +1710,17 @@ impl<'a> Lowerer<'a> {
                 let companion = Prop {
                     kind: PropKind::Companion {
                         name: callee.to_string(),
+                        type_args: sig
+                            .type_params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, _)| {
+                                subst
+                                    .get(&(index as u32))
+                                    .copied()
+                                    .unwrap_or_else(|| self.types.intern(Type::Param(index as u32)))
+                            })
+                            .collect(),
                         args: companion_args,
                     },
                     span,
@@ -2297,8 +2308,13 @@ impl<'a> Lowerer<'a> {
             PropKind::Not(inner) => {
                 PropKind::Not(Box::new(Self::rename_prop_with(inner, renaming)))
             }
-            PropKind::Companion { name, args } => PropKind::Companion {
+            PropKind::Companion {
+                name,
+                type_args,
+                args,
+            } => PropKind::Companion {
                 name: name.clone(),
+                type_args: type_args.clone(),
                 args: args
                     .iter()
                     .map(|arg| Self::rename_term_with(arg, renaming))
@@ -2483,14 +2499,17 @@ impl<'a> Lowerer<'a> {
             (
                 PropKind::Companion {
                     name: left_name,
+                    type_args: left_types,
                     args: left_args,
                 },
                 PropKind::Companion {
                     name: right_name,
+                    type_args: right_types,
                     args: right_args,
                 },
             ) => {
                 left_name == right_name
+                    && left_types == right_types
                     && left_args.len() == right_args.len()
                     && left_args
                         .iter()
@@ -2610,14 +2629,17 @@ impl<'a> Lowerer<'a> {
             (
                 PropKind::Companion {
                     name: left_name,
+                    type_args: left_types,
                     args: left_args,
                 },
                 PropKind::Companion {
                     name: right_name,
+                    type_args: right_types,
                     args: right_args,
                 },
             ) => {
                 left_name == right_name
+                    && left_types == right_types
                     && left_args.len() == right_args.len()
                     && left_args
                         .iter()
@@ -4152,17 +4174,44 @@ impl<'a> Lowerer<'a> {
     }
 
     fn union_member_defs(&self, ty: TypeId) -> Option<Vec<DefId>> {
-        let Type::Named { def, .. } = self.types.get(ty) else {
-            return None;
-        };
-        let union = self.types.union_def(*def)?;
-        Some(
-            union
-                .members
-                .iter()
-                .filter_map(|member| type_head_def(self.types, *member))
-                .collect(),
-        )
+        match self.types.get(ty) {
+            Type::Named { def, .. } => {
+                let union = self.types.union_def(*def)?;
+                Some(
+                    union
+                        .members
+                        .iter()
+                        .filter_map(|member| type_head_def(self.types, *member))
+                        .collect(),
+                )
+            }
+            Type::Union(members) => Some(
+                members
+                    .iter()
+                    .filter_map(|member| type_head_def(self.types, *member))
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    fn union_members_of(&mut self, ty: TypeId) -> Vec<TypeId> {
+        match self.types.get(ty).clone() {
+            Type::Named { def, args } => {
+                if let Some(union) = self.types.union_def(def).cloned() {
+                    let subst = union_substitution(self.types, &args, &BTreeMap::new());
+                    union
+                        .members
+                        .iter()
+                        .map(|member| self.substitute(*member, &subst))
+                        .collect()
+                } else {
+                    vec![ty]
+                }
+            }
+            Type::Union(members) => members,
+            _ => vec![ty],
+        }
     }
 
     fn pattern_branch_prop(
@@ -4301,6 +4350,19 @@ impl<'a> Lowerer<'a> {
                 self.facts.push(prop.clone());
                 branch_props.push(prop.clone());
             }
+            if let PatternAst::Is { name, bindings } = &arm.pattern {
+                if let Some(info) = self.resolve_struct(name) {
+                    let mut field_map: BTreeMap<String, Term> = BTreeMap::new();
+                    for (binding, field) in bindings.iter().zip(info.fields.iter()) {
+                        if binding != "_" {
+                            field_map.insert(field.name.clone(), Term::Var(binding.clone()));
+                        }
+                    }
+                    for pre in &info.pre {
+                        self.facts.push(subst_prop_with(pre, &field_map));
+                    }
+                }
+            }
 
             let narrowed_def = match &arm.pattern {
                 PatternAst::Name(name) => self.resolve_struct(name).map(|info| info.def),
@@ -4344,14 +4406,22 @@ impl<'a> Lowerer<'a> {
         self.facts = outer_facts.clone();
         let mut exhaustive = has_wild;
         if !has_wild {
+            let type_exhaustive = if type_coverage.is_empty() {
+                false
+            } else {
+                let members = self.union_members_of(scrutinee_ty);
+                members.iter().all(|member| {
+                    type_coverage
+                        .iter()
+                        .any(|branch| is_subtype(self.types, *member, *branch))
+                })
+            };
             exhaustive = match &union_members {
                 Some(members) => members.iter().all(|member| covered.contains(member)),
                 None => scrutinee_struct
                     .map(|def| covered.contains(&def))
                     .unwrap_or(false),
-            } || type_coverage
-                .iter()
-                .any(|ty| is_subtype(self.types, scrutinee_ty, *ty));
+            } || type_exhaustive;
             if !exhaustive {
                 self.diags.push(
                     Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")

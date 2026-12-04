@@ -63,6 +63,7 @@ pub enum PropKind {
     Not(Box<Prop>),
     Companion {
         name: String,
+        type_args: Vec<TypeId>,
         args: Vec<Term>,
     },
     Forall {

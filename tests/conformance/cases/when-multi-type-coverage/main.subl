@@ -1,0 +1,18 @@
+struct A
+struct B
+
+fun pick(flag: Bool): Str {
+    var x = when(flag) {
+        True -> A
+        else -> B
+    }
+    when(x) {
+        is A -> "a"
+        is B -> "b"
+    }
+}
+
+fun main(): IO[Null] {
+    print(pick(True))
+    print(pick(False))
+}

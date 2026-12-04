@@ -1,0 +1,10 @@
+struct Positive(n: Int)<n > 0>
+
+fun get(x: Positive): Int = when(x) {
+    is Positive(n) :> {
+        ∴ n > 0
+        n
+    }
+}
+
+fun main(): IO[Null] = print(toStr(get(Positive(1))))

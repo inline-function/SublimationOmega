@@ -356,8 +356,13 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
                     body: Box::new(subst_named(body, name, term)),
                 }
             }
-            PropKind::Companion { name: callee, args } => PropKind::Companion {
+            PropKind::Companion {
+                name: callee,
+                type_args,
+                args,
+            } => PropKind::Companion {
                 name: callee.clone(),
+                type_args: type_args.clone(),
                 args: args
                     .iter()
                     .map(|arg| subst_named_term(arg, name, term))
@@ -1819,8 +1824,13 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 name: name.clone(),
                 body: Box::new(subst_self(body, Some(self_term))),
             },
-            PropKind::Companion { name: callee, args } => PropKind::Companion {
+            PropKind::Companion {
+                name: callee,
+                type_args,
+                args,
+            } => PropKind::Companion {
                 name: callee.clone(),
+                type_args: type_args.clone(),
                 args: args.iter().map(|arg| subst_term(arg, self_term)).collect(),
             },
         },
@@ -1944,8 +1954,13 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                     body: Box::new(subst_prop_with(body, &inner)),
                 }
             }
-            PropKind::Companion { name: callee, args } => PropKind::Companion {
+            PropKind::Companion {
+                name: callee,
+                type_args,
+                args,
+            } => PropKind::Companion {
                 name: callee.clone(),
+                type_args: type_args.clone(),
                 args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
             },
         },
@@ -2178,6 +2193,7 @@ mod tests {
         let companion = Prop {
             kind: PropKind::Companion {
                 name: "f".to_string(),
+                type_args: Vec::new(),
                 args: vec![Term::Nat(1)],
             },
             span: Span::new(FileId(0), 0, 0),

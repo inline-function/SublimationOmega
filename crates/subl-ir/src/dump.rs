@@ -619,10 +619,21 @@ fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
             format!("{} ↔ {}", prop_kind_text(ir, lhs), prop_kind_text(ir, rhs))
         }
         PropKind::Not(inner) => format!("¬{}", prop_kind_text(ir, inner)),
-        PropKind::Companion { name, args } => format!(
-            "{name}<{}>",
-            args.iter().map(term_text).collect::<Vec<_>>().join(",")
-        ),
+        PropKind::Companion {
+            name,
+            type_args,
+            args,
+        } => {
+            let types = type_args
+                .iter()
+                .map(|ty| type_name(&ir.types, &ir.symbols, *ty))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "{name}<[{types}]({})>",
+                args.iter().map(term_text).collect::<Vec<_>>().join(",")
+            )
+        }
         PropKind::Forall { name, ty, body } => format!(
             "∀ {} : {}. {}",
             name,
