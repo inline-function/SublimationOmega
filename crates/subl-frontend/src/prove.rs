@@ -523,8 +523,8 @@ fn certificates_for(
         return None;
     }
 
-    if let Some(proof) = integer_contradiction(facts, self_term) {
-        return Some(vec![proof]);
+    if let Some(proofs) = integer_contradiction(facts, self_term) {
+        return Some(proofs);
     }
 
     let direct = match &goal.kind {
@@ -692,13 +692,19 @@ fn direct_farkas(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> Optio
     }
 }
 
-fn integer_contradiction(facts: &[Prop], self_term: Option<&Term>) -> Option<FarkasProof> {
+fn integer_contradiction(facts: &[Prop], self_term: Option<&Term>) -> Option<Vec<FarkasProof>> {
     let mut atoms = Vec::new();
     for fact in facts {
         flatten_conjuncts(fact, &mut atoms);
     }
-    for atom in atoms {
-        let atom = subst_self(&atom, self_term);
+    let atoms: Vec<Prop> = atoms
+        .into_iter()
+        .map(|atom| subst_self(&atom, self_term))
+        .collect();
+
+    // Complete criterion for one linear Diophantine equation: the gcd of the
+    // coefficients must divide the constant term.
+    for atom in &atoms {
         let PropKind::Rel {
             op: RelOp::Eq,
             lhs,
@@ -710,26 +716,244 @@ fn integer_contradiction(facts: &[Prop], self_term: Option<&Term>) -> Option<Far
         let Some(diff) = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone()))) else {
             continue;
         };
-        if diff.coeffs.len() != 1 {
+        if diff.coeffs.is_empty() {
             continue;
         }
-        let Some(coefficient) = diff.coeffs.values().next().copied() else {
-            continue;
-        };
-        if coefficient == 0 {
-            continue;
-        }
-        let target = -diff.constant;
-        if target % coefficient != 0 {
-            return Some(FarkasProof {
-                terms: Vec::new(),
-                contradiction: 1,
-                integer: true,
-                case: None,
-            });
+        let gcd = diff
+            .coeffs
+            .values()
+            .fold(0i128, |acc, coefficient| gcd_i128(acc, coefficient.abs()));
+        if gcd > 1 {
+            let target = -diff.constant;
+            if target % gcd != 0 {
+                return Some(vec![FarkasProof {
+                    terms: Vec::new(),
+                    contradiction: 1,
+                    integer: true,
+                    case: Some(format!("gcd={gcd}")),
+                }]);
+            }
         }
     }
-    None
+
+    bounded_integer_contradiction(&atoms)
+}
+
+fn floor_div(numerator: i128, denominator: i128) -> i128 {
+    let quotient = numerator / denominator;
+    let remainder = numerator % denominator;
+    if remainder != 0 && ((remainder < 0) != (denominator < 0)) {
+        quotient - 1
+    } else {
+        quotient
+    }
+}
+
+fn ceil_div(numerator: i128, denominator: i128) -> i128 {
+    let quotient = numerator / denominator;
+    let remainder = numerator % denominator;
+    if remainder != 0 && ((remainder < 0) == (denominator < 0)) {
+        quotient + 1
+    } else {
+        quotient
+    }
+}
+
+type BoundsPair = (Option<i128>, Option<i128>);
+
+fn apply_le_bound(diff: &Linear, constant: i128, bounds: &mut BTreeMap<String, BoundsPair>) {
+    if diff.coeffs.len() != 1 {
+        return;
+    }
+    let Some((name, coefficient)) = diff.coeffs.iter().next() else {
+        return;
+    };
+    let coefficient = *coefficient;
+    if coefficient == 0 {
+        return;
+    }
+    let entry = bounds.entry(name.clone()).or_insert((None, None));
+    if coefficient > 0 {
+        let upper = floor_div(-constant, coefficient);
+        entry.1 = Some(entry.1.map_or(upper, |old| old.min(upper)));
+    } else {
+        let lower = ceil_div(constant, -coefficient);
+        entry.0 = Some(entry.0.map_or(lower, |old| old.max(lower)));
+    }
+}
+
+fn collect_bounds_from_facts(atoms: &[Prop]) -> BTreeMap<String, BoundsPair> {
+    let mut bounds: BTreeMap<String, BoundsPair> = BTreeMap::new();
+    for atom in atoms {
+        let PropKind::Rel { op, lhs, rhs } = &atom.kind else {
+            continue;
+        };
+        let Some(diff) = to_linear(&Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone()))) else {
+            continue;
+        };
+        if diff.coeffs.is_empty() {
+            continue;
+        }
+        match op {
+            RelOp::Le => apply_le_bound(&diff, diff.constant, &mut bounds),
+            RelOp::Lt => apply_le_bound(&diff, diff.constant + 1, &mut bounds),
+            RelOp::Ge => {
+                let negated = diff.scale(-1);
+                apply_le_bound(&negated, negated.constant, &mut bounds);
+            }
+            RelOp::Gt => {
+                let negated = diff.scale(-1);
+                apply_le_bound(&negated, negated.constant + 1, &mut bounds);
+            }
+            RelOp::Eq => {
+                apply_le_bound(&diff, diff.constant, &mut bounds);
+                let negated = diff.scale(-1);
+                apply_le_bound(&negated, negated.constant, &mut bounds);
+            }
+            RelOp::Ne => {}
+        }
+    }
+    bounds
+}
+
+fn bounded_integer_contradiction(atoms: &[Prop]) -> Option<Vec<FarkasProof>> {
+    let bounds = collect_bounds_from_facts(atoms);
+    let mut variables = Vec::new();
+    let mut volume: i128 = 1;
+    for (name, (lower, upper)) in &bounds {
+        let lower = (*lower)?;
+        let upper = (*upper)?;
+        if lower > upper {
+            return None;
+        }
+        let size = upper - lower + 1;
+        volume = volume.saturating_mul(size);
+        if volume > 4096 {
+            return None;
+        }
+        variables.push((name.clone(), lower, upper));
+    }
+    if variables.is_empty() {
+        return None;
+    }
+
+    let mut assignment = BTreeMap::new();
+    let mut proofs = Vec::new();
+    let all_violated = enumerate_assignments(atoms, &variables, 0, &mut assignment, &mut proofs)?;
+    if all_violated {
+        Some(proofs)
+    } else {
+        None
+    }
+}
+
+fn enumerate_assignments(
+    atoms: &[Prop],
+    variables: &[(String, i128, i128)],
+    index: usize,
+    assignment: &mut BTreeMap<String, i128>,
+    proofs: &mut Vec<FarkasProof>,
+) -> Option<bool> {
+    if index == variables.len() {
+        let mut holds = true;
+        for atom in atoms {
+            if !prop_holds(atom, assignment)? {
+                holds = false;
+                break;
+            }
+        }
+        if holds {
+            return Some(false);
+        }
+        let case = assignment
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        proofs.push(FarkasProof {
+            terms: Vec::new(),
+            contradiction: 1,
+            integer: true,
+            case: Some(format!("bounds:{case}")),
+        });
+        return Some(true);
+    }
+    let (name, lower, upper) = &variables[index];
+    for value in *lower..=*upper {
+        assignment.insert(name.clone(), value);
+        if !enumerate_assignments(atoms, variables, index + 1, assignment, proofs)? {
+            return Some(false);
+        }
+    }
+    assignment.remove(name);
+    Some(true)
+}
+
+fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> {
+    match &prop.kind {
+        PropKind::True => Some(true),
+        PropKind::False => Some(false),
+        PropKind::Rel { op, lhs, rhs } => {
+            let left = eval_term(lhs, assignment)?;
+            let right = eval_term(rhs, assignment)?;
+            Some(match op {
+                RelOp::Eq => left == right,
+                RelOp::Ne => left != right,
+                RelOp::Lt => left < right,
+                RelOp::Le => left <= right,
+                RelOp::Gt => left > right,
+                RelOp::Ge => left >= right,
+            })
+        }
+        PropKind::And(lhs, rhs) => {
+            if !prop_holds(lhs, assignment)? {
+                return Some(false);
+            }
+            prop_holds(rhs, assignment)
+        }
+        PropKind::Or(lhs, rhs) => {
+            if prop_holds(lhs, assignment)? {
+                return Some(true);
+            }
+            prop_holds(rhs, assignment)
+        }
+        PropKind::Not(inner) => Some(!prop_holds(inner, assignment)?),
+        PropKind::Atom(_)
+        | PropKind::TypeOf { .. }
+        | PropKind::Implies(_, _)
+        | PropKind::Forall { .. }
+        | PropKind::Exists { .. } => None,
+    }
+}
+
+fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
+    match term {
+        Term::Nat(value) => Some(*value as i128),
+        Term::Rat(numerator, denominator) => {
+            if *denominator != 0 && *numerator % *denominator == 0 {
+                Some((*numerator / *denominator) as i128)
+            } else {
+                None
+            }
+        }
+        Term::Var(name) => assignment.get(name).copied(),
+        Term::SelfValue => None,
+        Term::Add(lhs, rhs) => Some(eval_term(lhs, assignment)? + eval_term(rhs, assignment)?),
+        Term::Sub(lhs, rhs) => Some(eval_term(lhs, assignment)? - eval_term(rhs, assignment)?),
+        Term::Mul(lhs, rhs) => Some(eval_term(lhs, assignment)? * eval_term(rhs, assignment)?),
+        Term::Div(lhs, rhs) => {
+            let denominator = eval_term(rhs, assignment)?;
+            if denominator == 0 {
+                return None;
+            }
+            let numerator = eval_term(lhs, assignment)?;
+            if numerator % denominator == 0 {
+                Some(numerator / denominator)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 /// Compatibility helper: return the first certificate seed.
@@ -1164,6 +1388,17 @@ impl Linear {
         Linear {
             coeffs: BTreeMap::new(),
             constant: value,
+        }
+    }
+
+    fn scale(&self, factor: i128) -> Self {
+        Linear {
+            coeffs: self
+                .coeffs
+                .iter()
+                .map(|(name, coefficient)| (name.clone(), coefficient * factor))
+                .collect(),
+            constant: self.constant * factor,
         }
     }
 

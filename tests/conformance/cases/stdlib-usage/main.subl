@@ -1,6 +1,6 @@
 fun main(): IO[Null] {
-    print(stdlib.strConcat("sum=", toStr(stdlib.sumTo(4))))
-    print(toStr(stdlib.nlistSum(stdlib.nlist3(1, 2, 3))))
-    print(toStr(stdlib.absInt(0 - 5)))
-    print(toStr(stdlib.powNat(2, 3)))
+    print(stdlib::strConcat("sum=", toStr(stdlib::sumTo(4))))
+    print(toStr(stdlib::nlistSum(stdlib::nlist3(1, 2, 3))))
+    print(toStr(stdlib::absInt(0 - 5)))
+    print(toStr(stdlib::powNat(2, 3)))
 }

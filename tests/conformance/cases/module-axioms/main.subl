@@ -1,5 +1,5 @@
 fun main(): IO[Null] {
-    a.check()
-    b.check()
+    a::check()
+    b::check()
     print("ok")
 }

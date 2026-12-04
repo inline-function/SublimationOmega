@@ -119,12 +119,12 @@ map  : IO[T].((T) => U) => IO[U]
 ### 模块与入口
 
 - 目录即模块；`.settings` 的 `mount` 挂载子目录；没有 `import`
-- 嵌套模块用点号：`tool.deep.triple(4)`；模块函数也可作为值 `tool.triple`
+- 嵌套模块用 `::`：`tool::deep::triple(4)`；模块函数也可作为值 `tool::triple`
 - 模块目录内的 `.settings` 可继续 `mount` 子模块，形成递归模块树
-- 类型名按模块作用域：`a.User` 与 `b.User` 可同时存在；模块内可用非限定名
+- 类型名按模块作用域：`a::User` 与 `b::User` 可同时存在；模块内可用非限定名
 - 顶层 `axiom` 属于声明它的模块，类型按该模块解析
-- 构造子模式可限定：`is a.User(n)`、`is b.User(n, age)`
-- 限定名 `tool.triple(4)`、`list.size(xs)`、`a.User("x")`
+- 构造子模式可限定：`is a::User(n)`、`is b::User(n, age)`
+- 限定名 `tool::triple(4)`、`list.size(xs)`、`a::User("x")`
 - 泛型联合 `type Option[T] = Some[T] | None` 与泛型别名 `type Pair[T] = Box[T]`
 - 别名按依赖拓扑展开，可前向引用；循环依赖报 `E-ALIAS-CYCLE`
 - `forall` 函数值按目标类型或调用实参隐式实例化；支持嵌套函数类型中的 rank-N forall 与 forall 体内外层参数推断
@@ -133,6 +133,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 析取事实通过分情况证明参与 LP；多不等式可做 Farkas 风格线性组合
 - 目标先做 DNF 归一化；线性矛盾会记录显式 Farkas 乘子证书
 - 整数整除矛盾（如 `2*n = 1`）单独标记为 `integer` 证书
+- 多变量方程用系数 gcd 判定不可满足；有界整数系统生成逐赋值 `bounds:...` 证书
 - 等式/不等目标生成方向证书；析取事实按分支生成带 `case` 标签的证书
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
 - `Rat` 用精确分数表示；字面量、四则运算、比较与 `toStr` 都走有理运行时

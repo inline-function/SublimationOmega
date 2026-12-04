@@ -2,6 +2,6 @@ struct User(name: Str)
 
 axiom 1 : User
 
-fun check()<1 : a.User>: Null {
+fun check()<1 : a::User>: Null {
     axiom True
 }

@@ -1,9 +1,9 @@
 fun main(): IO[Null] {
-    var name <- stdlib.readLine()
-    print(stdlib.strConcat("hello ", name))
+    var name <- stdlib::readLine()
+    print(stdlib::strConcat("hello ", name))
 
-    stdlib.writeFile("payload.txt", name)
-    var contents <- stdlib.readFile("payload.txt")
+    stdlib::writeFile("payload.txt", name)
+    var contents <- stdlib::readFile("payload.txt")
     print(contents)
 
     var n <- do { 40 + 2 }

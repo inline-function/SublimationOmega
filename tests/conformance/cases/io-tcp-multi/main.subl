@@ -1,58 +1,58 @@
 fun main(): IO[Null] {
-    var listening <- stdlib.listenTcp("127.0.0.1", 0)
+    var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
-        is stdlib.Ok(server) :> {
-            var portResult <- stdlib.localPort(server)
+        is stdlib::Ok(server) :> {
+            var portResult <- stdlib::localPort(server)
             when(portResult) {
-                is stdlib.Ok(port) :> {
-                    var pairResult <- stdlib.par2(
-                        stdlib.acceptTcpMany(server, 2),
-                        stdlib.par2(
-                            stdlib.openTcp("127.0.0.1", port),
-                            stdlib.openTcp("127.0.0.1", port)
+                is stdlib::Ok(port) :> {
+                    var pairResult <- stdlib::par2(
+                        stdlib::acceptTcpMany(server, 2),
+                        stdlib::par2(
+                            stdlib::openTcp("127.0.0.1", port),
+                            stdlib::openTcp("127.0.0.1", port)
                         )
                     )
                     when(pairResult) {
-                        is stdlib.Ok(pair) :> {
+                        is stdlib::Ok(pair) :> {
                             var streams = pair.first
                             var clients = pair.second
-                            var firstServer = stdlib.listGet(streams, 0)
-                            var secondServer = stdlib.listGet(streams, 1)
+                            var firstServer = stdlib::listGet(streams, 0)
+                            var secondServer = stdlib::listGet(streams, 1)
                             when(firstServer) {
-                                is stdlib.Ok(s1) :> {
+                                is stdlib::Ok(s1) :> {
                                     when(secondServer) {
-                                        is stdlib.Ok(s2) :> {
-                                            var c1 <- stdlib.writeChunk(clients.first, "one")
-                                            var r1 <- stdlib.readChunk(s1, 3)
+                                        is stdlib::Ok(s2) :> {
+                                            var c1 <- stdlib::writeChunk(clients.first, "one")
+                                            var r1 <- stdlib::readChunk(s1, 3)
                                             when(r1) {
-                                                is stdlib.Ok(chunk) -> print(chunk.data)
-                                                is stdlib.Err(e) -> print("read1-failed")
+                                                is stdlib::Ok(chunk) -> print(chunk.data)
+                                                is stdlib::Err(e) -> print("read1-failed")
                                             }
-                                            var c2 <- stdlib.writeChunk(clients.second, "two")
-                                            var r2 <- stdlib.readChunk(s2, 3)
+                                            var c2 <- stdlib::writeChunk(clients.second, "two")
+                                            var r2 <- stdlib::readChunk(s2, 3)
                                             when(r2) {
-                                                is stdlib.Ok(chunk) -> print(chunk.data)
-                                                is stdlib.Err(e) -> print("read2-failed")
+                                                is stdlib::Ok(chunk) -> print(chunk.data)
+                                                is stdlib::Err(e) -> print("read2-failed")
                                             }
-                                            var c3 <- stdlib.closeStream(clients.first)
-                                            var c4 <- stdlib.closeStream(clients.second)
-                                            var c5 <- stdlib.closeStream(s1)
-                                            var c6 <- stdlib.closeStream(s2)
+                                            var c3 <- stdlib::closeStream(clients.first)
+                                            var c4 <- stdlib::closeStream(clients.second)
+                                            var c5 <- stdlib::closeStream(s1)
+                                            var c6 <- stdlib::closeStream(s2)
                                             print("multi-closed")
                                         }
-                                        is stdlib.Err(e) -> print("missing-second")
+                                        is stdlib::Err(e) -> print("missing-second")
                                     }
                                 }
-                                is stdlib.Err(e) -> print("missing-first")
+                                is stdlib::Err(e) -> print("missing-first")
                             }
-                            var closedServer <- stdlib.closeServer(server)
+                            var closedServer <- stdlib::closeServer(server)
                         }
-                        is stdlib.Err(e) -> print("pair-failed")
+                        is stdlib::Err(e) -> print("pair-failed")
                     }
                 }
-                is stdlib.Err(e) -> print("port-failed")
+                is stdlib::Err(e) -> print("port-failed")
             }
         }
-        is stdlib.Err(e) -> print("listen-failed")
+        is stdlib::Err(e) -> print("listen-failed")
     }
 }

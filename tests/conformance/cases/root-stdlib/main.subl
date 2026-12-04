@@ -1,1 +1,1 @@
-fun main(): IO[Null] = print(toStr(stdlib.hostDouble(4)))
+fun main(): IO[Null] = print(toStr(stdlib::hostDouble(4)))

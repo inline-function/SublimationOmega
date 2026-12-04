@@ -1,16 +1,16 @@
 fun readOr(path: Str, fallback: Str): IO[Str] {
-    var r <- stdlib.readFileResult(path)
+    var r <- stdlib::readFileResult(path)
     when(r) {
-        is stdlib.Ok(s) -> s
-        is stdlib.Err(e) -> fallback
+        is stdlib::Ok(s) -> s
+        is stdlib::Err(e) -> fallback
     }
 }
 
 fun writeStatus(path: Str): IO[Str] {
-    var r <- stdlib.writeFileResult(path, "hello")
+    var r <- stdlib::writeFileResult(path, "hello")
     when(r) {
-        is stdlib.Ok(v) -> "wrote"
-        is stdlib.Err(e) -> "write-error"
+        is stdlib::Ok(v) -> "wrote"
+        is stdlib::Err(e) -> "write-error"
     }
 }
 

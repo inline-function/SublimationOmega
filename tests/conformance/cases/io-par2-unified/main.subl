@@ -1,40 +1,40 @@
 fun main(): IO[Null] {
-    var w1 <- stdlib.writeFileResult("a.txt", "alpha")
-    var w2 <- stdlib.writeFileResult("b.txt", "beta")
+    var w1 <- stdlib::writeFileResult("a.txt", "alpha")
+    var w2 <- stdlib::writeFileResult("b.txt", "beta")
 
-    var values <- stdlib.par2(stdlib.ioOk(1), stdlib.ioOk("x"))
+    var values <- stdlib::par2(stdlib::ioOk(1), stdlib::ioOk("x"))
     when(values) {
-        is stdlib.Ok(pair) :> {
+        is stdlib::Ok(pair) :> {
             print(toStr(pair.first))
             print(pair.second)
         }
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Err(e) -> print("unexpected")
     }
 
-    var files <- stdlib.par2(
-        stdlib.readFileResult("a.txt"),
-        stdlib.readFileResult("b.txt")
+    var files <- stdlib::par2(
+        stdlib::readFileResult("a.txt"),
+        stdlib::readFileResult("b.txt")
     )
     when(files) {
-        is stdlib.Ok(pair) :> {
+        is stdlib::Ok(pair) :> {
             print(pair.first)
             print(pair.second)
         }
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Err(e) -> print("unexpected")
     }
 
-    var failed <- stdlib.par2(stdlib.ioOk(2), stdlib.ioResultFail("boom"))
+    var failed <- stdlib::par2(stdlib::ioOk(2), stdlib::ioResultFail("boom"))
     when(failed) {
-        is stdlib.Ok(pair) -> print("unexpected")
-        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "failed" else "empty-error")
+        is stdlib::Ok(pair) -> print("unexpected")
+        is stdlib::Err(e) -> print(if (stdlib::strLength(e) > 0) "failed" else "empty-error")
     }
 
-    var both <- stdlib.par2(
-        stdlib.readFileResult("missing-a.txt"),
-        stdlib.readFileResult("missing-b.txt")
+    var both <- stdlib::par2(
+        stdlib::readFileResult("missing-a.txt"),
+        stdlib::readFileResult("missing-b.txt")
     )
     when(both) {
-        is stdlib.Ok(pair) -> print("unexpected")
-        is stdlib.Err(e) -> print("both-error")
+        is stdlib::Ok(pair) -> print("unexpected")
+        is stdlib::Err(e) -> print("both-error")
     }
 }

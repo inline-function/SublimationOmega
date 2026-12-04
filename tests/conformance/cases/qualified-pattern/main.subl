@@ -1,18 +1,18 @@
 fun main(): IO[Null] {
-    var au: a.User = a.make()
-    var bu: b.User = b.make()
+    var au: a::User = a::make()
+    var bu: b::User = b::make()
 
     var an = when(au) {
-        is a.User(n) -> n
+        is a::User(n) -> n
     }
     var bn = when(bu) {
-        is b.User(n, age) -> n
+        is b::User(n, age) -> n
     }
     print(an)
     print(bn)
 
-    var m: a.Marker = a.marker()
+    var m: a::Marker = a::Marker()
     print(when(m) {
-        is a.Marker -> "m"
+        is a::Marker -> "m"
     })
 }

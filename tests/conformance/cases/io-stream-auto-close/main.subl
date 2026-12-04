@@ -1,19 +1,19 @@
 fun main(): IO[Null] {
-    var w <- stdlib.writeFileResult("auto.txt", "abcdef")
-    var opened <- stdlib.openRead("auto.txt")
+    var w <- stdlib::writeFileResult("auto.txt", "abcdef")
+    var opened <- stdlib::openRead("auto.txt")
     when(opened) {
-        is stdlib.Ok(s) :> {
-            var first <- stdlib.withStream(s, { (h: stdlib.Stream) => stdlib.readChunk(h, 3) })
+        is stdlib::Ok(s) :> {
+            var first <- stdlib::withStream(s, { (h: stdlib::Stream) => stdlib::readChunk(h, 3) })
             when(first) {
-                is stdlib.Ok(ch) -> print(ch.data)
-                is stdlib.Err(e) -> print("read-failed")
+                is stdlib::Ok(ch) -> print(ch.data)
+                is stdlib::Err(e) -> print("read-failed")
             }
-            var after <- stdlib.readChunk(s, 1)
+            var after <- stdlib::readChunk(s, 1)
             when(after) {
-                is stdlib.Ok(ch) -> print("still-open")
-                is stdlib.Err(e) -> print("auto-closed")
+                is stdlib::Ok(ch) -> print("still-open")
+                is stdlib::Err(e) -> print("auto-closed")
             }
         }
-        is stdlib.Err(e) -> print("open-failed")
+        is stdlib::Err(e) -> print("open-failed")
     }
 }

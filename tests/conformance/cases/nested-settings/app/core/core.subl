@@ -1,1 +1,1 @@
-fun value(): Nat = app.base(1)
+fun value(): Nat = app::base(1)

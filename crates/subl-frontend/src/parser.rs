@@ -992,7 +992,7 @@ impl Parser {
             loop {
                 let save = self.pos;
                 self.skip_trivia();
-                if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
+                if !self.eat_raw(|kind| matches!(kind, TokenKind::ColonColon)) {
                     self.pos = save;
                     break;
                 }
@@ -1386,6 +1386,7 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.pos += 1;
+                let name = self.parse_qualified_tail(name);
                 let mut type_args = Vec::new();
                 if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
                     type_args = self.in_nesting(|parser| parser.parse_type_args())?;
@@ -1411,11 +1412,12 @@ impl Parser {
                     })
                 } else if type_args.is_empty() {
                     let end = self.pos;
+                    let span = self.span_range(start, end);
                     let node = self.add_expr_node(start, end, SyntaxKind::Expr);
                     Some(ExprNode {
                         ast: ExprAst {
                             kind: ExprKindAst::Var(name),
-                            span: token.span,
+                            span,
                         },
                         node,
                         start,
@@ -2584,13 +2586,40 @@ impl Parser {
         self.tokens[start].span.merge(self.tokens[end - 1].span)
     }
 
+    fn parse_qualified_tail(&mut self, mut name: String) -> String {
+        loop {
+            let save = self.pos;
+            self.skip_trivia();
+            if !self.eat_raw(|kind| matches!(kind, TokenKind::ColonColon)) {
+                self.pos = save;
+                break;
+            }
+            self.skip_trivia();
+            let is_ident = matches!(
+                self.tokens.get(self.pos).map(|token| &token.kind),
+                Some(TokenKind::Ident(_))
+            );
+            if !is_ident {
+                self.pos = save;
+                break;
+            }
+            let Some((segment, _, _)) = self.parse_ident() else {
+                self.pos = save;
+                break;
+            };
+            name.push('.');
+            name.push_str(&segment);
+        }
+        name
+    }
+
     fn parse_qualified_name(&mut self) -> Option<(String, Span)> {
         let (name, _, mut span) = self.parse_ident()?;
         let mut name = name;
         loop {
             let save = self.pos;
             self.skip_trivia();
-            if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
+            if !self.eat_raw(|kind| matches!(kind, TokenKind::ColonColon)) {
                 self.pos = save;
                 break;
             }

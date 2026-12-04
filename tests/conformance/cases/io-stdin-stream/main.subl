@@ -1,25 +1,25 @@
 fun main(): IO[Null] {
-    var opened <- stdlib.openStdin()
+    var opened <- stdlib::openStdin()
     when(opened) {
-        is stdlib.Ok(s) :> {
-            var c1 <- stdlib.readChunk(s, 3)
+        is stdlib::Ok(s) :> {
+            var c1 <- stdlib::readChunk(s, 3)
             when(c1) {
-                is stdlib.Ok(ch) -> print(ch.data)
-                is stdlib.Err(e) -> print("read-failed")
+                is stdlib::Ok(ch) -> print(ch.data)
+                is stdlib::Err(e) -> print("read-failed")
             }
-            var c2 <- stdlib.readChunk(s, 3)
+            var c2 <- stdlib::readChunk(s, 3)
             when(c2) {
-                is stdlib.Ok(ch) -> print(ch.data)
-                is stdlib.Err(e) -> print("read-failed")
+                is stdlib::Ok(ch) -> print(ch.data)
+                is stdlib::Err(e) -> print("read-failed")
             }
-            var c3 <- stdlib.readChunk(s, 1)
+            var c3 <- stdlib::readChunk(s, 1)
             when(c3) {
-                is stdlib.Ok(ch) -> print(if (ch.eof) "eof" else "more")
-                is stdlib.Err(e) -> print("read-failed")
+                is stdlib::Ok(ch) -> print(if (ch.eof) "eof" else "more")
+                is stdlib::Err(e) -> print("read-failed")
             }
-            var closed <- stdlib.closeStream(s)
+            var closed <- stdlib::closeStream(s)
             print("closed")
         }
-        is stdlib.Err(e) -> print("open-failed")
+        is stdlib::Err(e) -> print("open-failed")
     }
 }

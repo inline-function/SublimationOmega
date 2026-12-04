@@ -1,19 +1,19 @@
 fun main(): IO[Null] {
-    var listening <- stdlib.listenTcp("127.0.0.1", 0)
+    var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
-        is stdlib.Ok(server) :> {
-            var closed <- stdlib.closeServer(server)
-            var accepted <- stdlib.acceptTcp(server)
+        is stdlib::Ok(server) :> {
+            var closed <- stdlib::closeServer(server)
+            var accepted <- stdlib::acceptTcp(server)
             when(accepted) {
-                is stdlib.Ok(s) -> print("unexpected-accept")
-                is stdlib.Err(e) -> print("accept-closed")
+                is stdlib::Ok(s) -> print("unexpected-accept")
+                is stdlib::Err(e) -> print("accept-closed")
             }
-            var port <- stdlib.localPort(server)
+            var port <- stdlib::localPort(server)
             when(port) {
-                is stdlib.Ok(p) -> print("unexpected-port")
-                is stdlib.Err(e) -> print("port-closed")
+                is stdlib::Ok(p) -> print("unexpected-port")
+                is stdlib::Err(e) -> print("port-closed")
             }
         }
-        is stdlib.Err(e) -> print("listen-failed")
+        is stdlib::Err(e) -> print("listen-failed")
     }
 }

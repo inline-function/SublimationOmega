@@ -46,12 +46,12 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 多态函数值实例化、显式 `forall` / rank-2 多态函数值，以及
 `trait T[F[_]]` 类型构造子字典与按 `F` 的字典分发、trait 成员级
 类型参数、泛型扩展函数、真正的多态 `Functor[F[_]].map`，以及
-嵌套模块（`tool.deep.f`）、递归 `.settings` mount、模块作用域类型名、
+嵌套模块（`tool::deep::f`）、递归 `.settings` mount、模块作用域类型名、
 模块级 axiom、限定构造子模式、`.subs` 脚本模式、顶层与语句级解析错误恢复、
 量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile、
 泛型联合类型与泛型类型别名、别名前向依赖、Rat 运行时与有理证明、
 变构（由字段推导协变/逆变/不变）、`when`/`is` 流敏感收窄、
-隐式 forall 实例化、rank-N 嵌套 forall、forall 体内参数推断、双向 lambda 参数推断、独立泛型 lambda、impredicative forall 实例化、析取/多不等式 LP 证明、DNF 目标归一化与 Farkas 证书、整数整除矛盾与析取分支证书、通配模式绑定、模式/绑定作用域诊断、
+隐式 forall 实例化、rank-N 嵌套 forall、forall 体内参数推断、双向 lambda 参数推断、独立泛型 lambda、impredicative forall 实例化、析取/多不等式 LP 证明、DNF 目标归一化与 Farkas 证书、多变量整数整除/有界枚举证书、析取分支证书、通配模式绑定、模式/绑定作用域诊断、
 异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]`、列表版 `parAll[A]`、
 并发映射 `parMap[A, B]`、超时与取消 `ioTimeout` / `ioCancelAfter`、
 流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、stdin/网络流句柄、

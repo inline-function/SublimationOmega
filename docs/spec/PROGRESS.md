@@ -54,16 +54,19 @@
 
 - [x] 模块载入与 `.settings` mount
 - [x] 根目录子目录自动成为模块
-- [x] 模块目录内 `.settings` 递归 mount（`app` → `app.core` → `app.core.deep`）
-- [x] 嵌套模块 `tool.deep`（mount 内子目录 / 根子目录递归）
-- [x] 模块作用域类型名：`a.User` / `b.User` 互不冲突
+- [x] 模块目录内 `.settings` 递归 mount（`app` → `app::core` → `app::core::deep`）
+- [x] 嵌套模块 `tool::deep`（mount 内子目录 / 根子目录递归）
+- [x] 模块作用域类型名：`a::User` / `b::User` 互不冲突
 - [x] 模块内非限定类型解析（当前模块 → 父模块 → 根）
-- [x] 限定类型注解 `a.User`、限定构造子 `a.User(...)`
+- [x] 限定类型注解 `a::User`、限定构造子 `a::User(...)`
 - [x] 模块级顶层 `axiom`（按声明模块解析类型）
-- [x] 限定构造子模式 `is a.User(...)`
-- [x] 嵌套限定名调用 `tool.deep.f(...)` 与模块函数值 `tool.f`
+- [x] 限定构造子模式 `is a::User(...)`
+- [x] 嵌套限定名调用 `tool::deep::f(...)` 与模块函数值 `tool::f`
 - [x] `.subs` 脚本模式：顶层声明 + 顶层语句自动包成 `main`
-- [x] 限定名调用 `tool.f(...)` 与模块内非限定调用
+- [x] 限定名调用 `tool::f(...)` 与模块内非限定调用
+- [x] `::` 作为唯一模块限定符；`stdlib.List` / `Optional.Some` 报 `E-QUALIFIED-DOT`
+- [x] 删除 `unchecked` 关键字与相关语法
+- [x] `when` 分支只接受 `->`；`=>` 保留给函数类型
 - [x] 受信 `stdlib` 模块的 `@root` 声明与后端注册表
 - [x] 非受信模块 `@root` 拒绝（`E-ROOT-NOT-TRUSTED`）
 - [x] 局部作用域与变量绑定（块级）
@@ -112,6 +115,8 @@
 - [x] DNF 归一化目标（析取之下的合取子句）
 - [x] 显式 Farkas 乘子证书（`factN` / `goal` 系数 + 矛盾常数）
 - [x] 整数整除矛盾证书（`2 * n = 1` 不可满足，标记 `integer`）
+- [x] 多变量丢番图矛盾（`gcd(a_i) ∤ b`，如 `2*x + 4*y = 1`）
+- [x] 有界整数分支枚举证书（`bounds:x=..,y=..`，覆盖多变量系统）
 - [x] 等式/不等目标证书（`Eq` 分解为 `Le` + `Ge`，`Ne` 尝试两侧）
 - [x] 析取分情况证书（每个分支独立乘子 + `case=factN.left/right` 标签）
 - [x] 多变量线性算术（Fourier–Motzkin 消元）

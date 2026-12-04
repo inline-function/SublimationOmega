@@ -2292,29 +2292,10 @@ impl<'a> Lowerer<'a> {
     fn lower_field(&mut self, receiver: &ExprAst, name: &str, span: subl_ir::Span) -> ExprId {
         if let Some(path) = module_path(receiver) {
             if !path.is_empty() && self.module_names.contains(&path) {
-                let key = format!("{path}.{name}");
-                if self.sigs.contains_key(&key) {
-                    return self.lower_fun_ref(&key, &[], span);
-                }
-                if let Some(info) = self.structs.get(&key).cloned() {
-                    if !info.fields.is_empty() {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "E-ARITY",
-                                format!("构造子 `{name}` 需要 {} 个实参", info.fields.len()),
-                            )
-                            .with_span(span),
-                        );
-                    }
-                    return self.hir.add_expr(
-                        ExprKind::Struct {
-                            def: info.def,
-                            args: Vec::new(),
-                        },
-                        info.ty,
-                        span,
-                    );
-                }
+                self.diags.push(
+                    Diagnostic::error("E-QUALIFIED-DOT", "模块限定必须使用 `::`").with_span(span),
+                );
+                return self.error_expr(span);
             }
         }
 
@@ -2358,10 +2339,10 @@ impl<'a> Lowerer<'a> {
     ) -> ExprId {
         if let Some(path) = module_path(receiver) {
             if !path.is_empty() && self.module_names.contains(&path) {
-                let key = format!("{path}.{method}");
-                if self.sigs.contains_key(&key) || self.structs.contains_key(&key) {
-                    return self.lower_call(&key, &[], args, span);
-                }
+                self.diags.push(
+                    Diagnostic::error("E-QUALIFIED-DOT", "模块限定必须使用 `::`").with_span(span),
+                );
+                return self.error_expr(span);
             }
         }
 

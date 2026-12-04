@@ -1,54 +1,54 @@
-fun printList(xs: stdlib.List[Str]): IO[Null] = when(xs) {
-    stdlib.Nil -> print("end")
-    is stdlib.Cons(h, t) :> {
+fun printList(xs: stdlib::List[Str]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("end")
+    is stdlib::Cons(h, t) :> {
         print(h)
         printList(t)
     }
 }
 
-fun sumList(xs: stdlib.List[Nat]): Nat = when(xs) {
-    stdlib.Nil -> 0
-    is stdlib.Cons(h, t) -> h + sumList(t)
+fun sumList(xs: stdlib::List[Nat]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> h + sumList(t)
 }
 
 fun main(): IO[Null] {
-    var w1 <- stdlib.writeFileResult("a.txt", "alpha")
-    var w2 <- stdlib.writeFileResult("b.txt", "beta")
+    var w1 <- stdlib::writeFileResult("a.txt", "alpha")
+    var w2 <- stdlib::writeFileResult("b.txt", "beta")
 
-    var strActions: stdlib.List[IO[stdlib.Result[Str, Str]]] = stdlib.Cons(
-        stdlib.readFileResult("a.txt"),
-        stdlib.Cons(stdlib.readFileResult("b.txt"), stdlib.Nil)
+    var strActions: stdlib::List[IO[stdlib::Result[Str, Str]]] = stdlib::Cons(
+        stdlib::readFileResult("a.txt"),
+        stdlib::Cons(stdlib::readFileResult("b.txt"), stdlib::Nil)
     )
-    var strs <- stdlib.parAll(strActions)
+    var strs <- stdlib::parAll(strActions)
     when(strs) {
-        is stdlib.Ok(xs) -> printList(xs)
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Ok(xs) -> printList(xs)
+        is stdlib::Err(e) -> print("unexpected")
     }
 
-    var natActions: stdlib.List[IO[stdlib.Result[Nat, Str]]] = stdlib.Cons(
-        stdlib.ioOk(1),
-        stdlib.Cons(stdlib.ioOk(2), stdlib.Nil)
+    var natActions: stdlib::List[IO[stdlib::Result[Nat, Str]]] = stdlib::Cons(
+        stdlib::ioOk(1),
+        stdlib::Cons(stdlib::ioOk(2), stdlib::Nil)
     )
-    var nats <- stdlib.parAll(natActions)
+    var nats <- stdlib::parAll(natActions)
     when(nats) {
-        is stdlib.Ok(xs) -> print(toStr(sumList(xs)))
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Ok(xs) -> print(toStr(sumList(xs)))
+        is stdlib::Err(e) -> print("unexpected")
     }
 
-    var badActions: stdlib.List[IO[stdlib.Result[Str, Str]]] = stdlib.Cons(
-        stdlib.readFileResult("a.txt"),
-        stdlib.Cons(stdlib.readFileResult("missing-a.txt"), stdlib.Nil)
+    var badActions: stdlib::List[IO[stdlib::Result[Str, Str]]] = stdlib::Cons(
+        stdlib::readFileResult("a.txt"),
+        stdlib::Cons(stdlib::readFileResult("missing-a.txt"), stdlib::Nil)
     )
-    var bad <- stdlib.parAll(badActions)
+    var bad <- stdlib::parAll(badActions)
     when(bad) {
-        is stdlib.Ok(xs) -> print("unexpected")
-        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "failed" else "empty-error")
+        is stdlib::Ok(xs) -> print("unexpected")
+        is stdlib::Err(e) -> print(if (stdlib::strLength(e) > 0) "failed" else "empty-error")
     }
 
-    var emptyActions: stdlib.List[IO[stdlib.Result[Nat, Str]]] = stdlib.Nil
-    var empty <- stdlib.parAll(emptyActions)
+    var emptyActions: stdlib::List[IO[stdlib::Result[Nat, Str]]] = stdlib::Nil
+    var empty <- stdlib::parAll(emptyActions)
     when(empty) {
-        is stdlib.Ok(xs) -> print(toStr(sumList(xs)))
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Ok(xs) -> print(toStr(sumList(xs)))
+        is stdlib::Err(e) -> print("unexpected")
     }
 }

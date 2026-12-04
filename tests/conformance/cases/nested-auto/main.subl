@@ -1,4 +1,4 @@
 fun main(): IO[Null] {
-    print(toStr(lib.deep.inc(1)))
-    print(toStr(lib.deep.inc(lib.deep.inc(1))))
+    print(toStr(lib::deep::inc(1)))
+    print(toStr(lib::deep::inc(lib::deep::inc(1))))
 }

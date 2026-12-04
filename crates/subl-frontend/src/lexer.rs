@@ -201,6 +201,7 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
 
         for (text, kind) in [
+            ("::", TokenKind::ColonColon),
             (":>", TokenKind::ColonGreater),
             ("->", TokenKind::Arrow),
             ("=>", TokenKind::FatArrow),
@@ -298,7 +299,6 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "apply" => TokenKind::Apply,
         "run" => TokenKind::Run,
         "return" => TokenKind::Return,
-        "unchecked" => TokenKind::Unchecked,
         "by" => TokenKind::By,
         "forall" => TokenKind::Forall,
         "exists" => TokenKind::Exists,

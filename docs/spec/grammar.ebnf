@@ -39,7 +39,7 @@ axiomDecl      = "axiom" prop ;
 (* ── types ────────────────────────────────────────────────────── *)
 
 type           = atomType { "|" atomType } ;
-atomType       = ident [ typeArgs ]                  (* List[Nat], IO[Null] *)
+atomType       = qualifiedIdent [ typeArgs ]         (* List[Nat], IO[Null] *)
                | "forall" "[" typeParam { "," typeParam } "]" atomType
                                                      (* forall [T] (T) => T *)
                | "∀" "[" typeParam { "," typeParam } "]" atomType
@@ -52,6 +52,8 @@ typeArgs       = "[" [ typeList ] "]" ;
 typeList       = type { "," type } [ "," ] ;
 tupleType      = "(" type "," { type "," } ")" ;
 primType       = "Nat" | "Int" | "Rat" | "Str" | "Bool" | "Null" ;
+
+qualifiedIdent = ident { "::" ident } ;   (* module qualification: stdlib::List *)
 
 (* ── expressions ──────────────────────────────────────────────── *)
 

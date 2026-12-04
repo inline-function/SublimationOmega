@@ -1,31 +1,31 @@
 fun main(): IO[Null] {
-    var ok <- stdlib.ioTimeout(100, stdlib.ioPure(7))
+    var ok <- stdlib::ioTimeout(100, stdlib::ioPure(7))
     when(ok) {
-        is stdlib.Ok(v) -> print(toStr(v))
-        is stdlib.Err(e) -> print("unexpected")
+        is stdlib::Ok(v) -> print(toStr(v))
+        is stdlib::Err(e) -> print("unexpected")
     }
 
-    var slow <- stdlib.ioTimeout(10, stdlib.ioDelay(1000, "late"))
+    var slow <- stdlib::ioTimeout(10, stdlib::ioDelay(1000, "late"))
     when(slow) {
-        is stdlib.Ok(v) -> print("unexpected")
-        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "timeout" else "empty-error")
+        is stdlib::Ok(v) -> print("unexpected")
+        is stdlib::Err(e) -> print(if (stdlib::strLength(e) > 0) "timeout" else "empty-error")
     }
 
-    var errored <- stdlib.ioTimeout(100, stdlib.ioFail("boom"))
+    var errored <- stdlib::ioTimeout(100, stdlib::ioFail("boom"))
     when(errored) {
-        is stdlib.Ok(v) -> print("unexpected")
-        is stdlib.Err(e) -> print(if (stdlib.strLength(e) > 0) "error" else "empty-error")
+        is stdlib::Ok(v) -> print("unexpected")
+        is stdlib::Err(e) -> print(if (stdlib::strLength(e) > 0) "error" else "empty-error")
     }
 
-    var cancelled <- stdlib.ioCancelAfter(10, stdlib.ioDelay(1000, "late"))
+    var cancelled <- stdlib::ioCancelAfter(10, stdlib::ioDelay(1000, "late"))
     when(cancelled) {
-        is stdlib.Ok(v) -> print("cancelled")
-        is stdlib.Err(e) -> print("not-cancelable")
+        is stdlib::Ok(v) -> print("cancelled")
+        is stdlib::Err(e) -> print("not-cancelable")
     }
 
-    var notCancelable <- stdlib.ioCancelAfter(10, stdlib.ioPure(1))
+    var notCancelable <- stdlib::ioCancelAfter(10, stdlib::ioPure(1))
     when(notCancelable) {
-        is stdlib.Ok(v) -> print("unexpected")
-        is stdlib.Err(e) -> print("not-cancelable")
+        is stdlib::Ok(v) -> print("unexpected")
+        is stdlib::Err(e) -> print("not-cancelable")
     }
 }
