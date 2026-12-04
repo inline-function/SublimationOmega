@@ -177,6 +177,7 @@
 - [x] M6 stdin/网络流句柄：`openStdin` / `openTcp`
 - [x] M6 TCP 服务端：`listenTcp` / `acceptTcp` / `localPort` / `closeServer`
 - [x] M6 stdlib `List[T]` 容器操作：length/append/map/filter/reverse/range/fold
+- [x] M6 `List[T]` 索引/切片/排序：`listGet`（越界 `Err`）/ `listTake` / `listDrop` / `listSlice` / `listSort`
 - [x] M6 `withStream` 自动关闭句柄（正常结束、失败、取消均关闭）
 - [x] M6 结构化并发：`race2` / `raceAll`（胜者取消其余）与 `ioFinally` 清理
 - [x] M6 `ioScope` 层级取消：作用域结束时取消所有子动作

@@ -1,0 +1,8 @@
+fun main(): IO[Null] {
+    var xs: stdlib.List[Nat] = stdlib.Cons(1, stdlib.Nil)
+    var bad = stdlib.listGet(xs, "zero")
+    when(bad) {
+        is stdlib.Ok(v) -> print("unexpected")
+        is stdlib.Err(e) -> print("unexpected")
+    }
+}

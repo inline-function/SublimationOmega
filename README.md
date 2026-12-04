@@ -56,7 +56,8 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、stdin/网络流句柄、
 TCP 服务端（`listenTcp` / `acceptTcp` / `localPort`）、`withStream` 自动关闭、
 结构化并发（`race2` / `raceAll` / `ioScope` / `ioFinally`）、
-泛型 `List[T]` 的 length/append/map/filter/reverse/range/fold、取消信号向子动作传播。
+泛型 `List[T]` 的 length/append/map/filter/reverse/range/fold、
+索引/切片/排序（`listGet` / `listSlice` / `listSort`）、取消信号向子动作传播。
 语言语义的完整设计见 [docs/spec/README.md](docs/spec/README.md)，
 决策记录见 [docs/spec/decisions.md](docs/spec/decisions.md)。
 

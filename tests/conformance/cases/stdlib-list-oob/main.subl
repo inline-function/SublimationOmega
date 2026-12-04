@@ -1,0 +1,15 @@
+fun main(): IO[Null] {
+    var xs: stdlib.List[Nat] = stdlib.Cons(1, stdlib.Cons(2, stdlib.Nil))
+    var past = stdlib.listGet(xs, 5)
+    when(past) {
+        is stdlib.Ok(v) -> print("unexpected")
+        is stdlib.Err(e) -> print("out-of-bounds")
+    }
+
+    var empty: stdlib.List[Nat] = stdlib.Nil
+    var none = stdlib.listGet(empty, 0)
+    when(none) {
+        is stdlib.Ok(v) -> print("unexpected")
+        is stdlib.Err(e) -> print("out-of-bounds")
+    }
+}

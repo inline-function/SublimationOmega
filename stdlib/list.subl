@@ -53,3 +53,33 @@ fun listFold[T, U](xs: List[T], init: U, step: (U, T) => U): U = when(xs) {
     Nil -> init
     is Cons(h, t) -> listFold(t, step(init, h), step)
 }
+
+fun listGet[T](xs: List[T], index: Nat): Result[T, Str] = when(xs) {
+    Nil -> Err("index out of bounds")
+    is Cons(h, t) -> if (index == 0) Ok(h) else listGet(t, index - 1)
+}
+
+fun listTake[T](xs: List[T], count: Nat): List[T] =
+    if (count == 0) Nil else when(xs) {
+        Nil -> Nil
+        is Cons(h, t) -> Cons(h, listTake(t, count - 1))
+    }
+
+fun listDrop[T](xs: List[T], count: Nat): List[T] =
+    if (count == 0) xs else when(xs) {
+        Nil -> Nil
+        is Cons(h, t) -> listDrop(t, count - 1)
+    }
+
+fun listSlice[T](xs: List[T], start: Nat, count: Nat): List[T] =
+    listTake(listDrop(xs, start), count)
+
+fun listInsert[T](xs: List[T], value: T, before: (T, T) => Bool): List[T] = when(xs) {
+    Nil -> Cons(value, Nil)
+    is Cons(h, t) -> if (before(value, h)) Cons(value, Cons(h, t)) else Cons(h, listInsert(t, value, before))
+}
+
+fun listSort[T](xs: List[T], before: (T, T) => Bool): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> listInsert(listSort(t, before), h, before)
+}

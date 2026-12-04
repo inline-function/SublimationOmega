@@ -1,0 +1,29 @@
+fun printList(xs: stdlib.List[Nat]): IO[Null] = when(xs) {
+    stdlib.Nil -> print("end")
+    is stdlib.Cons(h, t) :> {
+        print(toStr(h))
+        printList(t)
+    }
+}
+
+fun main(): IO[Null] {
+    var xs: stdlib.List[Nat] = stdlib.Cons(
+        5,
+        stdlib.Cons(1, stdlib.Cons(3, stdlib.Cons(2, stdlib.Cons(4, stdlib.Nil))))
+    )
+    var first = stdlib.listGet(xs, 0)
+    when(first) {
+        is stdlib.Ok(v) -> print(toStr(v))
+        is stdlib.Err(e) -> print("unexpected")
+    }
+    var last = stdlib.listGet(xs, 4)
+    when(last) {
+        is stdlib.Ok(v) -> print(toStr(v))
+        is stdlib.Err(e) -> print("unexpected")
+    }
+    printList(stdlib.listSlice(xs, 1, 3))
+    printList(stdlib.listSlice(xs, 4, 10))
+    printList(stdlib.listSlice(xs, 10, 2))
+    printList(stdlib.listSort(xs, { (a: Nat, b: Nat) => a < b }))
+    printList(stdlib.listSort(xs, { (a: Nat, b: Nat) => a > b }))
+}
