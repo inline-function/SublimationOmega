@@ -18,3 +18,38 @@ fun nlistSize(xs: NList): Nat = when(xs) {
     NListNil -> 0
     is NListCons(h, t) -> 1 + nlistSize(t)
 }
+
+fun listLength[T](xs: List[T]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + listLength(t)
+}
+
+fun listAppend[T](a: List[T], b: List[T]): List[T] = when(a) {
+    Nil -> b
+    is Cons(h, t) -> Cons(h, listAppend(t, b))
+}
+
+fun listMap[T, U](xs: List[T], f: (T) => U): List[U] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> Cons(f(h), listMap(t, f))
+}
+
+fun listFilter[T](xs: List[T], keep: (T) => Bool): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> if (keep(h)) Cons(h, listFilter(t, keep)) else listFilter(t, keep)
+}
+
+fun listReverseOnto[T](xs: List[T], acc: List[T]): List[T] = when(xs) {
+    Nil -> acc
+    is Cons(h, t) -> listReverseOnto(t, Cons(h, acc))
+}
+
+fun listReverse[T](xs: List[T]): List[T] = listReverseOnto(xs, Nil)
+
+fun listRange(n: Nat): List[Nat] =
+    if (n == 0) Nil else Cons(n - 1, listRange(n - 1))
+
+fun listFold[T, U](xs: List[T], init: U, step: (U, T) => U): U = when(xs) {
+    Nil -> init
+    is Cons(h, t) -> listFold(t, step(init, h), step)
+}

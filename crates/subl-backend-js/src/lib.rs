@@ -17,7 +17,46 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 let __streams = new Map();
 let __nextStreamId = 1n;
+let __servers = new Map();
+let __nextServerId = 1n;
 const __streamTagged = (tag, handle) => ({ __tag: tag, handle });
+const __serverTagged = (tag, handle) => ({ __tag: tag, handle });
+const __makeNetworkEntry = (socket) => {
+  const entry = {
+    kind: "network",
+    socket,
+    decoder: new StringDecoder("utf8"),
+    buffer: "",
+    eof: false,
+    flushed: false,
+    waiters: [],
+    wake: function () {
+      for (const waiter of this.waiters.splice(0)) waiter();
+    },
+    next: function () {
+      return new Promise((resolve) => {
+        if (this.eof) {
+          resolve(null);
+          return;
+        }
+        this.waiters.push(() => resolve(null));
+      });
+    },
+  };
+  socket.on("data", (chunk) => {
+    entry.buffer += entry.decoder.write(chunk);
+    entry.wake();
+  });
+  const finish = () => {
+    if (entry.eof) return;
+    entry.eof = true;
+    entry.wake();
+  };
+  socket.on("end", finish);
+  socket.on("close", finish);
+  socket.on("error", finish);
+  return entry;
+};
 const __scopeStorage = new AsyncLocalStorage();
 const __track = (action) => {
   const scope = __scopeStorage.getStore();
@@ -652,40 +691,7 @@ export const __root = {
           socket.once("error", reject);
         });
         const id = __nextStreamId++;
-        const entry = {
-          kind: "network",
-          socket,
-          decoder: new StringDecoder("utf8"),
-          buffer: "",
-          eof: false,
-          flushed: false,
-          waiters: [],
-          wake: function () {
-            for (const waiter of this.waiters.splice(0)) waiter();
-          },
-          next: function () {
-            return new Promise((resolve) => {
-              if (this.eof) {
-                resolve(null);
-                return;
-              }
-              this.waiters.push(() => resolve(null));
-            });
-          },
-        };
-        socket.on("data", (chunk) => {
-          entry.buffer += entry.decoder.write(chunk);
-          entry.wake();
-        });
-        const finish = () => {
-          if (entry.eof) return;
-          entry.eof = true;
-          entry.wake();
-        };
-        socket.on("end", finish);
-        socket.on("close", finish);
-        socket.on("error", finish);
-        __streams.set(String(id), entry);
+        __streams.set(String(id), __makeNetworkEntry(socket));
         return { __tag: okTag, value: __streamTagged(streamTag, id) };
       } catch (error) {
         return { __tag: errTag, error: String(error) };
@@ -780,6 +786,86 @@ export const __root = {
   closeStream: (stream) => ({
     run: async () => {
       await __closeStreamEntry(stream);
+      return null;
+    },
+  }),
+  listenTcp: (host, port, okTag, errTag, serverTag) => ({
+    run: async () => {
+      try {
+        const server = net.createServer();
+        await new Promise((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(Number(port), String(host), () => {
+            server.removeListener("error", reject);
+            resolve();
+          });
+        });
+        const id = __nextServerId++;
+        __servers.set(String(id), server);
+        return { __tag: okTag, value: __serverTagged(serverTag, id) };
+      } catch (error) {
+        return { __tag: errTag, error: String(error) };
+      }
+    },
+  }),
+  acceptTcp: (server, okTag, errTag, streamTag) => ({
+    run: async () => {
+      const listener = __servers.get(String(server.handle));
+      if (listener === undefined) {
+        return { __tag: errTag, error: "server is not listening" };
+      }
+      try {
+        const socket = await new Promise((resolve, reject) => {
+          const cleanup = () => {
+            listener.removeListener("connection", onConnection);
+            listener.removeListener("error", onError);
+          };
+          const onConnection = (connection) => {
+            cleanup();
+            resolve(connection);
+          };
+          const onError = (error) => {
+            cleanup();
+            reject(error);
+          };
+          listener.once("connection", onConnection);
+          listener.once("error", onError);
+        });
+        const id = __nextStreamId++;
+        __streams.set(String(id), __makeNetworkEntry(socket));
+        return { __tag: okTag, value: __streamTagged(streamTag, id) };
+      } catch (error) {
+        return { __tag: errTag, error: String(error) };
+      }
+    },
+  }),
+  localPort: (server, okTag, errTag) => ({
+    run: async () => {
+      const listener = __servers.get(String(server.handle));
+      if (listener === undefined) {
+        return { __tag: errTag, error: "server is not listening" };
+      }
+      const address = listener.address();
+      if (address === null || typeof address !== "object") {
+        return { __tag: errTag, error: "server has no TCP address" };
+      }
+      return { __tag: okTag, value: BigInt(address.port) };
+    },
+  }),
+  closeServer: (server) => ({
+    run: async () => {
+      const key = String(server.handle);
+      const listener = __servers.get(key);
+      if (listener !== undefined) {
+        __servers.delete(key);
+        await new Promise((resolve) => {
+          try {
+            listener.close(() => resolve());
+          } catch {
+            resolve();
+          }
+        });
+      }
       return null;
     },
   }),
@@ -1145,6 +1231,10 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "openWrite",
                         "openStdin",
                         "openTcp",
+                        "listenTcp",
+                        "acceptTcp",
+                        "localPort",
+                        "closeServer",
                         "readChunk",
                         "writeChunk",
                         "closeStream",
@@ -1220,6 +1310,23 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                             let err = stdlib_type_tag(ir, "Err")?;
                             let stream = stdlib_type_tag(ir, "Stream")?;
                             format!("__root.openStdin({ok:?}, {err:?}, {stream:?})")
+                        }
+                        "listenTcp" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            let server = stdlib_type_tag(ir, "Server")?;
+                            format!("__root.listenTcp({args}, {ok:?}, {err:?}, {server:?})")
+                        }
+                        "acceptTcp" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            let stream = stdlib_type_tag(ir, "Stream")?;
+                            format!("__root.acceptTcp({args}, {ok:?}, {err:?}, {stream:?})")
+                        }
+                        "localPort" => {
+                            let ok = stdlib_type_tag(ir, "Ok")?;
+                            let err = stdlib_type_tag(ir, "Err")?;
+                            format!("__root.localPort({args}, {ok:?}, {err:?})")
                         }
                         "readChunk" => {
                             let ok = stdlib_type_tag(ir, "Ok")?;

@@ -1,0 +1,52 @@
+fun main(): IO[Null] {
+    var listening <- stdlib.listenTcp("127.0.0.1", 0)
+    when(listening) {
+        is stdlib.Ok(server) :> {
+            var portResult <- stdlib.localPort(server)
+            when(portResult) {
+                is stdlib.Ok(port) :> {
+                    var pairResult <- stdlib.par2Plain(
+                        stdlib.acceptTcp(server),
+                        stdlib.openTcp("127.0.0.1", port)
+                    )
+                    when(pairResult) {
+                        is stdlib.Ok(pair) :> {
+                            var accepted = pair.first
+                            var client = pair.second
+                            when(accepted) {
+                                is stdlib.Ok(serverStream) :> {
+                                    when(client) {
+                                        is stdlib.Ok(clientStream) :> {
+                                            var wrote <- stdlib.writeChunk(clientStream, "ping")
+                                            var read <- stdlib.readChunk(serverStream, 4)
+                                            when(read) {
+                                                is stdlib.Ok(chunk) -> print(chunk.data)
+                                                is stdlib.Err(e) -> print("server-read-failed")
+                                            }
+                                            var wrote2 <- stdlib.writeChunk(serverStream, "pong")
+                                            var read2 <- stdlib.readChunk(clientStream, 4)
+                                            when(read2) {
+                                                is stdlib.Ok(chunk) -> print(chunk.data)
+                                                is stdlib.Err(e) -> print("client-read-failed")
+                                            }
+                                            var c1 <- stdlib.closeStream(clientStream)
+                                            var c2 <- stdlib.closeStream(serverStream)
+                                            print("streams-closed")
+                                        }
+                                        is stdlib.Err(e) -> print("connect-failed")
+                                    }
+                                }
+                                is stdlib.Err(e) -> print("accept-failed")
+                            }
+                            var closedServer <- stdlib.closeServer(server)
+                            print("server-closed")
+                        }
+                        is stdlib.Err(e) -> print("pair-failed")
+                    }
+                }
+                is stdlib.Err(e) -> print("port-failed")
+            }
+        }
+        is stdlib.Err(e) -> print("listen-failed")
+    }
+}

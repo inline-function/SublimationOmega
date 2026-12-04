@@ -104,6 +104,8 @@ map  : IO[T].((T) => U) => IO[U]
 - 取消信号经 `bind` / `then` / `map` 与 `par2` / `parAll` / `parMap` 传递给子动作
 - 流式 IO：`Stream` 句柄、`Chunk(data, eof)`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
 - stdin 与 TCP 流句柄：`openStdin` / `openTcp`；`withStream` 在正常结束、失败或取消时自动关闭
+- TCP 服务端：`listenTcp` / `acceptTcp` / `localPort` / `closeServer`
+- stdlib `List[T]`：`listLength` / `listAppend` / `listMap` / `listFilter` / `listReverse` / `listRange` / `listFold`
 - 结构化并发：`race2[A]` / `raceAll[A]` 返回首个成功并取消其余；`ioFinally[A]` 保证清理动作执行
 - `ioScope[A]` 建立子任务作用域：作用域结束或被取消时，层级取消所有已注册子动作
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk

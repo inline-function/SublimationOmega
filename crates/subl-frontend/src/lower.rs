@@ -1072,7 +1072,7 @@ impl<'a> Lowerer<'a> {
 
         self.check_post_body(&fun.body, &sig.post);
 
-        let body = self.expr(&fun.body);
+        let body = self.expr_expected(&fun.body, Some(sig.ret));
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
 
@@ -1300,10 +1300,18 @@ impl<'a> Lowerer<'a> {
                 cond,
                 then_branch,
                 else_branch,
-            } => self.lower_if(cond, then_branch, else_branch.as_deref(), ast.span),
+            } => self.lower_if(
+                cond,
+                then_branch,
+                else_branch.as_deref(),
+                ast.span,
+                expected,
+            ),
             ExprKindAst::BinOp { op, lhs, rhs } => self.lower_binop(*op, lhs, rhs, ast.span),
             ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span),
-            ExprKindAst::When { scrutinee, arms } => self.lower_when(scrutinee, arms, ast.span),
+            ExprKindAst::When { scrutinee, arms } => {
+                self.lower_when(scrutinee, arms, ast.span, expected)
+            }
             ExprKindAst::Field { receiver, name } => self.lower_field(receiver, name, ast.span),
             ExprKindAst::MethodCall {
                 receiver,
@@ -2179,6 +2187,7 @@ impl<'a> Lowerer<'a> {
         then_branch: &ExprAst,
         else_branch: Option<&ExprAst>,
         span: subl_ir::Span,
+        expected: Option<TypeId>,
     ) -> ExprId {
         let cond_id = self.expr(cond);
         self.expect_ty(
@@ -2191,7 +2200,8 @@ impl<'a> Lowerer<'a> {
 
         let saved = self.facts.clone();
         self.facts.push(cond_prop.clone());
-        let then_id = self.expr(then_branch);
+        let then_id = self.expr_expected(then_branch, expected);
+        let then_id = self.align_to_expected(then_id, expected, span);
         self.facts = saved;
         let then_ty = self.type_of(then_id);
 
@@ -2202,18 +2212,27 @@ impl<'a> Lowerer<'a> {
                     kind: PropKind::Not(Box::new(cond_prop)),
                     span: branch.span,
                 });
-                let else_id = self.expr(branch);
+                let else_id = self.expr_expected(branch, expected);
+                let else_id = self.align_to_expected(else_id, expected, span);
                 self.facts = saved;
                 let else_ty = self.type_of(else_id);
-                let result_ty = match unify(self.types, then_ty, else_ty) {
-                    Some(ty) => ty,
-                    None => {
-                        self.diags.push(
-                            Diagnostic::error("E-TYPE-MISMATCH", "`if` 两个分支类型不一致")
-                                .with_span(span),
-                        );
-                        then_ty
+                let result_ty = match expected {
+                    Some(expected_ty)
+                        if is_subtype(self.types, then_ty, expected_ty)
+                            && is_subtype(self.types, else_ty, expected_ty) =>
+                    {
+                        expected_ty
                     }
+                    _ => match unify(self.types, then_ty, else_ty) {
+                        Some(ty) => ty,
+                        None => {
+                            self.diags.push(
+                                Diagnostic::error("E-TYPE-MISMATCH", "`if` 两个分支类型不一致")
+                                    .with_span(span),
+                            );
+                            then_ty
+                        }
+                    },
                 };
                 (Some(else_id), result_ty)
             }
@@ -2707,6 +2726,25 @@ impl<'a> Lowerer<'a> {
             Some(instantiated)
         } else {
             None
+        }
+    }
+
+    fn align_to_expected(
+        &mut self,
+        value: ExprId,
+        expected: Option<TypeId>,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        match expected {
+            Some(expected_ty) => {
+                let actual = self.type_of(value);
+                if is_subtype(self.types, actual, expected_ty) {
+                    self.coerce(value, actual, expected_ty, span)
+                } else {
+                    value
+                }
+            }
+            None => value,
         }
     }
 
@@ -3274,7 +3312,13 @@ impl<'a> Lowerer<'a> {
         )
     }
 
-    fn lower_when(&mut self, scrutinee: &ExprAst, arms: &[ArmAst], span: subl_ir::Span) -> ExprId {
+    fn lower_when(
+        &mut self,
+        scrutinee: &ExprAst,
+        arms: &[ArmAst],
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
         let scrutinee_id = self.expr(scrutinee);
         let scrutinee_ty = self.type_of(scrutinee_id);
 
@@ -3285,6 +3329,7 @@ impl<'a> Lowerer<'a> {
         let mut has_wild = false;
         let mut lowered = Vec::new();
         let mut result_ty: Option<TypeId> = None;
+        let mut body_types: Vec<TypeId> = Vec::new();
 
         for arm in arms {
             let saved = self.locals.clone();
@@ -3295,21 +3340,50 @@ impl<'a> Lowerer<'a> {
                 &mut has_wild,
                 arm.span,
             );
-            let body = self.expr(&arm.body);
+            let body = self.expr_expected(&arm.body, expected);
+            let body = self.align_to_expected(body, expected, arm.span);
             let body_ty = self.type_of(body);
+            body_types.push(body_ty);
 
             result_ty = Some(match result_ty {
                 None => body_ty,
-                Some(previous) => match unify(self.types, previous, body_ty) {
-                    Some(ty) => ty,
-                    None => {
-                        self.diags.push(
-                            Diagnostic::error("E-TYPE-MISMATCH", "`when` 分支的返回类型不一致")
-                                .with_span(arm.span),
-                        );
-                        previous
+                Some(previous) => {
+                    if let Some(expected_ty) = expected {
+                        if is_subtype(self.types, previous, expected_ty)
+                            && is_subtype(self.types, body_ty, expected_ty)
+                        {
+                            expected_ty
+                        } else {
+                            match unify(self.types, previous, body_ty) {
+                                Some(ty) => ty,
+                                None => {
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E-TYPE-MISMATCH",
+                                            "`when` 分支的返回类型不一致",
+                                        )
+                                        .with_span(arm.span),
+                                    );
+                                    previous
+                                }
+                            }
+                        }
+                    } else {
+                        match unify(self.types, previous, body_ty) {
+                            Some(ty) => ty,
+                            None => {
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-TYPE-MISMATCH",
+                                        "`when` 分支的返回类型不一致",
+                                    )
+                                    .with_span(arm.span),
+                                );
+                                previous
+                            }
+                        }
                     }
-                },
+                }
             });
 
             self.locals = saved;
@@ -3318,6 +3392,15 @@ impl<'a> Lowerer<'a> {
                 body,
                 span: arm.span,
             });
+        }
+
+        if let Some(expected_ty) = expected {
+            if body_types
+                .iter()
+                .all(|body_ty| is_subtype(self.types, *body_ty, expected_ty))
+            {
+                result_ty = Some(expected_ty);
+            }
         }
 
         if !has_wild {
@@ -3911,6 +3994,37 @@ fn is_subtype_with(
     }
 
     match (types.get(actual), types.get(expected)) {
+        (Type::Union(actual_members), Type::Union(expected_members)) => {
+            actual_members.iter().all(|actual_member| {
+                expected_members.iter().any(|expected_member| {
+                    is_subtype_with(
+                        types,
+                        *actual_member,
+                        actual_subst,
+                        *expected_member,
+                        expected_subst,
+                    )
+                })
+            })
+        }
+        (Type::Union(actual_members), _) => actual_members.iter().all(|actual_member| {
+            is_subtype_with(
+                types,
+                *actual_member,
+                actual_subst,
+                expected,
+                expected_subst,
+            )
+        }),
+        (_, Type::Union(expected_members)) => expected_members.iter().any(|expected_member| {
+            is_subtype_with(
+                types,
+                actual,
+                actual_subst,
+                *expected_member,
+                expected_subst,
+            )
+        }),
         (
             Type::Named {
                 def: actual_def,
@@ -4032,19 +4146,6 @@ fn is_subtype_with(
                     .iter()
                     .zip(expected_args.iter())
                     .all(|(a, e)| is_subtype_with(types, *a, actual_subst, *e, expected_subst))
-        }
-        (Type::Union(actual_members), Type::Union(expected_members)) => {
-            actual_members.iter().all(|actual_member| {
-                expected_members.iter().any(|expected_member| {
-                    is_subtype_with(
-                        types,
-                        *actual_member,
-                        actual_subst,
-                        *expected_member,
-                        expected_subst,
-                    )
-                })
-            })
         }
         (Type::Prim(Prim::Nat), Type::Prim(Prim::Int))
         | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))

@@ -1,5 +1,6 @@
 struct Stream(handle: Nat)
 struct Chunk(data: Str, eof: Bool)
+struct Server(handle: Nat)
 
 @root fun strConcat(a: Str, b: Str): Str
 @root fun strLength(s: Str): Nat
@@ -35,6 +36,10 @@ struct Chunk(data: Str, eof: Bool)
 @root fun openWrite(path: Str): IO[Result[Stream, Str]]
 @root fun openStdin(): IO[Result[Stream, Str]]
 @root fun openTcp(host: Str, port: Nat): IO[Result[Stream, Str]]
+@root fun listenTcp(host: Str, port: Nat): IO[Result[Server, Str]]
+@root fun acceptTcp(server: Server): IO[Result[Stream, Str]]
+@root fun localPort(server: Server): IO[Result[Nat, Str]]
+@root fun closeServer(server: Server): IO[Null]
 @root fun readChunk(stream: Stream, maxBytes: Nat): IO[Result[Chunk, Str]]
 @root fun writeChunk(stream: Stream, text: Str): IO[Result[Null, Str]]
 @root fun closeStream(stream: Stream): IO[Null]
