@@ -1,0 +1,12 @@
+struct A
+struct B
+type AB = A | B
+
+fun all(x: AB): Str = when(x) {
+    is AB -> "all"
+}
+
+fun main(): IO[Null] {
+    print(all(A))
+    print(all(B))
+}

@@ -1,0 +1,9 @@
+fun guarded(x: Nat): Nat = when(x) {
+    0 if x >= 0 :> {
+        ∴ x >= 0
+        1
+    }
+    else -> 0
+}
+
+fun main(): IO[Null] = print(toStr(guarded(0)))

@@ -42,6 +42,25 @@ fn prove_depth(
         return prove_depth(&derived, goal, self_term, nat_ty, depth + 1);
     }
 
+    let mut expanded = facts.to_vec();
+    let mut added = false;
+    for fact in facts {
+        let mut conjuncts = Vec::new();
+        collect_conjuncts(fact, &mut conjuncts);
+        for conjunct in conjuncts {
+            if !expanded
+                .iter()
+                .any(|existing| existing.kind == conjunct.kind)
+            {
+                expanded.push(conjunct);
+                added = true;
+            }
+        }
+    }
+    if added {
+        return prove_depth(&expanded, goal, self_term, nat_ty, depth + 1);
+    }
+
     // DNF normalization: turn the goal into a disjunction of conjunctive
     // clauses and prove any one clause. This makes conjunctions under
     // disjunctions (and negated conjunctions) explicit.
@@ -138,6 +157,15 @@ fn prove_depth(
             }
             false
         }
+    }
+}
+
+fn collect_conjuncts(prop: &Prop, out: &mut Vec<Prop>) {
+    if let PropKind::And(lhs, rhs) = &prop.kind {
+        collect_conjuncts(lhs, out);
+        collect_conjuncts(rhs, out);
+    } else {
+        out.push(prop.clone());
     }
 }
 

@@ -1620,17 +1620,61 @@ impl<'a> Lowerer<'a> {
         args: &[ExprAst],
         span: subl_ir::Span,
     ) -> ExprId {
-        if let Some(sig) = self.resolve_sig(callee) {
-            if sig.is_root {
-                let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-                if !sig.dict_params.is_empty() {
-                    self.diags.push(
-                        Diagnostic::error("E-ROOT-CONSTRAINED", "`@root` 函数暂不支持 trait 约束")
+        if !self.locals.contains_key(callee) {
+            if let Some(sig) = self.resolve_sig(callee) {
+                if sig.is_root {
+                    let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+                    if !sig.dict_params.is_empty() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-ROOT-CONSTRAINED",
+                                "`@root` 函数暂不支持 trait 约束",
+                            )
                             .with_span(span),
+                        );
+                        return self.error_expr(span);
+                    }
+                    let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                    let params: Vec<TypeId> = sig
+                        .params
+                        .iter()
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .collect();
+                    let ret = self.substitute(sig.ret, &subst);
+                    self.coerce_args(&mut arg_ids, &params, span);
+                    return self.hir.add_expr(
+                        ExprKind::Call {
+                            callee: Callee::Root(sig.root_key.clone()),
+                            args: arg_ids,
+                        },
+                        ret,
+                        span,
                     );
-                    return self.error_expr(span);
                 }
-                let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                let (mut arg_ids, subst) = if !sig.type_params.is_empty() && type_args.is_empty() {
+                    let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+                    let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                    (arg_ids, subst)
+                } else {
+                    let subst = if type_args.is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        self.build_substitution(&sig, type_args, &[], span)
+                    };
+                    let expected_params: Vec<TypeId> = sig
+                        .params
+                        .iter()
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .collect();
+                    let arg_ids = args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, arg)| {
+                            self.expr_expected(arg, expected_params.get(index).copied())
+                        })
+                        .collect();
+                    (arg_ids, subst)
+                };
                 let params: Vec<TypeId> = sig
                     .params
                     .iter()
@@ -1638,99 +1682,61 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 let ret = self.substitute(sig.ret, &subst);
                 self.coerce_args(&mut arg_ids, &params, span);
+
+                let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
+                for (name, arg) in sig.param_names.iter().zip(args.iter()) {
+                    if let Some(term) = term_of_ast(arg) {
+                        param_map.insert(name.clone(), term);
+                    }
+                }
+                for pre in &sig.pre {
+                    let goal = subst_prop_with(pre, &param_map);
+                    if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
+                        self.diags.push(
+                            Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件")
+                                .with_span(span),
+                        );
+                    }
+                }
+
+                let ret = self.refine_return(ret, &sig.post);
+
+                let mut companion_args = Vec::new();
+                for arg in args {
+                    if let Some(term) = term_of_ast(arg) {
+                        companion_args.push(term);
+                    }
+                }
+                let companion = Prop {
+                    kind: PropKind::Companion {
+                        name: callee.to_string(),
+                        args: companion_args,
+                    },
+                    span,
+                };
+                self.facts.push(companion.clone());
+                for post in &sig.post {
+                    let post = subst_prop_with(post, &param_map);
+                    self.facts.push(Prop {
+                        kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                        span,
+                    });
+                }
+
+                for dict in &sig.dict_params {
+                    let arg = self.build_dict_arg(dict, &subst, span);
+                    arg_ids.push(arg);
+                }
+
                 return self.hir.add_expr(
                     ExprKind::Call {
-                        callee: Callee::Root(sig.root_key.clone()),
+                        callee: Callee::Def(sig.id),
                         args: arg_ids,
                     },
                     ret,
                     span,
                 );
             }
-            let (mut arg_ids, subst) = if !sig.type_params.is_empty() && type_args.is_empty() {
-                let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-                let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
-                (arg_ids, subst)
-            } else {
-                let subst = if type_args.is_empty() {
-                    BTreeMap::new()
-                } else {
-                    self.build_substitution(&sig, type_args, &[], span)
-                };
-                let expected_params: Vec<TypeId> = sig
-                    .params
-                    .iter()
-                    .map(|ty| self.substitute(*ty, &subst))
-                    .collect();
-                let arg_ids = args
-                    .iter()
-                    .enumerate()
-                    .map(|(index, arg)| {
-                        self.expr_expected(arg, expected_params.get(index).copied())
-                    })
-                    .collect();
-                (arg_ids, subst)
-            };
-            let params: Vec<TypeId> = sig
-                .params
-                .iter()
-                .map(|ty| self.substitute(*ty, &subst))
-                .collect();
-            let ret = self.substitute(sig.ret, &subst);
-            self.coerce_args(&mut arg_ids, &params, span);
-
-            let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
-            for (name, arg) in sig.param_names.iter().zip(args.iter()) {
-                if let Some(term) = term_of_ast(arg) {
-                    param_map.insert(name.clone(), term);
-                }
-            }
-            for pre in &sig.pre {
-                let goal = subst_prop_with(pre, &param_map);
-                if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
-                    self.diags.push(
-                        Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件").with_span(span),
-                    );
-                }
-            }
-
-            let ret = self.refine_return(ret, &sig.post);
-
-            let mut companion_args = Vec::new();
-            for arg in args {
-                if let Some(term) = term_of_ast(arg) {
-                    companion_args.push(term);
-                }
-            }
-            let companion = Prop {
-                kind: PropKind::Companion {
-                    name: callee.to_string(),
-                    args: companion_args,
-                },
-                span,
-            };
-            self.facts.push(companion.clone());
-            for post in &sig.post {
-                let post = subst_prop_with(post, &param_map);
-                self.facts.push(Prop {
-                    kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
-                    span,
-                });
-            }
-
-            for dict in &sig.dict_params {
-                let arg = self.build_dict_arg(dict, &subst, span);
-                arg_ids.push(arg);
-            }
-
-            return self.hir.add_expr(
-                ExprKind::Call {
-                    callee: Callee::Def(sig.id),
-                    args: arg_ids,
-                },
-                ret,
-                span,
-            );
         }
 
         if let Some(info) = self.resolve_struct(callee) {
@@ -4244,8 +4250,16 @@ impl<'a> Lowerer<'a> {
         let mut body_types: Vec<TypeId> = Vec::new();
         let outer_facts = self.facts.clone();
         let mut branch_props: Vec<Prop> = Vec::new();
+        let mut type_coverage: Vec<TypeId> = Vec::new();
 
         for arm in arms {
+            if let PatternAst::Is { name, bindings } = &arm.pattern {
+                if bindings.is_empty() && self.resolve_struct(name).is_none() {
+                    if let Some(ty) = self.resolve_value_type_name(name) {
+                        type_coverage.push(ty);
+                    }
+                }
+            }
             self.facts = outer_facts.clone();
             for previous in &branch_props {
                 self.facts.push(Prop {
@@ -4335,7 +4349,9 @@ impl<'a> Lowerer<'a> {
                 None => scrutinee_struct
                     .map(|def| covered.contains(&def))
                     .unwrap_or(false),
-            };
+            } || type_coverage
+                .iter()
+                .any(|ty| is_subtype(self.types, scrutinee_ty, *ty));
             if !exhaustive {
                 self.diags.push(
                     Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")

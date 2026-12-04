@@ -1,0 +1,9 @@
+struct A
+struct B
+type AB = A | B
+
+fun bad(x: AB): Str = when(x) {
+    is Nat -> "n"
+}
+
+fun main(): IO[Null] = print("x")
