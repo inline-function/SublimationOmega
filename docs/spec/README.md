@@ -104,7 +104,9 @@ map  : IO[T].((T) => U) => IO[U]
 - 取消信号经 `bind` / `then` / `map` 与 `par2` / `parAll` / `parMap` 传递给子动作
 - 流式 IO：`Stream` 句柄、`Chunk(data, eof)`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
 - stdin 与 TCP 流句柄：`openStdin` / `openTcp`；`withStream` 在正常结束、失败或取消时自动关闭
-- TCP 服务端：`listenTcp` / `acceptTcp` / `localPort` / `closeServer`
+- TCP 服务端：`listenTcp` / `acceptTcp` / `localPort` / `closeServer`；`acceptTcpMany` 批量接受连接
+- TLS：`listenTls`（PEM 证书/私钥）与 `openTls`（可选 CA 校验）；握手失败使 accept 返回 `Err`
+- 网络超时：`openTcpTimeout` / `openTlsTimeout` / `acceptTcpTimeout`，超时错误为 `"timeout"`
 - stdlib `List[T]`：`listLength` / `listAppend` / `listMap` / `listFilter` / `listReverse` / `listRange` / `listFold`
 - `List[T]` 索引/切片/排序：`listGet`（越界返回 `Err`）/ `listTake` / `listDrop` / `listSlice` / `listSort`
 - 结构化并发：`race2[A]` / `raceAll[A]` 返回首个成功并取消其余；`ioFinally[A]` 保证清理动作执行

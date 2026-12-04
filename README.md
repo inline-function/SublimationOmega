@@ -54,7 +54,8 @@ trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参�
 异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]`、列表版 `parAll[A]`、
 并发映射 `parMap[A, B]`、超时与取消 `ioTimeout` / `ioCancelAfter`、
 流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、stdin/网络流句柄、
-TCP 服务端（`listenTcp` / `acceptTcp` / `localPort`）、`withStream` 自动关闭、
+TCP 服务端（`listenTcp` / `acceptTcp` / `localPort`）、多客户端 `acceptTcpMany`、
+TLS（`listenTls` / `openTls`）与网络超时（`openTcpTimeout` / `openTlsTimeout` / `acceptTcpTimeout`）、`withStream` 自动关闭、
 结构化并发（`race2` / `raceAll` / `ioScope` / `ioFinally`）、
 泛型 `List[T]` 的 length/append/map/filter/reverse/range/fold、
 索引/切片/排序（`listGet` / `listSlice` / `listSort`）、取消信号向子动作传播。

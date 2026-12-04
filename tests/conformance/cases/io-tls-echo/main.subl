@@ -1,0 +1,53 @@
+fun main(): IO[Null] {
+    var cert <- stdlib.readFile("../cert.pem")
+    var key <- stdlib.readFile("../key.pem")
+    var listening <- stdlib.listenTls("localhost", 0, cert, key)
+    when(listening) {
+        is stdlib.Ok(server) :> {
+            var portResult <- stdlib.localPort(server)
+            when(portResult) {
+                is stdlib.Ok(port) :> {
+                    var pairResult <- stdlib.par2Plain(
+                        stdlib.acceptTcp(server),
+                        stdlib.openTls("localhost", port, cert)
+                    )
+                    when(pairResult) {
+                        is stdlib.Ok(pair) :> {
+                            var accepted = pair.first
+                            var client = pair.second
+                            when(accepted) {
+                                is stdlib.Ok(serverStream) :> {
+                                    when(client) {
+                                        is stdlib.Ok(clientStream) :> {
+                                            var wrote <- stdlib.writeChunk(clientStream, "secure")
+                                            var read <- stdlib.readChunk(serverStream, 6)
+                                            when(read) {
+                                                is stdlib.Ok(chunk) -> print(chunk.data)
+                                                is stdlib.Err(e) -> print("server-read-failed")
+                                            }
+                                            var wrote2 <- stdlib.writeChunk(serverStream, "hello!")
+                                            var read2 <- stdlib.readChunk(clientStream, 6)
+                                            when(read2) {
+                                                is stdlib.Ok(chunk) -> print(chunk.data)
+                                                is stdlib.Err(e) -> print("client-read-failed")
+                                            }
+                                            var c1 <- stdlib.closeStream(clientStream)
+                                            var c2 <- stdlib.closeStream(serverStream)
+                                            print("tls-closed")
+                                        }
+                                        is stdlib.Err(e) -> print("tls-connect-failed")
+                                    }
+                                }
+                                is stdlib.Err(e) -> print("tls-accept-failed")
+                            }
+                            var closedServer <- stdlib.closeServer(server)
+                        }
+                        is stdlib.Err(e) -> print("pair-failed")
+                    }
+                }
+                is stdlib.Err(e) -> print("port-failed")
+            }
+        }
+        is stdlib.Err(e) -> print("listen-failed")
+    }
+}

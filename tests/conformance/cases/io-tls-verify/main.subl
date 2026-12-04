@@ -1,0 +1,39 @@
+fun main(): IO[Null] {
+    var cert <- stdlib.readFile("../cert.pem")
+    var key <- stdlib.readFile("../key.pem")
+    var listening <- stdlib.listenTls("localhost", 0, cert, key)
+    when(listening) {
+        is stdlib.Ok(server) :> {
+            var portResult <- stdlib.localPort(server)
+            when(portResult) {
+                is stdlib.Ok(port) :> {
+                    var pairResult <- stdlib.par2Plain(
+                        stdlib.acceptTcp(server),
+                        stdlib.openTls("localhost", port, "")
+                    )
+                    when(pairResult) {
+                        is stdlib.Ok(pair) :> {
+                            var serverSide = pair.first
+                            var clientSide = pair.second
+                            when(clientSide) {
+                                is stdlib.Ok(s) -> print("unexpected")
+                                is stdlib.Err(e) -> print("verify-failed")
+                            }
+                            when(serverSide) {
+                                is stdlib.Ok(s) :> {
+                                    var c <- stdlib.closeStream(s)
+                                }
+                                is stdlib.Err(e) -> print("accept-error")
+                            }
+                            var closed <- stdlib.closeServer(server)
+                            print("closed")
+                        }
+                        is stdlib.Err(e) -> print("pair-error")
+                    }
+                }
+                is stdlib.Err(e) -> print("port-failed")
+            }
+        }
+        is stdlib.Err(e) -> print("listen-failed")
+    }
+}

@@ -176,6 +176,9 @@
 - [x] M6 流式 IO：`Stream` / `Chunk`、`openRead` / `openWrite` / `readChunk` / `writeChunk` / `closeStream`
 - [x] M6 stdin/网络流句柄：`openStdin` / `openTcp`
 - [x] M6 TCP 服务端：`listenTcp` / `acceptTcp` / `localPort` / `closeServer`
+- [x] M6 TLS：`listenTls` / `openTls`（CA 校验）与自签名证书正/负例
+- [x] M6 网络超时：`openTcpTimeout` / `openTlsTimeout` / `acceptTcpTimeout`
+- [x] M6 多客户端 server：`acceptTcpMany` 与多连接 echo 用例
 - [x] M6 stdlib `List[T]` 容器操作：length/append/map/filter/reverse/range/fold
 - [x] M6 `List[T]` 索引/切片/排序：`listGet`（越界 `Err`）/ `listTake` / `listDrop` / `listSlice` / `listSort`
 - [x] M6 `withStream` 自动关闭句柄（正常结束、失败、取消均关闭）

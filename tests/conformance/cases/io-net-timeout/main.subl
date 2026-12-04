@@ -1,0 +1,43 @@
+fun main(): IO[Null] {
+    var listening <- stdlib.listenTcp("127.0.0.1", 0)
+    when(listening) {
+        is stdlib.Ok(server) :> {
+            var portResult <- stdlib.localPort(server)
+            when(portResult) {
+                is stdlib.Ok(port) :> {
+                    var accepted <- stdlib.acceptTcpTimeout(server, 30)
+                    when(accepted) {
+                        is stdlib.Ok(s) -> print("unexpected")
+                        is stdlib.Err(e) -> print(if (e == "timeout") "accept-timeout" else "accept-error")
+                    }
+
+                    var pairResult <- stdlib.par2Plain(
+                        stdlib.acceptTcp(server),
+                        stdlib.openTlsTimeout("localhost", port, "", 60)
+                    )
+                    when(pairResult) {
+                        is stdlib.Ok(pair) :> {
+                            var serverSide = pair.first
+                            var tlsSide = pair.second
+                            when(tlsSide) {
+                                is stdlib.Ok(s) -> print("unexpected")
+                                is stdlib.Err(e) -> print(if (e == "timeout") "tls-timeout" else "tls-error")
+                            }
+                            when(serverSide) {
+                                is stdlib.Ok(s) :> {
+                                    var c <- stdlib.closeStream(s)
+                                }
+                                is stdlib.Err(e) -> print("accept-error")
+                            }
+                            var closed <- stdlib.closeServer(server)
+                            print("closed")
+                        }
+                        is stdlib.Err(e) -> print("pair-error")
+                    }
+                }
+                is stdlib.Err(e) -> print("port-failed")
+            }
+        }
+        is stdlib.Err(e) -> print("listen-failed")
+    }
+}
