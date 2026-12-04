@@ -1,0 +1,15 @@
+struct Circle(radius: Nat)
+struct Rect(width: Nat, height: Nat)
+type Shape = Circle | Rect
+
+fun area(s: Shape): Nat = when(s) {
+    is Circle(r) -> s.radius * s.radius * 3
+    is Rect(w, h) -> s.width * s.height
+}
+
+fun main(): IO[Null] {
+    var circle: Shape = Circle(3)
+    var rect: Shape = Rect(3, 4)
+    print(toStr(area(circle)))
+    print(toStr(area(rect)))
+}

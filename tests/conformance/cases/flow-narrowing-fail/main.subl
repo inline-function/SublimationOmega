@@ -1,0 +1,13 @@
+struct Circle(radius: Nat)
+struct Rect(width: Nat, height: Nat)
+type Shape = Circle | Rect
+
+fun bad(s: Shape): Nat = when(s) {
+    is Circle(r) :> {
+        var width = s.width
+        r
+    }
+    is Rect(w, h) -> w * h
+}
+
+fun main(): IO[Null] = print("unexpected")

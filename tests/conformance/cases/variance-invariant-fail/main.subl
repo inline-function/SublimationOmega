@@ -1,0 +1,7 @@
+struct Cell[T](get: () => T, set: (T) => Nat)
+
+fun main(): IO[Null] {
+    var cellNat: Cell[Nat] = Cell({ () => 1 }, { (n: Nat) => 0 })
+    var cellInt: Cell[Int] = cellNat
+    print("unexpected")
+}

@@ -95,7 +95,7 @@
 - [x] rank-2 参数 + 泛型 lambda 值（无需显式 forall 包装）
 - [x] 负例诊断 `E-LAMBDA-PARAM-TYPE`、`E-CANNOT-INFER` 与 rank-N 类型不匹配
 - [ ] 联合归一化
-- [ ] 变构
+- [x] 变构：由字段/成员推导协变、逆变、不变，`Box[Nat] <: Box[Int]`、`Consumer[Int] <: Consumer[Nat]`
 - [ ] 类型检查与穷尽性（trait 部分）
 
 ## M3 证明 / refinement / 停机
@@ -121,7 +121,7 @@
 - [x] 后件驱动的 Int → Nat 收窄
 - [x] 结构递归停机检查（Nat 前驱 / 构造子字段）
 - [x] 互递归拒绝（`E-MUTUAL-RECURSION`）
-- [ ] 流敏感收窄（`when`/`is`）
+- [x] 流敏感收窄（`when`/`is`）：分支内 scrutinee 收窄到构造子类型
 - [ ] 互递归 size-change 分析
 
 ## M4 trait / 见证 / 变构

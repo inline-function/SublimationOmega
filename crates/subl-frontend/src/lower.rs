@@ -3340,6 +3340,18 @@ impl<'a> Lowerer<'a> {
                 &mut has_wild,
                 arm.span,
             );
+
+            let narrowed_def = match &arm.pattern {
+                PatternAst::Name(name) => self.resolve_struct(name).map(|info| info.def),
+                PatternAst::Is { name, .. } => self.resolve_struct(name).map(|info| info.def),
+                _ => None,
+            };
+            if let (ExprKindAst::Var(variable), Some(def)) = (&scrutinee.kind, narrowed_def) {
+                if let Some(narrowed_ty) = self.narrowed_member_type(scrutinee_ty, def) {
+                    self.locals.insert(variable.clone(), narrowed_ty);
+                }
+            }
+
             let body = self.expr_expected(&arm.body, expected);
             let body = self.align_to_expected(body, expected, arm.span);
             let body_ty = self.type_of(body);
@@ -3547,6 +3559,38 @@ impl<'a> Lowerer<'a> {
                 }
                 Pattern::LitBool(*value)
             }
+        }
+    }
+
+    fn narrowed_member_type(&mut self, scrutinee_ty: TypeId, member_def: DefId) -> Option<TypeId> {
+        match self.types.get(scrutinee_ty).clone() {
+            Type::Named { def, args } => {
+                if def == member_def {
+                    return Some(scrutinee_ty);
+                }
+                if let Some(union) = self.types.union_def(def).cloned() {
+                    let union_subst: BTreeMap<u32, TypeId> = args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, arg)| (index as u32, *arg))
+                        .collect();
+                    for member in &union.members {
+                        if type_head_def(self.types, *member) == Some(member_def) {
+                            return Some(self.substitute(*member, &union_subst));
+                        }
+                    }
+                }
+                self.types.type_of_def(member_def)
+            }
+            Type::Union(members) => {
+                for member in members {
+                    if type_head_def(self.types, member) == Some(member_def) {
+                        return Some(member);
+                    }
+                }
+                self.types.type_of_def(member_def)
+            }
+            _ => self.types.type_of_def(member_def),
         }
     }
 
@@ -3925,6 +3969,183 @@ fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Variance {
+    Neutral,
+    Covariant,
+    Contravariant,
+    Invariant,
+}
+
+fn combine_variance(left: Variance, right: Variance) -> Variance {
+    match (left, right) {
+        (Variance::Neutral, other) | (other, Variance::Neutral) => other,
+        (Variance::Invariant, _) | (_, Variance::Invariant) => Variance::Invariant,
+        (Variance::Covariant, Variance::Covariant) => Variance::Covariant,
+        (Variance::Contravariant, Variance::Contravariant) => Variance::Contravariant,
+        _ => Variance::Invariant,
+    }
+}
+
+fn compose_variance(outer: Variance, inner: Variance) -> Variance {
+    match (outer, inner) {
+        (Variance::Neutral, _) | (_, Variance::Neutral) => Variance::Neutral,
+        (Variance::Invariant, _) | (_, Variance::Invariant) => Variance::Invariant,
+        (Variance::Covariant, Variance::Covariant) => Variance::Covariant,
+        (Variance::Contravariant, Variance::Contravariant) => Variance::Covariant,
+        _ => Variance::Contravariant,
+    }
+}
+
+fn invert_variance(variance: Variance) -> Variance {
+    match variance {
+        Variance::Neutral => Variance::Neutral,
+        Variance::Covariant => Variance::Contravariant,
+        Variance::Contravariant => Variance::Covariant,
+        Variance::Invariant => Variance::Invariant,
+    }
+}
+
+fn def_type_param_count(types: &TypeTable, def: DefId) -> Option<usize> {
+    if let Some(struct_def) = types.struct_def(def) {
+        return Some(struct_def.type_params.len());
+    }
+    if let Some(union_def) = types.union_def(def) {
+        return Some(union_def.type_params.len());
+    }
+    types.alias_def(def).map(|alias| alias.type_params.len())
+}
+
+fn variance_of_def_param(
+    types: &TypeTable,
+    def: DefId,
+    param: u32,
+    visiting: &mut BTreeSet<(DefId, u32)>,
+) -> Variance {
+    if !visiting.insert((def, param)) {
+        // Recursive type constructors are treated conservatively.
+        return Variance::Invariant;
+    }
+    let variance = if let Some(struct_def) = types.struct_def(def) {
+        let mut variance = Variance::Neutral;
+        for field in &struct_def.fields {
+            variance =
+                combine_variance(variance, variance_of_type(types, field.ty, param, visiting));
+        }
+        variance
+    } else if let Some(union_def) = types.union_def(def) {
+        let mut variance = Variance::Neutral;
+        for member in &union_def.members {
+            variance =
+                combine_variance(variance, variance_of_type(types, *member, param, visiting));
+        }
+        variance
+    } else if let Some(alias_def) = types.alias_def(def) {
+        variance_of_type(types, alias_def.target, param, visiting)
+    } else {
+        Variance::Neutral
+    };
+    visiting.remove(&(def, param));
+    variance
+}
+
+fn variance_of_type(
+    types: &TypeTable,
+    ty: TypeId,
+    param: u32,
+    visiting: &mut BTreeSet<(DefId, u32)>,
+) -> Variance {
+    match types.get(ty).clone() {
+        Type::Param(index) => {
+            if index == param {
+                Variance::Covariant
+            } else {
+                Variance::Neutral
+            }
+        }
+        Type::Prim(_) | Type::Dict(_) => Variance::Neutral,
+        Type::Io(inner) => variance_of_type(types, inner, param, visiting),
+        Type::Fun { params, ret } => {
+            let mut variance = variance_of_type(types, ret, param, visiting);
+            for param_ty in params {
+                variance = combine_variance(
+                    variance,
+                    invert_variance(variance_of_type(types, param_ty, param, visiting)),
+                );
+            }
+            variance
+        }
+        Type::Named { def, args } => {
+            let Some(def_params) = def_type_param_count(types, def) else {
+                return Variance::Neutral;
+            };
+            let mut variance = Variance::Neutral;
+            for (index, arg) in args.iter().enumerate() {
+                if index >= def_params {
+                    break;
+                }
+                let inner = variance_of_type(types, *arg, param, visiting);
+                let outer = variance_of_def_param(types, def, index as u32, visiting);
+                variance = combine_variance(variance, compose_variance(outer, inner));
+            }
+            variance
+        }
+        Type::Union(members) => {
+            let mut variance = Variance::Neutral;
+            for member in members {
+                variance =
+                    combine_variance(variance, variance_of_type(types, member, param, visiting));
+            }
+            variance
+        }
+        Type::App { args, .. } => {
+            let mut variance = Variance::Neutral;
+            for arg in args {
+                variance =
+                    combine_variance(variance, variance_of_type(types, arg, param, visiting));
+            }
+            variance
+        }
+        Type::Forall { body, .. } => variance_of_type(types, body, param, visiting),
+    }
+}
+
+fn variance_of_param(types: &TypeTable, def: DefId, param: u32) -> Variance {
+    let mut visiting = BTreeSet::new();
+    match variance_of_def_param(types, def, param, &mut visiting) {
+        Variance::Neutral => Variance::Covariant,
+        variance => variance,
+    }
+}
+
+fn args_subtype_with(
+    types: &TypeTable,
+    def: DefId,
+    actual_args: &[TypeId],
+    actual_subst: &BTreeMap<u32, TypeId>,
+    expected_args: &[TypeId],
+    expected_subst: &BTreeMap<u32, TypeId>,
+) -> bool {
+    actual_args
+        .iter()
+        .zip(expected_args.iter())
+        .enumerate()
+        .all(
+            |(index, (actual, expected))| match variance_of_param(types, def, index as u32) {
+                Variance::Neutral | Variance::Covariant => {
+                    is_subtype_with(types, *actual, actual_subst, *expected, expected_subst)
+                }
+                Variance::Contravariant => {
+                    is_subtype_with(types, *expected, expected_subst, *actual, actual_subst)
+                }
+                Variance::Invariant => {
+                    is_subtype_with(types, *actual, actual_subst, *expected, expected_subst)
+                        && is_subtype_with(types, *expected, expected_subst, *actual, actual_subst)
+                }
+            },
+        )
+}
+
 fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     is_subtype_with(types, actual, &BTreeMap::new(), expected, &BTreeMap::new())
 }
@@ -4040,9 +4261,14 @@ fn is_subtype_with(
 
             if let (Some(actual_union), Some(expected_union)) = (actual_union, expected_union) {
                 if actual_def == expected_def && actual_args.len() == expected_args.len() {
-                    return actual_args.iter().zip(expected_args.iter()).all(|(a, e)| {
-                        is_subtype_with(types, *a, actual_subst, *e, expected_subst)
-                    });
+                    return args_subtype_with(
+                        types,
+                        *actual_def,
+                        actual_args,
+                        actual_subst,
+                        expected_args,
+                        expected_subst,
+                    );
                 }
                 let actual_subst = union_substitution(types, actual_args, actual_subst);
                 let expected_subst = union_substitution(types, expected_args, expected_subst);
@@ -4060,10 +4286,14 @@ fn is_subtype_with(
             }
 
             if actual_def == expected_def && actual_args.len() == expected_args.len() {
-                return actual_args
-                    .iter()
-                    .zip(expected_args.iter())
-                    .all(|(a, e)| is_subtype_with(types, *a, actual_subst, *e, expected_subst));
+                return args_subtype_with(
+                    types,
+                    *actual_def,
+                    actual_args,
+                    actual_subst,
+                    expected_args,
+                    expected_subst,
+                );
             }
 
             if let Some(expected_union) = expected_union {
