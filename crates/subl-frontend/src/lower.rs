@@ -614,6 +614,28 @@ fn resolve_type_in(
                 ret,
             })
         }
+        TypeKindAst::Forall {
+            params: forall_params,
+            body,
+        } => {
+            let mut inner = params.clone();
+            let base = inner
+                .values()
+                .map(|(index, _)| *index + 1)
+                .max()
+                .unwrap_or(0);
+            let mut bound = Vec::new();
+            for (offset, param) in forall_params.iter().enumerate() {
+                let index = base + offset as u32;
+                inner.insert(param.name.clone(), (index, param.kind));
+                bound.push((index, param.kind));
+            }
+            let body = resolve_type_in(types, type_names, &inner, body, diags);
+            types.intern(Type::Forall {
+                params: bound,
+                body,
+            })
+        }
         TypeKindAst::Named(name, args) => {
             if let Some((index, kind)) = params.get(name).copied() {
                 if args.is_empty() {
@@ -974,20 +996,34 @@ impl<'a> Lowerer<'a> {
                 );
                 return self.error_expr(span);
             }
-            if !sig.type_params.is_empty() {
-                self.diags.push(
-                    Diagnostic::error(
-                        "E-CANNOT-INFER",
-                        format!("泛型函数 `{name}` 作为值需要显式类型实参"),
-                    )
-                    .with_span(span),
-                );
-                return self.error_expr(span);
-            }
-            let ty = self.types.intern(Type::Fun {
-                params: sig.params.clone(),
-                ret: sig.ret,
-            });
+            let ty = if sig.type_params.is_empty() {
+                self.types.intern(Type::Fun {
+                    params: sig.params.clone(),
+                    ret: sig.ret,
+                })
+            } else {
+                if !sig.dict_params.is_empty() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-FUNREF-CONSTRAINED",
+                            "暂不支持带 trait 约束的泛型函数值",
+                        )
+                        .with_span(span),
+                    );
+                    return self.error_expr(span);
+                }
+                let body = self.types.intern(Type::Fun {
+                    params: sig.params.clone(),
+                    ret: sig.ret,
+                });
+                let params = sig
+                    .type_params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, param)| (index as u32, param.kind))
+                    .collect();
+                self.types.intern(Type::Forall { params, body })
+            };
             return self.hir.add_expr(
                 ExprKind::FunRef {
                     def: sig.id,
@@ -1256,7 +1292,12 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        if !type_args.is_empty() {
+        let local_forall = self
+            .locals
+            .get(callee)
+            .map(|ty| matches!(self.types.get(*ty), Type::Forall { .. }))
+            .unwrap_or(false);
+        if !type_args.is_empty() && !local_forall {
             self.diags.push(
                 Diagnostic::error("E-GENERICS-UNSUPPORTED", "该调用不接受类型实参").with_span(span),
             );
@@ -1275,6 +1316,51 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(ty) = self.locals.get(callee).copied() {
+            let ty = if let Type::Forall {
+                params: bound,
+                body,
+            } = self.types.get(ty).clone()
+            {
+                if type_args.is_empty() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-CANNOT-INFER",
+                            format!("多态函数值 `{callee}` 需要显式类型实参"),
+                        )
+                        .with_span(span),
+                    );
+                    ty
+                } else {
+                    if type_args.len() != bound.len() {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-ARITY",
+                                format!(
+                                    "`{callee}` 期望 {} 个类型实参，实际 {} 个",
+                                    bound.len(),
+                                    type_args.len()
+                                ),
+                            )
+                            .with_span(span),
+                        );
+                    }
+                    let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+                    for ((index, _), ast) in bound.iter().zip(type_args.iter()) {
+                        let arg = resolve_type_in(
+                            self.types,
+                            self.type_names,
+                            &self.type_params_map,
+                            ast,
+                            self.diags,
+                        );
+                        subst.insert(*index, arg);
+                    }
+                    self.substitute(body, &subst)
+                }
+            } else {
+                ty
+            };
+
             if let Type::Fun { params, ret } = self.types.get(ty).clone() {
                 self.coerce_args(&mut arg_ids, &params, span);
                 let func = self
@@ -1398,6 +1484,14 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 self.types.intern(Type::App { func, args })
+            }
+            Type::Forall { params, body } => {
+                let mut inner = subst.clone();
+                for (index, _) in &params {
+                    inner.remove(index);
+                }
+                let body = self.substitute(body, &inner);
+                self.types.intern(Type::Forall { params, body })
             }
             Type::Union(members) => {
                 let members = members
@@ -2711,6 +2805,21 @@ fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
             out.push(']');
             out
         }
+        Type::Forall { params, body } => {
+            let mut out = String::from("forall [");
+            for (index, (param, kind)) in params.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&format!("T{param}"));
+                if *kind == Kind::Constructor {
+                    out.push_str("[_]");
+                }
+            }
+            out.push_str("] ");
+            out.push_str(&type_label(types, symbols, *body));
+            out
+        }
         Type::Dict(def) => format!("Dict[{}]", symbols.get(*def).name),
         _ => "?".to_string(),
     }
@@ -2723,6 +2832,7 @@ fn type_mangle(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
         Type::Io(_) => "io".to_string(),
         Type::Param(index) => format!("t{index}"),
         Type::App { .. } => "app".to_string(),
+        Type::Forall { .. } => "forall".to_string(),
         Type::Dict(_) => "dict".to_string(),
         _ => "t".to_string(),
     }
@@ -2738,6 +2848,12 @@ fn is_numeric(types: &TypeTable, id: TypeId) -> bool {
 fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     if actual == expected {
         return true;
+    }
+
+    if matches!(types.get(actual), Type::Forall { .. })
+        && matches!(types.get(expected), Type::Forall { .. })
+    {
+        return alpha_eq(types, actual, expected, &BTreeMap::new());
     }
 
     if let (
@@ -2802,6 +2918,106 @@ fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
             | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
             | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat))
     )
+}
+
+fn alpha_eq(
+    types: &TypeTable,
+    actual: TypeId,
+    expected: TypeId,
+    bound: &BTreeMap<u32, u32>,
+) -> bool {
+    if actual == expected {
+        return true;
+    }
+    match (types.get(actual), types.get(expected)) {
+        (Type::Prim(a), Type::Prim(b)) => a == b,
+        (Type::Param(a), Type::Param(b)) => match bound.get(b) {
+            Some(mapped) => mapped == a,
+            None => a == b,
+        },
+        (Type::Io(a), Type::Io(b)) => alpha_eq(types, *a, *b, bound),
+        (
+            Type::Named {
+                def: actual_def,
+                args: actual_args,
+            },
+            Type::Named {
+                def: expected_def,
+                args: expected_args,
+            },
+        ) => {
+            actual_def == expected_def
+                && actual_args.len() == expected_args.len()
+                && actual_args
+                    .iter()
+                    .zip(expected_args.iter())
+                    .all(|(a, b)| alpha_eq(types, *a, *b, bound))
+        }
+        (
+            Type::App {
+                func: actual_func,
+                args: actual_args,
+            },
+            Type::App {
+                func: expected_func,
+                args: expected_args,
+            },
+        ) => {
+            alpha_eq(types, *actual_func, *expected_func, bound)
+                && actual_args.len() == expected_args.len()
+                && actual_args
+                    .iter()
+                    .zip(expected_args.iter())
+                    .all(|(a, b)| alpha_eq(types, *a, *b, bound))
+        }
+        (
+            Type::Fun {
+                params: actual_params,
+                ret: actual_ret,
+            },
+            Type::Fun {
+                params: expected_params,
+                ret: expected_ret,
+            },
+        ) => {
+            actual_params.len() == expected_params.len()
+                && actual_params
+                    .iter()
+                    .zip(expected_params.iter())
+                    .all(|(a, b)| alpha_eq(types, *a, *b, bound))
+                && alpha_eq(types, *actual_ret, *expected_ret, bound)
+        }
+        (Type::Union(actual_members), Type::Union(expected_members)) => {
+            actual_members.len() == expected_members.len()
+                && actual_members
+                    .iter()
+                    .zip(expected_members.iter())
+                    .all(|(a, b)| alpha_eq(types, *a, *b, bound))
+        }
+        (
+            Type::Forall {
+                params: actual_params,
+                body: actual_body,
+            },
+            Type::Forall {
+                params: expected_params,
+                body: expected_body,
+            },
+        ) => {
+            if actual_params.len() != expected_params.len() {
+                return false;
+            }
+            let mut inner = bound.clone();
+            for ((actual_index, _), (expected_index, _)) in
+                actual_params.iter().zip(expected_params.iter())
+            {
+                inner.insert(*expected_index, *actual_index);
+            }
+            alpha_eq(types, *actual_body, *expected_body, &inner)
+        }
+        (Type::Dict(a), Type::Dict(b)) => a == b,
+        _ => false,
+    }
 }
 
 fn unify_pattern(

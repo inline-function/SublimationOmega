@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use crate::{
-    Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, PropId, PropKind, RelOp,
-    Span, SymbolTable, Term, Type, TypeId, TypeTable,
+    Callee, Def, ExprId, ExprKind, IrFile, Kind, MethodResolution, Pattern, PropId, PropKind,
+    RelOp, Span, SymbolTable, Term, Type, TypeId, TypeTable,
 };
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
@@ -555,6 +555,20 @@ fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut St
             }
             out.push_str(") => ");
             write_type(types, symbols, *ret, out);
+        }
+        Type::Forall { params, body } => {
+            out.push_str("forall [");
+            for (index, (param, kind)) in params.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                let _ = write!(out, "T{param}");
+                if *kind == Kind::Constructor {
+                    out.push_str("[_]");
+                }
+            }
+            out.push_str("] ");
+            write_type(types, symbols, *body, out);
         }
         Type::Param(index) => {
             let _ = write!(out, "T{index}");

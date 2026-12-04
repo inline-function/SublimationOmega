@@ -40,6 +40,9 @@ axiomDecl      = "axiom" prop ;
 
 type           = atomType { "|" atomType } ;
 atomType       = ident [ typeArgs ]                  (* List[Nat], IO[Null] *)
+               | "forall" "[" typeParam { "," typeParam } "]" atomType
+                                                     (* forall [T] (T) => T *)
+               | "∀" "[" typeParam { "," typeParam } "]" atomType
                | primType
                | "(" [ typeList ] ")" "=>" type      (* (A, B) => C *)
                | type "." "(" [ typeList ] ")" "=>" type  (* R.(A) => B *)

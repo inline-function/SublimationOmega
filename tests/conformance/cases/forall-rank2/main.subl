@@ -1,0 +1,8 @@
+fun identity[T](x: T): T = x
+
+fun applyNat(g: forall [T] (T) => T): Nat =
+    g[Nat](1)
+
+fun main(): IO[Null] {
+    print(toStr(applyNat(identity)))
+}

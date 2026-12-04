@@ -83,6 +83,10 @@ pub enum TypeKindAst {
         params: Vec<TypeAst>,
         ret: Box<TypeAst>,
     },
+    Forall {
+        params: Vec<TypeParamAst>,
+        body: Box<TypeAst>,
+    },
 }
 
 pub enum PropAst {
@@ -703,6 +707,27 @@ impl Parser {
     fn parse_type(&mut self) -> Option<TypeAst> {
         self.skip_trivia();
         let token = self.tokens.get(self.pos)?.clone();
+
+        if matches!(&token.kind, TokenKind::Forall) {
+            self.pos += 1;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::LBracket),
+                "E-PARSE-EXPECTED-LBRACKET",
+                "`forall` 后期望 `[`",
+            ) {
+                return None;
+            }
+            let params = self.in_nesting(|parser| parser.parse_type_params())?;
+            let body = self.parse_type()?;
+            let end_span = self.tokens[self.pos.saturating_sub(1)].span;
+            return Some(TypeAst {
+                kind: TypeKindAst::Forall {
+                    params,
+                    body: Box::new(body),
+                },
+                span: token.span.merge(end_span),
+            });
+        }
 
         if matches!(&token.kind, TokenKind::LParen) {
             self.pos += 1;

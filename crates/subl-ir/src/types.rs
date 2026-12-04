@@ -25,7 +25,7 @@ impl Prim {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Type,
     Constructor,
@@ -42,6 +42,10 @@ pub enum Type {
     App {
         func: TypeId,
         args: Vec<TypeId>,
+    },
+    Forall {
+        params: Vec<(u32, Kind)>,
+        body: TypeId,
     },
     Union(Vec<TypeId>),
     Fun {

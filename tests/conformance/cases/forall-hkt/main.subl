@@ -1,0 +1,8 @@
+struct Box[T](value: T)
+
+fun idHkt[F[_], A](x: A): A = x
+
+fun main(): IO[Null] {
+    var f: forall [F[_], A] (A) => A = idHkt
+    print(toStr(f[Box, Nat](5)))
+}

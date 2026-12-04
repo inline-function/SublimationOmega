@@ -299,6 +299,7 @@ fn keyword(text: &str) -> Option<TokenKind> {
         "return" => TokenKind::Return,
         "unchecked" => TokenKind::Unchecked,
         "by" => TokenKind::By,
+        "forall" => TokenKind::Forall,
         "True" => TokenKind::True,
         "False" => TokenKind::False,
         "Null" => TokenKind::Null,
