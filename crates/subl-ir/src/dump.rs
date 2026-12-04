@@ -1,7 +1,8 @@
 use std::fmt::Write as _;
 
 use crate::{
-    Callee, Def, ExprId, ExprKind, IrFile, Pattern, Span, SymbolTable, Type, TypeId, TypeTable,
+    Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, Span, SymbolTable, Type,
+    TypeId, TypeTable,
 };
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
@@ -73,6 +74,18 @@ pub fn dump(ir: &IrFile) -> String {
             .collect::<Vec<_>>()
             .join(" | ");
         writeln!(out, "  [{}] {} = {members}", def.id.0, def.name).unwrap();
+    }
+
+    writeln!(out).unwrap();
+    writeln!(out, "traits:").unwrap();
+    for def in &ir.types.traits {
+        let members = def
+            .members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(out, "  [{}] {} {{ {members} }}", def.id.0, def.name).unwrap();
     }
 
     writeln!(out).unwrap();
@@ -179,6 +192,48 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             for arg in args {
                 dump_expr(ir, *arg, indent + 2, out);
             }
+        }
+        ExprKind::Field { receiver, name } => {
+            writeln!(out, "{pad}field .{name} : {ty}").unwrap();
+            dump_expr(ir, *receiver, indent + 2, out);
+        }
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+            resolution,
+        } => {
+            let resolution = match resolution {
+                MethodResolution::Extension(def) => {
+                    format!("ext:{}", ir.symbols.get(*def).name)
+                }
+                MethodResolution::Trait(def) => {
+                    format!("trait:{}", ir.symbols.get(*def).name)
+                }
+            };
+            writeln!(out, "{pad}method .{method} ({resolution}) : {ty}").unwrap();
+            dump_expr(ir, *receiver, indent + 2, out);
+            for arg in args {
+                dump_expr(ir, *arg, indent + 2, out);
+            }
+        }
+        ExprKind::ToTrait {
+            value,
+            trait_def,
+            extensions,
+        } => {
+            let extensions = extensions
+                .iter()
+                .map(|def| ir.symbols.get(*def).name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                out,
+                "{pad}to-trait {} [{extensions}] : {ty}",
+                ir.symbols.get(*trait_def).name
+            )
+            .unwrap();
+            dump_expr(ir, *value, indent + 2, out);
         }
         ExprKind::When { scrutinee, arms } => {
             writeln!(out, "{pad}when : {ty}").unwrap();

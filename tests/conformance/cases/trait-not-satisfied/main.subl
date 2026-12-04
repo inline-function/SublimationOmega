@@ -1,0 +1,10 @@
+trait Show {
+    fun show(): Str
+}
+
+struct Dog(name: Str)
+
+fun main(): IO[Null] {
+    var d: Show = Dog("dog")
+    print("ok")
+}

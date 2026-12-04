@@ -10,6 +10,7 @@ pub struct Ast {
     pub funs: Vec<FunAst>,
     pub structs: Vec<StructAst>,
     pub unions: Vec<UnionAst>,
+    pub traits: Vec<TraitAst>,
 }
 
 pub struct StructAst {
@@ -29,7 +30,20 @@ pub struct UnionAst {
     pub span: Span,
 }
 
+pub struct TraitAst {
+    pub name: String,
+    pub members: Vec<FunSigAst>,
+    pub span: Span,
+}
+
+pub struct FunSigAst {
+    pub name: String,
+    pub params: Vec<ParamAst>,
+    pub ret: TypeAst,
+}
+
 pub struct FunAst {
+    pub receiver: Option<TypeAst>,
     pub name: String,
     pub params: Vec<ParamAst>,
     pub ret: TypeAst,
@@ -82,11 +96,21 @@ pub enum ExprKindAst {
         scrutinee: Box<ExprAst>,
         arms: Vec<ArmAst>,
     },
+    Field {
+        receiver: Box<ExprAst>,
+        name: String,
+    },
+    MethodCall {
+        receiver: Box<ExprAst>,
+        method: String,
+        args: Vec<ExprAst>,
+    },
 }
 
 pub enum StmtAst {
     Var(VarDeclAst),
     Expr(ExprAst),
+    Fun(FunAst),
 }
 
 pub struct VarDeclAst {
@@ -169,11 +193,16 @@ impl Parser {
             }
 
             let node = if self.at(|kind| matches!(kind, TokenKind::Fun)) {
-                self.parse_fun()
+                self.parse_fun_decl().map(|(node, fun)| {
+                    self.ast.funs.push(fun);
+                    node
+                })
             } else if self.at(|kind| matches!(kind, TokenKind::Struct)) {
                 self.parse_struct()
             } else if self.at(|kind| matches!(kind, TokenKind::Type)) {
                 self.parse_union()
+            } else if self.at(|kind| matches!(kind, TokenKind::Trait)) {
+                self.parse_trait()
             } else {
                 self.error("E-PARSE-UNEXPECTED-TOP-LEVEL", "顶层只允许声明");
                 root_children.push(Element::Token(TokenId(self.pos as u32)));
@@ -301,12 +330,114 @@ impl Parser {
         Some(node)
     }
 
-    fn parse_fun(&mut self) -> Option<NodeId> {
+    fn parse_trait(&mut self) -> Option<NodeId> {
+        let start = self.pos;
+        self.pos += 1; // `trait`
+
+        let (name, _, _) = self.parse_ident()?;
+        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型 trait");
+            self.skip_bracketed();
+        }
+        if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+            self.error("E-TRAIT-PARENT-UNSUPPORTED", "暂不支持 trait 继承");
+            let _ = self.parse_type();
+        }
+
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LBrace),
+            "E-PARSE-EXPECTED-LBRACE",
+            "`trait` 后期望 `{`",
+        ) {
+            return None;
+        }
+        let members = self.in_block_scope(|parser| parser.parse_trait_members())?;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RBrace),
+            "E-PARSE-EXPECTED-RBRACE",
+            "`trait` 体后期望 `}`",
+        ) {
+            return None;
+        }
+
+        let end = self.pos;
+        let span = self.span_range(start, end);
+        let node = self.add_node(SyntaxKind::TraitDecl, span, self.raw_children(start, end));
+        self.ast.traits.push(TraitAst {
+            name,
+            members,
+            span,
+        });
+        Some(node)
+    }
+
+    fn parse_trait_members(&mut self) -> Option<Vec<FunSigAst>> {
+        let mut members = Vec::new();
+        loop {
+            self.skip_trivia();
+            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace))
+                || self.at_raw(|kind| matches!(kind, TokenKind::Eof))
+            {
+                break;
+            }
+            if self.eat_separator() {
+                continue;
+            }
+            if !self.eat(|kind| matches!(kind, TokenKind::Fun)) {
+                self.error("E-TRAIT-MEMBER", "trait 体内只允许 `fun` 成员");
+                return None;
+            }
+            let (name, _, _) = self.parse_ident()?;
+            let params = self.parse_params()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Colon),
+                "E-PARSE-EXPECTED-COLON",
+                "trait 成员后期望 `:`",
+            ) {
+                return None;
+            }
+            let ret = self.parse_type()?;
+            members.push(FunSigAst { name, params, ret });
+
+            self.skip_trivia();
+            if self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) {
+                break;
+            }
+            if !self.eat_separator() {
+                self.error("E-PARSE-EXPECTED-SEPARATOR", "trait 成员之间需要换行或 `;`");
+                if !self.at_raw(|kind| matches!(kind, TokenKind::RBrace)) {
+                    self.pos += 1;
+                }
+            }
+        }
+        Some(members)
+    }
+
+    fn parse_fun_decl(&mut self) -> Option<(NodeId, FunAst)> {
         let start = self.pos;
         if !self.eat(|kind| matches!(kind, TokenKind::Fun)) {
             self.error("E-PARSE-EXPECTED-FUN", "期望 `fun`");
             return None;
         }
+
+        if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
+            self.error("E-GENERICS-UNSUPPORTED", "M1 暂不支持泛型函数");
+            self.skip_bracketed();
+        }
+
+        let receiver = if self.is_receiver_ahead() {
+            let ty = self.parse_type()?;
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Dot),
+                "E-PARSE-EXPECTED-DOT",
+                "接收者类型后期望 `.`",
+            ) {
+                return None;
+            }
+            Some(ty)
+        } else {
+            None
+        };
 
         let (name, _, _) = self.parse_ident()?;
         if self.at(|kind| matches!(kind, TokenKind::LBracket)) {
@@ -339,15 +470,43 @@ impl Parser {
         let children = self.build_fun_children(start, end, &body);
         let node = self.add_node(SyntaxKind::FunDecl, span, children);
 
-        self.ast.funs.push(FunAst {
-            name,
-            params,
-            ret,
-            body: body.ast,
-            span,
-        });
+        Some((
+            node,
+            FunAst {
+                receiver,
+                name,
+                params,
+                ret,
+                body: body.ast,
+                span,
+            },
+        ))
+    }
 
-        Some(node)
+    fn is_receiver_ahead(&mut self) -> bool {
+        self.skip_trivia();
+        let mut index = self.pos;
+        if !matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::Ident(_))
+        ) {
+            return false;
+        }
+        index += 1;
+        while let Some(token) = self.tokens.get(index) {
+            if matches!(
+                &token.kind,
+                TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment
+            ) {
+                index += 1;
+            } else {
+                break;
+            }
+        }
+        matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::Dot)
+        )
     }
 
     fn parse_params(&mut self) -> Option<Vec<ParamAst>> {
@@ -470,7 +629,7 @@ impl Parser {
     }
 
     fn parse_binary(&mut self, min_precedence: u8) -> Option<ExprNode> {
-        let mut lhs = self.parse_primary()?;
+        let mut lhs = self.parse_postfix()?;
 
         loop {
             let Some((op, precedence)) = self.peek_binop() else {
@@ -506,6 +665,62 @@ impl Parser {
         }
 
         Some(lhs)
+    }
+
+    fn parse_postfix(&mut self) -> Option<ExprNode> {
+        let mut expr = self.parse_primary()?;
+
+        loop {
+            let save = self.pos;
+            self.skip_trivia();
+            if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
+                self.pos = save;
+                break;
+            }
+
+            let (name, _, _) = self.parse_ident()?;
+            if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+                let args = self.in_nesting(|parser| parser.parse_call_args())?;
+                let start = expr.start;
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let receiver = expr.ast;
+                expr = ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::MethodCall {
+                            receiver: Box::new(receiver),
+                            method: name,
+                            args,
+                        },
+                        span,
+                    },
+                    node,
+                    start,
+                    end,
+                };
+            } else {
+                let start = expr.start;
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let receiver = expr.ast;
+                expr = ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Field {
+                            receiver: Box::new(receiver),
+                            name,
+                        },
+                        span,
+                    },
+                    node,
+                    start,
+                    end,
+                };
+            }
+        }
+
+        Some(expr)
     }
 
     fn parse_primary(&mut self) -> Option<ExprNode> {
@@ -915,6 +1130,9 @@ impl Parser {
 
             if self.at_raw(|kind| matches!(kind, TokenKind::Var)) {
                 stmts.push(StmtAst::Var(self.parse_var()?));
+            } else if self.at_raw(|kind| matches!(kind, TokenKind::Fun)) {
+                let (_, fun) = self.parse_fun_decl()?;
+                stmts.push(StmtAst::Fun(fun));
             } else {
                 stmts.push(StmtAst::Expr(self.parse_expr()?.ast));
             }

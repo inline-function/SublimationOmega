@@ -20,7 +20,8 @@ pub use diag::{Diagnostic, Severity};
 pub use error::IrError;
 pub use header::Header;
 pub use hir::{
-    Arm, BinOp, Binding, Callee, Def, Expr, ExprKind, FunDef, FunKind, Hir, Param, Pattern,
+    Arm, BinOp, Binding, Callee, Def, Expr, ExprKind, FunDef, FunKind, Hir, MethodResolution,
+    Param, Pattern,
 };
 pub use ids::*;
 pub use modules::{Module, Modules, Mount};
@@ -31,7 +32,7 @@ pub use sources::{SourceFile, Sources};
 pub use span::Span;
 pub use symbols::{DefInfo, SymbolKind, SymbolTable};
 pub use syntax::{CstNode, Element, Syntax, SyntaxKind, Token, TokenKind};
-pub use types::{FieldDef, Prim, StructDef, Type, TypeTable, UnionDef};
+pub use types::{FieldDef, Prim, StructDef, TraitDef, TraitMember, Type, TypeTable, UnionDef};
 
 include!(concat!(env!("OUT_DIR"), "/schema.rs"));
 

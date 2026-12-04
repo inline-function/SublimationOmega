@@ -31,11 +31,12 @@
 
 - [x] 完整 token 集与语句终止规则（token 集完成，语句终止待 M1 后半）
 - [x] 无损 CST 与 pretty-printer 往返（M0 子集）
-- [x] 表达式：字面量、变量、调用、`if`、算术/比较、块
+- [x] 表达式：字面量、变量、调用、`if`、算术/比较、块、字段访问、方法调用
 - [x] 声明：`struct`、`type` 联合、构造子
 - [x] `when` / `is` 模式匹配 + 穷尽性检查
 - [x] `var` 与多语句块（换行 / `;` 分隔）
-- [ ] 剩余：lambda、`with/apply/run`、扩展函数、trait
+- [x] 扩展函数 `fun T.m()` 与 `trait` 声明
+- [ ] 剩余：lambda、`with/apply/run`、trait 继承
 - [ ] 错误恢复
 
 ## M2 解析 / 类型 / 子类型
@@ -44,6 +45,7 @@
 - [x] 局部作用域与变量绑定（块级）
 - [x] 基础类型检查：`Nat`/`Str`/`Bool`/`Null`、`if`、算术/比较、函数调用、struct/union
 - [x] 基础子类型：数值放宽 + 联合成员
+- [x] trait 上转与 witness 构造（作用域内扩展 → `__dict`）
 - [ ] 联合归一化
 - [ ] 变构
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -57,10 +59,12 @@
 
 ## M4 trait / 见证 / 变构
 
-- [ ] 结构化满足
-- [ ] witness 与字典
+- [x] 结构化满足（一阶、单词、作用域内）
+- [x] witness 与字典传递（trait 值携带 `__dict`）
+- [x] 局部扩展函数
+- [x] 歧义诊断 `E-AMBIGUOUS-EXTENSION`
 - [ ] 多 witness 与首个匹配
-- [ ] 局部扩展与隐式上转
+- [ ] 隐式上转
 - [ ] `@root` 信任边界
 
 ## M5 stdlib / 后端

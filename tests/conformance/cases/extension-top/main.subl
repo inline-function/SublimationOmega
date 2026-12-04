@@ -1,0 +1,9 @@
+trait Show {
+    fun show(): Str
+}
+
+struct User(name: Str)
+
+fun User.show(): Str = self.name
+
+fun main(): IO[Null] = print(User("小明").show())

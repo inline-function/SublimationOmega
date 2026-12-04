@@ -82,6 +82,21 @@ pub enum ExprKind {
         def: DefId,
         args: Vec<ExprId>,
     },
+    Field {
+        receiver: ExprId,
+        name: String,
+    },
+    MethodCall {
+        receiver: ExprId,
+        method: String,
+        args: Vec<ExprId>,
+        resolution: MethodResolution,
+    },
+    ToTrait {
+        value: ExprId,
+        trait_def: DefId,
+        extensions: Vec<DefId>,
+    },
     When {
         scrutinee: ExprId,
         arms: Vec<Arm>,
@@ -95,6 +110,14 @@ pub enum ExprKind {
         value: Option<ExprId>,
     },
     Var(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MethodResolution {
+    /// A concrete extension function `fun T.m()`.
+    Extension(DefId),
+    /// A trait member, dispatched through the value's witness.
+    Trait(DefId),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

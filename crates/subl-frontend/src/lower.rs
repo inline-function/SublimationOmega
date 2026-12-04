@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
     Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FieldDef, FileId,
-    FunDef, FunKind, Header, Hir, IrFile, Modules, Param, Pattern, Prim, Proofs, Resolutions,
-    Scopes, Sources, StructDef, SymbolKind, SymbolTable, Syntax, Type, TypeId, TypeTable,
+    FunDef, FunKind, Header, Hir, IrFile, MethodResolution, Modules, Param, Pattern, Prim, Proofs,
+    Resolutions, Scopes, Sources, StructDef, SymbolKind, SymbolTable, Syntax, TraitDef,
+    TraitMember, Type, TypeId, TypeTable,
 };
 
 use crate::parser::{
-    ArmAst, Ast, ExprAst, ExprKindAst, PatternAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
+    ArmAst, Ast, ExprAst, ExprKindAst, FunAst, PatternAst, StmtAst, TypeAst, TypeKindAst,
+    VarDeclAst,
 };
 
 #[derive(Clone)]
@@ -28,6 +30,22 @@ struct StructInfo {
     def: DefId,
     ty: TypeId,
     fields: Vec<FieldDef>,
+}
+
+#[derive(Clone)]
+struct ExtSig {
+    def: DefId,
+    receiver: TypeId,
+    name: String,
+    /// Explicit parameters; the receiver is not included.
+    params: Vec<TypeId>,
+    ret: TypeId,
+}
+
+enum LookupResult {
+    Found(DefId),
+    Missing,
+    Ambiguous,
 }
 
 pub fn lower(
@@ -68,9 +86,10 @@ pub fn lower(
     let mut type_names: BTreeMap<String, TypeId> = BTreeMap::new();
     let mut struct_ids: BTreeMap<String, DefId> = BTreeMap::new();
     let mut union_ids: BTreeMap<String, DefId> = BTreeMap::new();
+    let mut trait_ids: BTreeMap<String, DefId> = BTreeMap::new();
 
     for decl in &ast.structs {
-        if struct_ids.contains_key(&decl.name) || union_ids.contains_key(&decl.name) {
+        if type_names.contains_key(&decl.name) {
             diags.push(
                 Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
                     .with_span(decl.span),
@@ -89,7 +108,7 @@ pub fn lower(
     }
 
     for decl in &ast.unions {
-        if struct_ids.contains_key(&decl.name) || union_ids.contains_key(&decl.name) {
+        if type_names.contains_key(&decl.name) {
             diags.push(
                 Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
                     .with_span(decl.span),
@@ -100,6 +119,20 @@ pub fn lower(
         let ty = types.add_union(id, &decl.name);
         type_names.insert(decl.name.clone(), ty);
         union_ids.insert(decl.name.clone(), id);
+    }
+
+    for decl in &ast.traits {
+        if type_names.contains_key(&decl.name) {
+            diags.push(
+                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{}`", decl.name))
+                    .with_span(decl.span),
+            );
+            continue;
+        }
+        let id = symbols.add(&decl.name, mangle(&decl.name), SymbolKind::Trait, decl.span);
+        let ty = types.add_trait(id, &decl.name);
+        type_names.insert(decl.name.clone(), ty);
+        trait_ids.insert(decl.name.clone(), id);
     }
 
     // ── Pass 1: struct fields ──
@@ -144,6 +177,30 @@ pub fn lower(
         }
     }
 
+    // ── Pass 3: trait members ──
+    for decl in &ast.traits {
+        let Some(id) = trait_ids.get(&decl.name).copied() else {
+            continue;
+        };
+        let mut members = Vec::new();
+        for member in &decl.members {
+            let params = member
+                .params
+                .iter()
+                .map(|param| resolve_type(&mut types, &type_names, &param.ty, &mut diags))
+                .collect();
+            let ret = resolve_type(&mut types, &type_names, &member.ret, &mut diags);
+            members.push(TraitMember {
+                name: member.name.clone(),
+                params,
+                ret,
+            });
+        }
+        if let Some(def) = types.trait_def_mut(id) {
+            def.members = members;
+        }
+    }
+
     let structs: BTreeMap<String, StructInfo> = ast
         .structs
         .iter()
@@ -158,92 +215,94 @@ pub fn lower(
         })
         .collect();
 
-    // ── Pass 3: function signatures ──
+    // ── Pass 4: functions and extensions ──
     let mut sigs: BTreeMap<String, FunSig> = BTreeMap::new();
-    for fun in &ast.funs {
-        if sigs.contains_key(&fun.name) {
-            diags.push(
-                Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义 `{}`", fun.name))
-                    .with_span(fun.span),
-            );
-            continue;
-        }
-        let params = fun
+    let mut global_exts: Vec<ExtSig> = Vec::new();
+    let mut pending_exts: Vec<(usize, ExtSig)> = Vec::new();
+
+    for (index, fun) in ast.funs.iter().enumerate() {
+        let params: Vec<TypeId> = fun
             .params
             .iter()
             .map(|param| resolve_type(&mut types, &type_names, &param.ty, &mut diags))
             .collect();
         let ret = resolve_type(&mut types, &type_names, &fun.ret, &mut diags);
-        let id = symbols.add(&fun.name, mangle(&fun.name), SymbolKind::Fun, fun.span);
-        sigs.insert(fun.name.clone(), FunSig { id, params, ret });
+
+        if let Some(receiver_ast) = &fun.receiver {
+            let receiver = resolve_type(&mut types, &type_names, receiver_ast, &mut diags);
+            let label = type_label(&types, &symbols, receiver);
+            let base = format!(
+                "{}_{}",
+                type_mangle(&types, &symbols, receiver),
+                mangle(&fun.name)
+            );
+            let mangled = format!("{base}_{}", symbols.defs.len());
+            let id = symbols.add(
+                format!("{label}.{}", fun.name),
+                mangled,
+                SymbolKind::Fun,
+                fun.span,
+            );
+            let ext = ExtSig {
+                def: id,
+                receiver,
+                name: fun.name.clone(),
+                params,
+                ret,
+            };
+            global_exts.push(ext.clone());
+            pending_exts.push((index, ext));
+        } else {
+            if sigs.contains_key(&fun.name) {
+                diags.push(
+                    Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义 `{}`", fun.name))
+                        .with_span(fun.span),
+                );
+                continue;
+            }
+            let id = symbols.add(&fun.name, mangle(&fun.name), SymbolKind::Fun, fun.span);
+            sigs.insert(fun.name.clone(), FunSig { id, params, ret });
+        }
     }
 
-    // ── Pass 4: bodies and type checking ──
+    // ── Pass 5: bodies ──
     let mut entry = None;
-    for fun in &ast.funs {
-        let Some(sig) = sigs.get(&fun.name).cloned() else {
-            continue;
-        };
-
-        let params: Vec<Param> = fun
-            .params
-            .iter()
-            .zip(sig.params.iter())
-            .map(|(param, ty)| Param {
-                name: param.name.clone(),
-                ty: *ty,
-            })
-            .collect();
-
-        let locals = params
-            .iter()
-            .map(|param| (param.name.clone(), param.ty))
-            .collect();
-
+    {
         let mut lowerer = Lowerer {
             types: &mut types,
             hir: &mut hir,
+            symbols: &mut symbols,
             sigs: &sigs,
             builtins: &builtins,
             structs: &structs,
             type_names: &type_names,
+            global_exts: &global_exts,
+            ext_scopes: Vec::new(),
             diags: &mut diags,
             str_ty,
             nat_ty,
             bool_ty,
             null_ty,
             io_null,
-            locals,
+            locals: BTreeMap::new(),
         };
-        let body = lowerer.expr(&fun.body);
-        let body_ty = hir.expr(body).ty;
 
-        if !is_subtype(&types, body_ty, sig.ret) {
-            diags.push(
-                Diagnostic::error(
-                    "E-TYPE-MISMATCH",
-                    format!("函数 `{}` 的返回类型不匹配", fun.name),
-                )
-                .with_span(fun.body.span),
-            );
+        for fun in &ast.funs {
+            if fun.receiver.is_some() {
+                continue;
+            }
+            let Some(sig) = sigs.get(&fun.name).cloned() else {
+                continue;
+            };
+            if fun.name == "main" {
+                entry = Some(sig.id);
+            }
+            lowerer.lower_function(fun, &sig);
         }
 
-        let kind = if fun.name == "main" {
-            entry = Some(sig.id);
-            FunKind::Main
-        } else {
-            FunKind::Normal
-        };
-
-        hir.defs.push(Def::Fun(FunDef {
-            id: sig.id,
-            name: fun.name.clone(),
-            params,
-            ret: sig.ret,
-            body,
-            span: fun.span,
-            kind,
-        }));
+        for (index, ext) in &pending_exts {
+            lowerer.lower_extension(&ast.funs[*index], ext);
+        }
     }
 
     let mut header = Header::new();
@@ -305,10 +364,13 @@ fn resolve_type(
 struct Lowerer<'a> {
     types: &'a mut TypeTable,
     hir: &'a mut Hir,
+    symbols: &'a mut SymbolTable,
     sigs: &'a BTreeMap<String, FunSig>,
     builtins: &'a BTreeMap<String, BuiltinSig>,
     structs: &'a BTreeMap<String, StructInfo>,
     type_names: &'a BTreeMap<String, TypeId>,
+    global_exts: &'a [ExtSig],
+    ext_scopes: Vec<Vec<ExtSig>>,
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
@@ -319,6 +381,122 @@ struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    fn lower_function(&mut self, fun: &FunAst, sig: &FunSig) {
+        let params: Vec<Param> = fun
+            .params
+            .iter()
+            .zip(sig.params.iter())
+            .map(|(param, ty)| Param {
+                name: param.name.clone(),
+                ty: *ty,
+            })
+            .collect();
+
+        let saved = self.locals.clone();
+        self.locals = params
+            .iter()
+            .map(|param| (param.name.clone(), param.ty))
+            .collect();
+
+        let body = self.expr(&fun.body);
+        let body_ty = self.type_of(body);
+        let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
+
+        let kind = if fun.name == "main" {
+            FunKind::Main
+        } else {
+            FunKind::Normal
+        };
+        self.hir.defs.push(Def::Fun(FunDef {
+            id: sig.id,
+            name: fun.name.clone(),
+            params,
+            ret: sig.ret,
+            body,
+            span: fun.span,
+            kind,
+        }));
+
+        self.locals = saved;
+    }
+
+    fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
+        let saved = self.locals.clone();
+        self.locals.clear();
+        self.locals.insert("self".to_string(), ext.receiver);
+        for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
+            self.locals.insert(param.name.clone(), *ty);
+        }
+
+        let body = self.expr(&fun.body);
+        let body_ty = self.type_of(body);
+        let body = self.coerce(body, body_ty, ext.ret, fun.body.span);
+
+        let mut params = vec![Param {
+            name: "self".to_string(),
+            ty: ext.receiver,
+        }];
+        params.extend(
+            fun.params
+                .iter()
+                .zip(ext.params.iter())
+                .map(|(param, ty)| Param {
+                    name: param.name.clone(),
+                    ty: *ty,
+                }),
+        );
+
+        let display = format!(
+            "{}.{}",
+            type_label(self.types, self.symbols, ext.receiver),
+            fun.name
+        );
+        self.hir.defs.push(Def::Fun(FunDef {
+            id: ext.def,
+            name: display,
+            params,
+            ret: ext.ret,
+            body,
+            span: fun.span,
+            kind: FunKind::Normal,
+        }));
+
+        self.locals = saved;
+    }
+
+    fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
+        let receiver_ast = fun.receiver.as_ref().expect("extension receiver");
+        let receiver = resolve_type(self.types, self.type_names, receiver_ast, self.diags);
+        let params: Vec<TypeId> = fun
+            .params
+            .iter()
+            .map(|param| resolve_type(self.types, self.type_names, &param.ty, self.diags))
+            .collect();
+        let ret = resolve_type(self.types, self.type_names, &fun.ret, self.diags);
+
+        let label = type_label(self.types, self.symbols, receiver);
+        let base = format!(
+            "{}_{}",
+            type_mangle(self.types, self.symbols, receiver),
+            mangle(&fun.name)
+        );
+        let mangled = format!("{base}_{}", self.symbols.defs.len());
+        let id = self.symbols.add(
+            format!("{label}.{}", fun.name),
+            mangled,
+            SymbolKind::Fun,
+            fun.span,
+        );
+
+        ExtSig {
+            def: id,
+            receiver,
+            name: fun.name.clone(),
+            params,
+            ret,
+        }
+    }
+
     fn expr(&mut self, ast: &ExprAst) -> ExprId {
         match &ast.kind {
             ExprKindAst::Str(value) => {
@@ -343,6 +521,12 @@ impl<'a> Lowerer<'a> {
             ExprKindAst::BinOp { op, lhs, rhs } => self.lower_binop(*op, lhs, rhs, ast.span),
             ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span),
             ExprKindAst::When { scrutinee, arms } => self.lower_when(scrutinee, arms, ast.span),
+            ExprKindAst::Field { receiver, name } => self.lower_field(receiver, name, ast.span),
+            ExprKindAst::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self.lower_method_call(receiver, method, args, ast.span),
         }
     }
 
@@ -380,11 +564,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_call(&mut self, callee: &str, args: &[ExprAst], span: subl_ir::Span) -> ExprId {
-        let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-        let arg_tys: Vec<TypeId> = arg_ids.iter().map(|id| self.type_of(*id)).collect();
+        let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
 
         if let Some(sig) = self.sigs.get(callee).cloned() {
-            self.check_call(callee, &sig.params, &arg_tys, span);
+            self.coerce_args(&mut arg_ids, &sig.params, span);
             return self.hir.add_expr(
                 ExprKind::Call {
                     callee: Callee::Def(sig.id),
@@ -397,7 +580,7 @@ impl<'a> Lowerer<'a> {
 
         if let Some(info) = self.structs.get(callee).cloned() {
             let field_tys: Vec<TypeId> = info.fields.iter().map(|field| field.ty).collect();
-            self.check_call(callee, &field_tys, &arg_tys, span);
+            self.coerce_args(&mut arg_ids, &field_tys, span);
             return self.hir.add_expr(
                 ExprKind::Struct {
                     def: info.def,
@@ -409,7 +592,7 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(builtin) = self.builtins.get(callee).cloned() {
-            self.check_call(callee, &builtin.params, &arg_tys, span);
+            self.coerce_args(&mut arg_ids, &builtin.params, span);
             return self.hir.add_expr(
                 ExprKind::Call {
                     callee: Callee::Builtin(callee.to_string()),
@@ -516,8 +699,268 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    fn lower_field(&mut self, receiver: &ExprAst, name: &str, span: subl_ir::Span) -> ExprId {
+        let receiver_id = self.expr(receiver);
+        let receiver_ty = self.type_of(receiver_id);
+
+        if let Some(def) = self.types.struct_of_type(receiver_ty).cloned() {
+            if let Some(field) = def.fields.iter().find(|field| field.name == name).cloned() {
+                return self.hir.add_expr(
+                    ExprKind::Field {
+                        receiver: receiver_id,
+                        name: name.to_string(),
+                    },
+                    field.ty,
+                    span,
+                );
+            }
+        }
+
+        self.diags.push(
+            Diagnostic::error("E-UNKNOWN-FIELD", format!("类型没有字段 `{name}`")).with_span(span),
+        );
+        let null = self.types.prim(Prim::Null);
+        self.hir
+            .add_expr(ExprKind::Var("null".to_string()), null, span)
+    }
+
+    fn lower_method_call(
+        &mut self,
+        receiver: &ExprAst,
+        method: &str,
+        args: &[ExprAst],
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let receiver_id = self.expr(receiver);
+        let receiver_ty = self.type_of(receiver_id);
+        let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+
+        if let Some(trait_def) = self.types.trait_of_type(receiver_ty).cloned() {
+            let Some(member) = trait_def
+                .members
+                .iter()
+                .find(|member| member.name == method)
+                .cloned()
+            else {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-UNKNOWN-METHOD",
+                        format!("trait `{}` 没有成员 `{method}`", trait_def.name),
+                    )
+                    .with_span(span),
+                );
+                return self.error_expr(span);
+            };
+            self.coerce_args(&mut arg_ids, &member.params, span);
+            return self.hir.add_expr(
+                ExprKind::MethodCall {
+                    receiver: receiver_id,
+                    method: method.to_string(),
+                    args: arg_ids,
+                    resolution: MethodResolution::Trait(trait_def.id),
+                },
+                member.ret,
+                span,
+            );
+        }
+
+        let ext_def = match self.lookup_extension(receiver_ty, method, span) {
+            LookupResult::Found(def) => def,
+            LookupResult::Ambiguous => return self.error_expr(span),
+            LookupResult::Missing => {
+                self.diags.push(
+                    Diagnostic::error("E-UNKNOWN-METHOD", format!("没有找到方法 `{method}`"))
+                        .with_span(span),
+                );
+                return self.error_expr(span);
+            }
+        };
+        let Some(ext) = self.find_extension(ext_def).cloned() else {
+            return self.error_expr(span);
+        };
+        self.coerce_args(&mut arg_ids, &ext.params, span);
+        self.hir.add_expr(
+            ExprKind::MethodCall {
+                receiver: receiver_id,
+                method: method.to_string(),
+                args: arg_ids,
+                resolution: MethodResolution::Extension(ext.def),
+            },
+            ext.ret,
+            span,
+        )
+    }
+
+    fn lookup_extension(
+        &mut self,
+        receiver: TypeId,
+        name: &str,
+        span: subl_ir::Span,
+    ) -> LookupResult {
+        for index in (0..self.ext_scopes.len()).rev() {
+            let matches: Vec<DefId> = self.ext_scopes[index]
+                .iter()
+                .filter(|ext| ext.receiver == receiver && ext.name == name)
+                .map(|ext| ext.def)
+                .collect();
+            match matches.len() {
+                0 => continue,
+                1 => return LookupResult::Found(matches[0]),
+                _ => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-AMBIGUOUS-EXTENSION",
+                            format!("方法 `{name}` 在同一作用域有多个实现"),
+                        )
+                        .with_span(span),
+                    );
+                    return LookupResult::Ambiguous;
+                }
+            }
+        }
+
+        let matches: Vec<DefId> = self
+            .global_exts
+            .iter()
+            .filter(|ext| ext.receiver == receiver && ext.name == name)
+            .map(|ext| ext.def)
+            .collect();
+        match matches.len() {
+            0 => LookupResult::Missing,
+            1 => LookupResult::Found(matches[0]),
+            _ => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-AMBIGUOUS-EXTENSION",
+                        format!("方法 `{name}` 有多个全局实现"),
+                    )
+                    .with_span(span),
+                );
+                LookupResult::Ambiguous
+            }
+        }
+    }
+
+    fn find_extension(&self, def: DefId) -> Option<&ExtSig> {
+        self.global_exts
+            .iter()
+            .chain(self.ext_scopes.iter().flatten())
+            .find(|ext| ext.def == def)
+    }
+
+    fn trait_extensions(
+        &mut self,
+        actual: TypeId,
+        def: &TraitDef,
+        span: subl_ir::Span,
+    ) -> Option<Vec<DefId>> {
+        let members = def.members.clone();
+        let mut extensions = Vec::new();
+        for member in &members {
+            match self.lookup_extension(actual, &member.name, span) {
+                LookupResult::Found(ext) => extensions.push(ext),
+                _ => return None,
+            }
+        }
+        Some(extensions)
+    }
+
+    fn coerce(
+        &mut self,
+        value: ExprId,
+        actual: TypeId,
+        expected: TypeId,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        if actual == expected {
+            return value;
+        }
+
+        if let Some(trait_def) = self.types.trait_of_type(expected).cloned() {
+            if let Some(actual_trait) = self.types.trait_of_type(actual) {
+                if actual_trait.id == trait_def.id {
+                    return value;
+                }
+                self.diags
+                    .push(Diagnostic::error("E-TYPE-MISMATCH", "trait 类型不匹配").with_span(span));
+                return value;
+            }
+
+            if let Some(extensions) = self.trait_extensions(actual, &trait_def, span) {
+                return self.hir.add_expr(
+                    ExprKind::ToTrait {
+                        value,
+                        trait_def: trait_def.id,
+                        extensions,
+                    },
+                    expected,
+                    span,
+                );
+            }
+
+            self.diags.push(
+                Diagnostic::error(
+                    "E-TRAIT-NOT-SATISFIED",
+                    format!("当前作用域内该类型不满足 trait `{}`", trait_def.name),
+                )
+                .with_span(span),
+            );
+            return value;
+        }
+
+        if is_subtype(self.types, actual, expected) {
+            value
+        } else {
+            self.diags
+                .push(Diagnostic::error("E-TYPE-MISMATCH", "类型不匹配").with_span(span));
+            value
+        }
+    }
+
+    fn coerce_args(&mut self, args: &mut [ExprId], expected: &[TypeId], span: subl_ir::Span) {
+        if args.len() != expected.len() {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-ARITY",
+                    format!("期望 {} 个实参，实际 {} 个", expected.len(), args.len()),
+                )
+                .with_span(span),
+            );
+        }
+        for (arg, expected) in args.iter_mut().zip(expected.iter()) {
+            let actual = self.type_of(*arg);
+            *arg = self.coerce(*arg, actual, *expected, span);
+        }
+    }
+
+    fn lower_var_decl(&mut self, decl: &VarDeclAst) -> ExprId {
+        let value = self.expr(&decl.value);
+        let value_ty = self.type_of(value);
+
+        let (value, ty) = match &decl.ty {
+            Some(annotation) => {
+                let expected = resolve_type(self.types, self.type_names, annotation, self.diags);
+                let value = self.coerce(value, value_ty, expected, decl.span);
+                (value, expected)
+            }
+            None => (value, value_ty),
+        };
+
+        self.locals.insert(decl.name.clone(), ty);
+        self.hir.add_expr(
+            ExprKind::VarDecl {
+                name: decl.name.clone(),
+                value,
+            },
+            ty,
+            decl.span,
+        )
+    }
+
     fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
         let saved = self.locals.clone();
+        self.ext_scopes.push(Vec::new());
+
         let mut lowered = Vec::new();
         let mut value = None;
         let len = stmts.len();
@@ -528,6 +971,20 @@ impl<'a> Lowerer<'a> {
                 StmtAst::Var(decl) => {
                     let id = self.lower_var_decl(decl);
                     lowered.push(id);
+                }
+                StmtAst::Fun(fun) => {
+                    if fun.receiver.is_none() {
+                        self.diags.push(
+                            Diagnostic::error("E-LOCAL-FUN-UNSUPPORTED", "块内只支持扩展函数声明")
+                                .with_span(fun.span),
+                        );
+                    } else {
+                        let ext = self.register_extension(fun);
+                        if let Some(scope) = self.ext_scopes.last_mut() {
+                            scope.push(ext.clone());
+                        }
+                        self.lower_extension(fun, &ext);
+                    }
                 }
                 StmtAst::Expr(expr) => {
                     let id = self.expr(expr);
@@ -544,6 +1001,7 @@ impl<'a> Lowerer<'a> {
             Some(value) => self.type_of(value),
             None => self.null_ty,
         };
+        self.ext_scopes.pop();
         self.locals = saved;
         self.hir.add_expr(
             ExprKind::Block {
@@ -552,28 +1010,6 @@ impl<'a> Lowerer<'a> {
             },
             ty,
             span,
-        )
-    }
-
-    fn lower_var_decl(&mut self, decl: &VarDeclAst) -> ExprId {
-        let value = self.expr(&decl.value);
-        let value_ty = self.type_of(value);
-        let ty = match &decl.ty {
-            Some(annotation) => {
-                let expected = resolve_type(self.types, self.type_names, annotation, self.diags);
-                self.expect_ty(value_ty, expected, decl.span, "`var` 的类型注解不匹配");
-                expected
-            }
-            None => value_ty,
-        };
-        self.locals.insert(decl.name.clone(), ty);
-        self.hir.add_expr(
-            ExprKind::VarDecl {
-                name: decl.name.clone(),
-                value,
-            },
-            ty,
-            decl.span,
         )
     }
 
@@ -676,7 +1112,7 @@ impl<'a> Lowerer<'a> {
                             .with_span(span),
                         );
                     }
-                    self.check_pattern_member(info.def, scrutinee_ty);
+                    self.check_pattern_member(info.def, scrutinee_ty, span);
                     covered.insert(info.def);
                     Pattern::Ctor(info.def)
                 } else {
@@ -687,22 +1123,25 @@ impl<'a> Lowerer<'a> {
             }
             PatternAst::Is { name, bindings } => {
                 let Some(info) = self.structs.get(name).cloned() else {
-                    self.diags.push(Diagnostic::error(
-                        "E-TYPE-UNKNOWN",
-                        format!("未知构造子 `{name}`"),
-                    ));
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-UNKNOWN", format!("未知构造子 `{name}`"))
+                            .with_span(span),
+                    );
                     return Pattern::Wild;
                 };
 
                 if bindings.len() != info.fields.len() {
-                    self.diags.push(Diagnostic::error(
-                        "E-PATTERN-ARITY",
-                        format!(
-                            "`{name}` 有 {} 个字段，模式绑定了 {} 个",
-                            info.fields.len(),
-                            bindings.len()
-                        ),
-                    ));
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-PATTERN-ARITY",
+                            format!(
+                                "`{name}` 有 {} 个字段，模式绑定了 {} 个",
+                                info.fields.len(),
+                                bindings.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
                 }
 
                 let mut lowered = Vec::new();
@@ -714,7 +1153,7 @@ impl<'a> Lowerer<'a> {
                     });
                 }
 
-                self.check_pattern_member(info.def, scrutinee_ty);
+                self.check_pattern_member(info.def, scrutinee_ty, span);
                 covered.insert(info.def);
                 Pattern::Is {
                     def: info.def,
@@ -751,15 +1190,14 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn check_pattern_member(&mut self, def: DefId, scrutinee_ty: TypeId) {
+    fn check_pattern_member(&mut self, def: DefId, scrutinee_ty: TypeId, span: subl_ir::Span) {
         let Some(member_ty) = self.types.type_of_def(def) else {
             return;
         };
         if scrutinee_ty != member_ty && !is_subtype(self.types, member_ty, scrutinee_ty) {
-            self.diags.push(Diagnostic::error(
-                "E-PATTERN-TYPE",
-                "该构造子不属于被匹配的类型",
-            ));
+            self.diags.push(
+                Diagnostic::error("E-PATTERN-TYPE", "该构造子不属于被匹配的类型").with_span(span),
+            );
         }
     }
 
@@ -810,34 +1248,6 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn check_call(&mut self, name: &str, params: &[TypeId], args: &[TypeId], span: subl_ir::Span) {
-        if params.len() != args.len() {
-            self.diags.push(
-                Diagnostic::error(
-                    "E-ARITY",
-                    format!(
-                        "`{name}` 期望 {} 个实参，实际 {} 个",
-                        params.len(),
-                        args.len()
-                    ),
-                )
-                .with_span(span),
-            );
-        }
-
-        for (index, (actual, expected)) in args.iter().zip(params.iter()).enumerate() {
-            if !is_subtype(self.types, *actual, *expected) {
-                self.diags.push(
-                    Diagnostic::error(
-                        "E-TYPE-MISMATCH",
-                        format!("`{name}` 的第 {} 个实参类型不匹配", index + 1),
-                    )
-                    .with_span(span),
-                );
-            }
-        }
-    }
-
     fn expect_ty(&mut self, actual: TypeId, expected: TypeId, span: subl_ir::Span, message: &str) {
         if !is_subtype(self.types, actual, expected) {
             self.diags
@@ -847,6 +1257,30 @@ impl<'a> Lowerer<'a> {
 
     fn type_of(&self, id: ExprId) -> TypeId {
         self.hir.expr(id).ty
+    }
+
+    fn error_expr(&mut self, span: subl_ir::Span) -> ExprId {
+        let null = self.types.prim(Prim::Null);
+        self.hir
+            .add_expr(ExprKind::Var("null".to_string()), null, span)
+    }
+}
+
+fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
+    match types.get(ty) {
+        Type::Prim(prim) => prim.name().to_string(),
+        Type::Named { def, .. } => symbols.get(*def).name.clone(),
+        Type::Io(inner) => format!("IO[{}]", type_label(types, symbols, *inner)),
+        _ => "?".to_string(),
+    }
+}
+
+fn type_mangle(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
+    match types.get(ty) {
+        Type::Prim(prim) => prim.name().to_string(),
+        Type::Named { def, .. } => symbols.get(*def).mangled.clone(),
+        Type::Io(_) => "io".to_string(),
+        _ => "t".to_string(),
     }
 }
 

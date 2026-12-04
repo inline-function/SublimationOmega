@@ -56,6 +56,20 @@ pub struct UnionDef {
     pub members: Vec<DefId>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TraitMember {
+    pub name: String,
+    pub params: Vec<TypeId>,
+    pub ret: TypeId,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TraitDef {
+    pub id: DefId,
+    pub name: String,
+    pub members: Vec<TraitMember>,
+}
+
 /// Interned type table. The first six entries are always the primitive types,
 /// in a fixed order, so `TypeId` output stays deterministic.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -63,6 +77,7 @@ pub struct TypeTable {
     pub types: Vec<Type>,
     pub structs: Vec<StructDef>,
     pub unions: Vec<UnionDef>,
+    pub traits: Vec<TraitDef>,
 }
 
 impl TypeTable {
@@ -71,6 +86,7 @@ impl TypeTable {
             types: Vec::new(),
             structs: Vec::new(),
             unions: Vec::new(),
+            traits: Vec::new(),
         };
         for prim in [
             Prim::Nat,
@@ -134,6 +150,19 @@ impl TypeTable {
         ty
     }
 
+    pub fn add_trait(&mut self, id: DefId, name: impl Into<String>) -> TypeId {
+        let ty = self.intern(Type::Named {
+            def: id,
+            args: Vec::new(),
+        });
+        self.traits.push(TraitDef {
+            id,
+            name: name.into(),
+            members: Vec::new(),
+        });
+        ty
+    }
+
     pub fn struct_def(&self, id: DefId) -> Option<&StructDef> {
         self.structs.iter().find(|def| def.id == id)
     }
@@ -148,6 +177,14 @@ impl TypeTable {
 
     pub fn union_def_mut(&mut self, id: DefId) -> Option<&mut UnionDef> {
         self.unions.iter_mut().find(|def| def.id == id)
+    }
+
+    pub fn trait_def(&self, id: DefId) -> Option<&TraitDef> {
+        self.traits.iter().find(|def| def.id == id)
+    }
+
+    pub fn trait_def_mut(&mut self, id: DefId) -> Option<&mut TraitDef> {
+        self.traits.iter_mut().find(|def| def.id == id)
     }
 
     /// The `TypeId` of a named type definition (empty type arguments).
@@ -170,6 +207,13 @@ impl TypeTable {
     pub fn union_of_type(&self, ty: TypeId) -> Option<&UnionDef> {
         match self.get(ty) {
             Type::Named { def, .. } => self.union_def(*def),
+            _ => None,
+        }
+    }
+
+    pub fn trait_of_type(&self, ty: TypeId) -> Option<&TraitDef> {
+        match self.get(ty) {
+            Type::Named { def, .. } => self.trait_def(*def),
             _ => None,
         }
     }

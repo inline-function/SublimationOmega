@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile, Pattern, StructDef};
+use subl_ir::{BinOp, Callee, Def, ExprId, ExprKind, IrFile, MethodResolution, Pattern, StructDef};
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
 /// an action is pure and the host decides when to run it.
@@ -153,6 +153,67 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             format!("new {name}({args})")
+        }
+        ExprKind::Field { receiver, name } => {
+            format!("{}.{}", emit_expr(ir, *receiver)?, sanitize(name))
+        }
+        ExprKind::MethodCall {
+            receiver,
+            method,
+            args,
+            resolution,
+        } => {
+            let receiver = emit_expr(ir, *receiver)?;
+            let args = args
+                .iter()
+                .map(|arg| emit_expr(ir, *arg))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+
+            match resolution {
+                MethodResolution::Extension(def) => {
+                    let name = &ir.symbols.get(*def).mangled;
+                    if args.is_empty() {
+                        format!("{name}({receiver})")
+                    } else {
+                        format!("{name}({receiver}, {args})")
+                    }
+                }
+                MethodResolution::Trait(_) => {
+                    let method = sanitize(method);
+                    if args.is_empty() {
+                        format!("{receiver}.__dict.{method}({receiver}.__value)")
+                    } else {
+                        format!("{receiver}.__dict.{method}({receiver}.__value, {args})")
+                    }
+                }
+            }
+        }
+        ExprKind::ToTrait {
+            value,
+            trait_def,
+            extensions,
+        } => {
+            let value = emit_expr(ir, *value)?;
+            let trait_name = &ir.symbols.get(*trait_def).mangled;
+            let members = ir
+                .types
+                .trait_def(*trait_def)
+                .map(|def| def.members.clone())
+                .unwrap_or_default();
+            let entries = members
+                .iter()
+                .zip(extensions.iter())
+                .map(|(member, ext)| {
+                    format!(
+                        "{}: {}",
+                        sanitize(&member.name),
+                        ir.symbols.get(*ext).mangled
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{ __trait: {trait_name:?}, __value: {value}, __dict: {{ {entries} }} }}")
         }
         ExprKind::When { scrutinee, arms } => {
             let mut body = String::new();
