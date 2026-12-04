@@ -99,6 +99,7 @@ map  : IO[T].((T) => U) => IO[U]
 
 - 目录即模块；`.settings` 的 `mount` 挂载子目录；没有 `import`
 - 嵌套模块用点号：`tool.deep.triple(4)`；模块函数也可作为值 `tool.triple`
+- 模块目录内的 `.settings` 可继续 `mount` 子模块，形成递归模块树
 - 类型名按模块作用域：`a.User` 与 `b.User` 可同时存在；模块内可用非限定名
 - 顶层 `axiom` 属于声明它的模块，类型按该模块解析
 - 构造子模式可限定：`is a.User(n)`、`is b.User(n, age)`

@@ -45,6 +45,7 @@
 
 - [x] 模块载入与 `.settings` mount
 - [x] 根目录子目录自动成为模块
+- [x] 模块目录内 `.settings` 递归 mount（`app` → `app.core` → `app.core.deep`）
 - [x] 嵌套模块 `tool.deep`（mount 内子目录 / 根子目录递归）
 - [x] 模块作用域类型名：`a.User` / `b.User` 互不冲突
 - [x] 模块内非限定类型解析（当前模块 → 父模块 → 根）

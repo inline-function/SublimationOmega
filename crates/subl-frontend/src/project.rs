@@ -27,40 +27,29 @@ pub fn load_project(root: &Path) -> Result<Project> {
         bail!("{} 不是目录", root.display());
     }
 
-    let mounts = read_mounts(root)?;
+    let root_mounts = read_mounts_in(root)?;
     let mut files = Vec::new();
-    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_files: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_dirs: BTreeSet<PathBuf> = BTreeSet::new();
 
-    // Mounts are scanned first: a mounted directory owns its files, and its
-    // subdirectories become nested modules (`tool.deep`, ...).
-    let mut mount_roots: BTreeSet<PathBuf> = BTreeSet::new();
-    for (mount, dir) in &mounts {
-        if !dir.is_dir() {
-            bail!("mount `{mount}` 指向的目录不存在: {}", dir.display());
-        }
-        if let Ok(canonical) = fs::canonicalize(dir) {
-            mount_roots.insert(canonical);
-        }
-        collect_module_files(root, dir, mount, &mut seen, &mut files)?;
-    }
-
-    // Root files and subdirectories are modules too. Directories already
-    // exposed by a mount are skipped to avoid duplicate module names.
-    collect_root_files(root, &mount_roots, &mut seen, &mut files)?;
+    collect_module_tree(root, root, "", &mut seen_dirs, &mut seen_files, &mut files)?;
 
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
 
+    let trusted_prefixes: Vec<&str> = root_mounts
+        .iter()
+        .filter(|(name, _)| name.as_str() == "stdlib")
+        .map(|(name, _)| name.as_str())
+        .collect();
     let mut trusted = BTreeSet::new();
     for file in &files {
-        for (mount, _) in &mounts {
-            if mount.as_str() == "stdlib"
-                && (file.module == mount.as_str() || file.module.starts_with("stdlib."))
-            {
+        for prefix in &trusted_prefixes {
+            if file.module == *prefix || file.module.starts_with(&format!("{prefix}.")) {
                 trusted.insert(file.module.clone());
             }
         }
     }
-    let mount_names = mounts.iter().map(|(name, _)| name.clone()).collect();
+    let mount_names = root_mounts.iter().map(|(name, _)| name.clone()).collect();
 
     Ok(Project {
         files,
@@ -214,8 +203,8 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
     ))
 }
 
-fn read_mounts(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let path = root.join(".settings");
+fn read_mounts_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let path = dir.join(".settings");
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -231,12 +220,12 @@ fn read_mounts(root: &Path) -> Result<Vec<(String, PathBuf)>> {
         let mut parts = line.split_whitespace();
         if parts.next() == Some("mount") {
             if let Some(name) = parts.next() {
-                let dir = match parts.next() {
-                    Some(path) => root.join(path),
-                    None => root.join(name),
+                let target = match parts.next() {
+                    Some(path) => dir.join(path),
+                    None => dir.join(name),
                 };
                 if !mounts.iter().any(|(existing, _)| existing == name) {
-                    mounts.push((name.to_string(), dir));
+                    mounts.push((name.to_string(), target));
                 }
             }
         }
@@ -253,17 +242,41 @@ fn sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
-fn collect_root_files(
+fn collect_module_tree(
     root: &Path,
-    mount_roots: &BTreeSet<PathBuf>,
-    seen: &mut BTreeSet<PathBuf>,
+    dir: &Path,
+    module: &str,
+    seen_dirs: &mut BTreeSet<PathBuf>,
+    seen_files: &mut BTreeSet<PathBuf>,
     out: &mut Vec<ProjectFile>,
 ) -> Result<()> {
-    for entry in sorted_entries(root)? {
+    let canonical_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !seen_dirs.insert(canonical_dir) {
+        return Ok(());
+    }
+
+    let mounts = read_mounts_in(dir)?;
+    let mut mounted_targets: BTreeSet<PathBuf> = BTreeSet::new();
+    for (name, target) in &mounts {
+        if !target.is_dir() {
+            bail!("mount `{name}` 指向的目录不存在: {}", target.display());
+        }
+        if let Ok(canonical) = fs::canonicalize(target) {
+            mounted_targets.insert(canonical);
+        }
+        let child = if module.is_empty() {
+            name.clone()
+        } else {
+            format!("{module}.{name}")
+        };
+        collect_module_tree(root, target, &child, seen_dirs, seen_files, out)?;
+    }
+
+    for entry in sorted_entries(dir)? {
         let path = entry.path();
         if path.is_file() {
             if let Some(script) = source_kind(&path) {
-                add_file(root, &path, "", script, seen, out)?;
+                add_file(root, &path, module, script, seen_files, out)?;
             }
             continue;
         }
@@ -275,34 +288,7 @@ fn collect_root_files(
             continue;
         }
         let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if mount_roots.contains(&canonical) {
-            continue;
-        }
-        collect_module_files(root, &path, &name, seen, out)?;
-    }
-    Ok(())
-}
-
-fn collect_module_files(
-    root: &Path,
-    dir: &Path,
-    module: &str,
-    seen: &mut BTreeSet<PathBuf>,
-    out: &mut Vec<ProjectFile>,
-) -> Result<()> {
-    for entry in sorted_entries(dir)? {
-        let path = entry.path();
-        if path.is_file() {
-            if let Some(script) = source_kind(&path) {
-                add_file(root, &path, module, script, seen, out)?;
-            }
-            continue;
-        }
-        if !path.is_dir() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if skip_directory(&name) {
+        if mounted_targets.contains(&canonical) || seen_dirs.contains(&canonical) {
             continue;
         }
         let child = if module.is_empty() {
@@ -310,7 +296,7 @@ fn collect_module_files(
         } else {
             format!("{module}.{name}")
         };
-        collect_module_files(root, &path, &child, seen, out)?;
+        collect_module_tree(root, &path, &child, seen_dirs, seen_files, out)?;
     }
     Ok(())
 }

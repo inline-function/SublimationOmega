@@ -1,0 +1,1 @@
+fun inc(x: Nat): Nat = x + 1
