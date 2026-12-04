@@ -20,6 +20,28 @@ fn prove_depth(
         return false;
     }
 
+    // Modus ponens over implication facts. Companion propositions rely on this:
+    // after `f(args)` we add `f<args>` and `f<args> → post`.
+    let mut derived = None;
+    for fact in facts {
+        if let PropKind::Implies(premise, conclusion) = &fact.kind {
+            if facts
+                .iter()
+                .any(|existing| existing.kind == conclusion.kind)
+            {
+                continue;
+            }
+            if prove_depth(facts, premise, self_term, nat_ty, depth + 1) {
+                derived
+                    .get_or_insert_with(|| facts.to_vec())
+                    .push((**conclusion).clone());
+            }
+        }
+    }
+    if let Some(derived) = derived {
+        return prove_depth(&derived, goal, self_term, nat_ty, depth + 1);
+    }
+
     // DNF normalization: turn the goal into a disjunction of conjunctive
     // clauses and prove any one clause. This makes conjunctions under
     // disjunctions (and negated conjunctions) explicit.
@@ -57,6 +79,7 @@ fn prove_depth(
         PropKind::True => true,
         PropKind::False => facts_inconsistent(facts, self_term),
         PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, depth),
+        PropKind::Companion { .. } => facts.iter().any(|fact| fact.kind == goal.kind),
         PropKind::And(lhs, rhs) => {
             prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
                 && prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
@@ -192,6 +215,11 @@ fn collect_terms(prop: &Prop, out: &mut Vec<Term>) {
         PropKind::ForallProp { body, .. } | PropKind::ExistsProp { body, .. } => {
             collect_terms(body, out);
         }
+        PropKind::Companion { args, .. } => {
+            for arg in args {
+                collect_term(arg, out);
+            }
+        }
         PropKind::Atom(_) | PropKind::True | PropKind::False => {}
     }
 }
@@ -281,6 +309,13 @@ fn subst_named(prop: &Prop, name: &str, term: &Term) -> Prop {
                     body: Box::new(subst_named(body, name, term)),
                 }
             }
+            PropKind::Companion { name: callee, args } => PropKind::Companion {
+                name: callee.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| subst_named_term(arg, name, term))
+                    .collect(),
+            },
         },
         span: prop.span,
     }
@@ -413,7 +448,8 @@ fn negate_nnf(prop: &Prop) -> Option<Prop> {
         | PropKind::Forall { .. }
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
-        | PropKind::ExistsProp { .. } => return None,
+        | PropKind::ExistsProp { .. }
+        | PropKind::Companion { .. } => return None,
     };
     Some(Prop {
         kind,
@@ -476,7 +512,8 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
         | PropKind::Forall { .. }
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
-        | PropKind::ExistsProp { .. } => None,
+        | PropKind::ExistsProp { .. }
+        | PropKind::Companion { .. } => None,
     }
 }
 
@@ -652,7 +689,8 @@ fn certificates_for(
         | PropKind::Forall { .. }
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
-        | PropKind::ExistsProp { .. } => None,
+        | PropKind::ExistsProp { .. }
+        | PropKind::Companion { .. } => None,
     };
     if direct.is_some() {
         return direct;
@@ -963,7 +1001,8 @@ fn prop_holds(prop: &Prop, assignment: &BTreeMap<String, i128>) -> Option<bool> 
         | PropKind::Forall { .. }
         | PropKind::Exists { .. }
         | PropKind::ForallProp { .. }
-        | PropKind::ExistsProp { .. } => None,
+        | PropKind::ExistsProp { .. }
+        | PropKind::Companion { .. } => None,
     }
 }
 
@@ -1712,6 +1751,10 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
                 name: name.clone(),
                 body: Box::new(subst_self(body, Some(self_term))),
             },
+            PropKind::Companion { name: callee, args } => PropKind::Companion {
+                name: callee.clone(),
+                args: args.iter().map(|arg| subst_term(arg, self_term)).collect(),
+            },
         },
         span: prop.span,
     }
@@ -1829,6 +1872,10 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                     body: Box::new(subst_prop_with(body, &inner)),
                 }
             }
+            PropKind::Companion { name: callee, args } => PropKind::Companion {
+                name: callee.clone(),
+                args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
+            },
         },
         span: prop.span,
     }
@@ -2052,6 +2099,27 @@ mod tests {
         assert!(prove(&facts, &goal, None, TypeId(0)));
         let proofs = farkas_certificates(&facts, &goal, None).expect("integer certificate");
         assert!(proofs.iter().any(|proof| proof.integer));
+    }
+
+    #[test]
+    fn companion_rule_derives_post() {
+        let companion = Prop {
+            kind: PropKind::Companion {
+                name: "f".to_string(),
+                args: vec![Term::Nat(1)],
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let post = rel(RelOp::Eq, v("n"), Term::Nat(7));
+        let facts = vec![
+            companion.clone(),
+            Prop {
+                kind: PropKind::Implies(Box::new(companion), Box::new(post.clone())),
+                span: Span::new(FileId(0), 0, 0),
+            },
+        ];
+        assert!(prove(&facts, &post, None, TypeId(0)));
+        assert!(!prove(&[], &post, None, TypeId(0)));
     }
 
     #[test]

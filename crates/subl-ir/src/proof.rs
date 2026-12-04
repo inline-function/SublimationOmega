@@ -60,6 +60,10 @@ pub enum PropKind {
     Or(Box<Prop>, Box<Prop>),
     Implies(Box<Prop>, Box<Prop>),
     Not(Box<Prop>),
+    Companion {
+        name: String,
+        args: Vec<Term>,
+    },
     Forall {
         name: String,
         ty: TypeId,

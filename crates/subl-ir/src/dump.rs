@@ -605,6 +605,10 @@ fn prop_kind_text(ir: &IrFile, prop: &crate::Prop) -> String {
             )
         }
         PropKind::Not(inner) => format!("¬{}", prop_kind_text(ir, inner)),
+        PropKind::Companion { name, args } => format!(
+            "{name}<{}>",
+            args.iter().map(term_text).collect::<Vec<_>>().join(",")
+        ),
         PropKind::Forall { name, ty, body } => format!(
             "∀ {} : {}. {}",
             name,

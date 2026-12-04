@@ -1660,15 +1660,23 @@ impl<'a> Lowerer<'a> {
             let mut companion_args = Vec::new();
             for arg in args {
                 if let Some(term) = term_of_ast(arg) {
-                    companion_args.push(term_label(&term));
+                    companion_args.push(term);
                 }
             }
-            self.facts.push(Prop {
-                kind: PropKind::Atom(format!("{callee}<{}>", companion_args.join(","))),
+            let companion = Prop {
+                kind: PropKind::Companion {
+                    name: callee.to_string(),
+                    args: companion_args,
+                },
                 span,
-            });
+            };
+            self.facts.push(companion.clone());
             for post in &sig.post {
-                self.facts.push(subst_prop_with(post, &param_map));
+                let post = subst_prop_with(post, &param_map);
+                self.facts.push(Prop {
+                    kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                    span,
+                });
             }
 
             for dict in &sig.dict_params {
@@ -2230,6 +2238,23 @@ impl<'a> Lowerer<'a> {
                 bound.remove(left_name);
                 equal
             }
+            (
+                PropKind::Companion {
+                    name: left_name,
+                    args: left_args,
+                },
+                PropKind::Companion {
+                    name: right_name,
+                    args: right_args,
+                },
+            ) => {
+                left_name == right_name
+                    && left_args.len() == right_args.len()
+                    && left_args
+                        .iter()
+                        .zip(right_args.iter())
+                        .all(|(left, right)| Self::term_alpha_eq(left, right, bound))
+            }
             _ => false,
         }
     }
@@ -2318,6 +2343,43 @@ impl<'a> Lowerer<'a> {
                 left_name == right_name
                     && left_ty == right_ty
                     && Self::prop_eq_ignore_span(left_body, right_body)
+            }
+            (
+                PropKind::ForallProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ForallProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            )
+            | (
+                PropKind::ExistsProp {
+                    name: left_name,
+                    body: left_body,
+                },
+                PropKind::ExistsProp {
+                    name: right_name,
+                    body: right_body,
+                },
+            ) => left_name == right_name && Self::prop_eq_ignore_span(left_body, right_body),
+            (
+                PropKind::Companion {
+                    name: left_name,
+                    args: left_args,
+                },
+                PropKind::Companion {
+                    name: right_name,
+                    args: right_args,
+                },
+            ) => {
+                left_name == right_name
+                    && left_args.len() == right_args.len()
+                    && left_args
+                        .iter()
+                        .zip(right_args.iter())
+                        .all(|(left, right)| left == right)
             }
             _ => false,
         }
@@ -5243,19 +5305,6 @@ fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, Type
             types.intern(Type::Union(members))
         }
         Type::Prim(_) | Type::Dict(_) => ty,
-    }
-}
-
-fn term_label(term: &Term) -> String {
-    match term {
-        Term::Nat(value) => value.to_string(),
-        Term::Rat(numerator, denominator) => format!("{numerator}/{denominator}"),
-        Term::Var(name) => name.clone(),
-        Term::SelfValue => "$".to_string(),
-        Term::Add(lhs, rhs) => format!("({} + {})", term_label(lhs), term_label(rhs)),
-        Term::Sub(lhs, rhs) => format!("({} - {})", term_label(lhs), term_label(rhs)),
-        Term::Mul(lhs, rhs) => format!("({} * {})", term_label(lhs), term_label(rhs)),
-        Term::Div(lhs, rhs) => format!("({} / {})", term_label(lhs), term_label(rhs)),
     }
 }
 
