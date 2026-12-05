@@ -7542,10 +7542,32 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
-            if matches!(&arm.pattern, PatternAst::IsTuple { .. })
-                && matches!(self.types.get(scrutinee_ty), Type::Tuple(_))
-            {
-                type_coverage.push(scrutinee_ty);
+            if let PatternAst::IsTuple { parts } = &arm.pattern {
+                let mut type_items = Vec::new();
+                let mut is_type = parts.len() >= 2;
+                for part in parts {
+                    match part {
+                        BindPatternAst::Name { name, ty: None } => {
+                            match self.resolve_value_type_name(name) {
+                                Some(ty) => type_items.push(ty),
+                                None => {
+                                    is_type = false;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            is_type = false;
+                            break;
+                        }
+                    }
+                }
+                if is_type {
+                    let ty = self.types.intern(Type::Tuple(type_items));
+                    type_coverage.push(ty);
+                } else if matches!(self.types.get(scrutinee_ty), Type::Tuple(_)) {
+                    type_coverage.push(scrutinee_ty);
+                }
             }
             self.facts = outer_facts.clone();
             for previous in &branch_props {
@@ -7903,6 +7925,28 @@ impl<'a> Lowerer<'a> {
                 }
             }
             PatternAst::IsTuple { parts } => {
+                let mut type_items = Vec::new();
+                let mut is_type = parts.len() >= 2;
+                for part in parts {
+                    match part {
+                        BindPatternAst::Name { name, ty: None } => {
+                            match self.resolve_value_type_name(name) {
+                                Some(ty) => type_items.push(ty),
+                                None => {
+                                    is_type = false;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            is_type = false;
+                            break;
+                        }
+                    }
+                }
+                if is_type {
+                    return Pattern::IsType(self.types.intern(Type::Tuple(type_items)));
+                }
                 let tuple_ty = match self.types.get(scrutinee_ty).clone() {
                     Type::Tuple(_) => Some(scrutinee_ty),
                     Type::Named { def, args } => {
