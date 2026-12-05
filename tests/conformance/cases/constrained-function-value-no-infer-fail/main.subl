@@ -1,0 +1,11 @@
+trait Show { fun show(): Str }
+
+struct User(name: Str)
+fun User.show(): Str = self.name
+
+fun render[T: Show](x: T): Str = x.show()
+
+fun main(): IO[Null] = do {
+    var g = render
+    print(g(User("c")))
+}

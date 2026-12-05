@@ -148,6 +148,7 @@
 - [x] 别名循环依赖诊断 `E-ALIAS-CYCLE`
 - [x] 别名到联合 / 函数类型的解析
 - [x] 多态函数值显式单态实例化 `identity[Nat]`
+- [x] 受约束泛型函数值：`render[User]` 或按期望函数类型 `(User) => Str` 推断类型实参，生成携带字典的包装 lambda；无法推断时提示显式实例化
 - [x] 双向 lambda 参数推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
 - [x] 参数位置的 `forall` 函数值按期望参数类型实例化（如 `parMap(xs, ioOk)` 推断 A/B）
 - [x] 独立 rank-1 泛型 lambda `{ [T] (x: T) => x }`

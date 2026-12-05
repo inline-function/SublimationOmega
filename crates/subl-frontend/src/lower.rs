@@ -2010,7 +2010,7 @@ impl<'a> Lowerer<'a> {
                 let null = self.types.prim(Prim::Null);
                 self.hir.add_expr(ExprKind::Null, null, ast.span)
             }
-            ExprKindAst::Var(name) => self.lower_var_expr(name, ast.span),
+            ExprKindAst::Var(name) => self.lower_var_expr(name, ast.span, expected),
             ExprKindAst::Call {
                 callee,
                 type_args,
@@ -2060,7 +2060,12 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn lower_var_expr(&mut self, name: &str, span: subl_ir::Span) -> ExprId {
+    fn lower_var_expr(
+        &mut self,
+        name: &str,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
         if let Some(ty) = self.locals.get(name).copied() {
             let expr = self.hir.add_expr(ExprKind::Var(name.to_string()), ty, span);
             if let Some(contract) = self.local_contract(name) {
@@ -2073,6 +2078,19 @@ impl<'a> Lowerer<'a> {
             if sig.is_root {
                 return self.lower_root_value(&sig, None, span);
             }
+            if !sig.dict_params.is_empty() {
+                if let Some(subst) = self.infer_fun_value_subst(&sig, expected) {
+                    return self.lower_constrained_fun_value(&sig, subst, span);
+                }
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-CANNOT-INFER",
+                        "无法推断受约束函数值的类型参数；请标注期望函数类型或使用 `f[T]`",
+                    )
+                    .with_span(span),
+                );
+                return self.error_expr(span);
+            }
             let ty = if sig.type_params.is_empty() {
                 self.contracted_fun_type(
                     sig.params.clone(),
@@ -2082,16 +2100,6 @@ impl<'a> Lowerer<'a> {
                     &sig.param_names,
                 )
             } else {
-                if !sig.dict_params.is_empty() {
-                    self.diags.push(
-                        Diagnostic::error(
-                            "E-FUNREF-CONSTRAINED",
-                            "暂不支持带 trait 约束的泛型函数值",
-                        )
-                        .with_span(span),
-                    );
-                    return self.error_expr(span);
-                }
                 let body = self.contracted_fun_type(
                     sig.params.clone(),
                     sig.ret,
@@ -2165,13 +2173,6 @@ impl<'a> Lowerer<'a> {
         if sig.is_root && type_args.is_empty() {
             return self.lower_root_value(&sig, None, span);
         }
-        if !sig.is_root && !sig.dict_params.is_empty() {
-            self.diags.push(
-                Diagnostic::error("E-FUNREF-CONSTRAINED", "暂不支持带 trait 约束的泛型函数值")
-                    .with_span(span),
-            );
-            return self.error_expr(span);
-        }
 
         if type_args.len() != sig.type_params.len() {
             self.diags.push(
@@ -2203,6 +2204,13 @@ impl<'a> Lowerer<'a> {
             .enumerate()
             .map(|(index, ty)| (index as u32, *ty))
             .collect();
+
+        if !sig.is_root && !sig.dict_params.is_empty() {
+            if type_args.len() != sig.type_params.len() {
+                return self.error_expr(span);
+            }
+            return self.lower_constrained_fun_value(&sig, subst, span);
+        }
 
         let params = sig
             .params
@@ -2255,6 +2263,104 @@ impl<'a> Lowerer<'a> {
         let post = positional_contract(post, names);
         let contract = self.types.intern_contract(pre, post);
         self.types.intern(Type::Contract { base, contract })
+    }
+
+    fn infer_fun_value_subst(
+        &mut self,
+        sig: &FunSig,
+        expected: Option<TypeId>,
+    ) -> Option<BTreeMap<u32, TypeId>> {
+        let expected = expected?;
+        let (base, _) = unwrap_contract(self.types, expected);
+        let (params, ret) = match self.types.get(base).clone() {
+            Type::Fun { params, ret } => (params, ret),
+            Type::Forall { body, .. } => match self.types.get(body).clone() {
+                Type::Fun { params, ret } => (params, ret),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if params.len() != sig.params.len() {
+            return None;
+        }
+        let mut subst = BTreeMap::new();
+        for (pattern, actual) in sig.params.iter().zip(params.iter()) {
+            unify_pattern(self.types, *pattern, *actual, &mut subst);
+        }
+        unify_pattern(self.types, sig.ret, ret, &mut subst);
+        if sig
+            .type_params
+            .iter()
+            .enumerate()
+            .all(|(index, _)| subst.contains_key(&(index as u32)))
+        {
+            Some(subst)
+        } else {
+            None
+        }
+    }
+
+    /// Builds a dictionary-carrying wrapper for a constrained generic function
+    /// used as a value, e.g. `render` at `(User) => Str` or `render[User]`.
+    fn lower_constrained_fun_value(
+        &mut self,
+        sig: &FunSig,
+        mut subst: BTreeMap<u32, TypeId>,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let params: Vec<TypeId> = sig
+            .params
+            .iter()
+            .map(|ty| self.substitute(*ty, &subst))
+            .collect();
+        let ret = self.substitute(sig.ret, &subst);
+        let lambda_params: Vec<Param> = sig
+            .param_names
+            .iter()
+            .zip(params.iter())
+            .map(|(name, ty)| Param {
+                name: name.clone(),
+                ty: *ty,
+            })
+            .collect();
+        let mut args: Vec<ExprId> = lambda_params
+            .iter()
+            .map(|param| {
+                self.hir
+                    .add_expr(ExprKind::Var(param.name.clone()), param.ty, span)
+            })
+            .collect();
+        for dict in &sig.dict_params {
+            let arg = self.build_dict_arg(dict, &mut subst, sig.type_params.len(), None, span);
+            args.push(arg);
+        }
+        let body = self.hir.add_expr(
+            ExprKind::Call {
+                callee: Callee::Def(sig.id),
+                args,
+            },
+            ret,
+            span,
+        );
+        let pre: Vec<Prop> = sig
+            .pre
+            .iter()
+            .map(|prop| self.substitute_prop_types(prop, &subst))
+            .collect();
+        let post: Vec<Prop> = sig
+            .post
+            .iter()
+            .map(|prop| self.substitute_prop_types(prop, &subst))
+            .collect();
+        let ty = self.contracted_fun_type(params, ret, &pre, &post, &sig.param_names);
+        self.hir.add_expr(
+            ExprKind::Lambda {
+                params: lambda_params,
+                body,
+            },
+            ty,
+            span,
+        )
     }
 
     fn lower_root_value(
