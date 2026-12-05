@@ -1,0 +1,18 @@
+struct A(x: Nat)
+struct B(y: Nat)
+struct Yes
+struct No
+type Flag = Yes | No
+
+fun main(): IO[Null] {
+    var flag: Flag = Yes
+    var flag2: Flag = No
+    var x = when(flag) {
+        Yes -> when(flag2) { Yes -> A(1); No -> B(2) }
+        No -> A(3)
+    }
+    var value = when(x) {
+        is A(a) -> a
+    }
+    print(toStr(value))
+}

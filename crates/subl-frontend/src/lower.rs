@@ -2326,7 +2326,7 @@ impl<'a> Lowerer<'a> {
                     .into_iter()
                     .map(|member| self.substitute(member, subst))
                     .collect();
-                self.types.intern(Type::Union(members))
+                normalize_union(self.types, members)
             }
             Type::Prim(_) | Type::Dict(_) => ty,
         }
@@ -4817,24 +4817,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn join_branch_types(&mut self, types: &[TypeId]) -> TypeId {
-        let mut members: Vec<TypeId> = Vec::new();
-        for ty in types {
-            if members
-                .iter()
-                .any(|member| is_subtype(self.types, *ty, *member))
-            {
-                continue;
-            }
-            members.retain(|member| !is_subtype(self.types, *member, *ty));
-            if !members.contains(ty) {
-                members.push(*ty);
-            }
-        }
-        match members.as_slice() {
-            [] => self.null_ty,
-            [single] => *single,
-            _ => self.types.intern(Type::Union(members)),
-        }
+        normalize_union(self.types, types.to_vec())
     }
 
     fn lower_when(
@@ -6001,6 +5984,51 @@ fn args_subtype_with(
         )
 }
 
+fn normalize_union(types: &mut TypeTable, members: Vec<TypeId>) -> TypeId {
+    let any_ty = types.prim(Prim::Any);
+    let nothing_ty = types.prim(Prim::Nothing);
+
+    let mut stack = members;
+    let mut flat = Vec::new();
+    while let Some(member) = stack.pop() {
+        if member == nothing_ty {
+            continue;
+        }
+        if let Type::Union(nested) = types.get(member).clone() {
+            stack.extend(nested);
+        } else {
+            flat.push(member);
+        }
+    }
+
+    if flat.contains(&any_ty) {
+        return any_ty;
+    }
+
+    flat.sort();
+    flat.dedup();
+
+    let mut kept: Vec<TypeId> = Vec::new();
+    for member in flat {
+        if kept
+            .iter()
+            .any(|existing| is_subtype(types, member, *existing))
+        {
+            continue;
+        }
+        kept.retain(|existing| !is_subtype(types, *existing, member));
+        kept.push(member);
+    }
+    kept.sort();
+    kept.dedup();
+
+    match kept.as_slice() {
+        [] => nothing_ty,
+        [single] => *single,
+        _ => types.intern(Type::Union(kept)),
+    }
+}
+
 pub(crate) fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     is_subtype_with(types, actual, &BTreeMap::new(), expected, &BTreeMap::new())
 }
@@ -6584,7 +6612,7 @@ fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, Type
                 .into_iter()
                 .map(|member| substitute_type(types, member, subst))
                 .collect();
-            types.intern(Type::Union(members))
+            normalize_union(types, members)
         }
         Type::Prim(_) | Type::Dict(_) => ty,
     }
@@ -6627,4 +6655,51 @@ fn mangle(name: &str) -> String {
         out.insert(0, '_');
     }
     out
+}
+
+#[cfg(test)]
+mod union_tests {
+    use super::*;
+
+    #[test]
+    fn absorbs_numeric_subtypes() {
+        let mut types = TypeTable::new();
+        let nat = types.prim(Prim::Nat);
+        let int = types.prim(Prim::Int);
+        let rat = types.prim(Prim::Rat);
+        let result = normalize_union(&mut types, vec![nat, int, rat]);
+        assert_eq!(result, rat);
+    }
+
+    #[test]
+    fn handles_top_and_bottom() {
+        let mut types = TypeTable::new();
+        let nat = types.prim(Prim::Nat);
+        let str_ty = types.prim(Prim::Str);
+        let any = types.prim(Prim::Any);
+        let nothing = types.prim(Prim::Nothing);
+        assert_eq!(normalize_union(&mut types, vec![nothing, str_ty]), str_ty);
+        assert_eq!(normalize_union(&mut types, vec![any, nat]), any);
+        assert_eq!(normalize_union(&mut types, vec![nothing]), nothing);
+    }
+
+    #[test]
+    fn flattens_and_dedups_nested_unions() {
+        let mut types = TypeTable::new();
+        let nat = types.prim(Prim::Nat);
+        let str_ty = types.prim(Prim::Str);
+        let inner = types.intern(Type::Union(vec![nat, str_ty]));
+        let result = normalize_union(&mut types, vec![inner, nat]);
+        let Type::Union(members) = types.get(result).clone() else {
+            panic!("expected union, got {:?}", types.get(result));
+        };
+        assert_eq!(members, vec![nat, str_ty]);
+    }
+
+    #[test]
+    fn empty_union_is_nothing() {
+        let mut types = TypeTable::new();
+        let nothing = types.prim(Prim::Nothing);
+        assert_eq!(normalize_union(&mut types, Vec::new()), nothing);
+    }
 }
