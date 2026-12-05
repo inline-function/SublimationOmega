@@ -1,12 +1,25 @@
 use std::collections::BTreeMap;
 
-use subl_ir::{FarkasSource, FarkasTerm, Prop, PropKind, RelOp, Term, TypeId};
+use subl_ir::{FarkasSource, FarkasTerm, Prop, PropKind, RelOp, Term, TypeId, TypeTable};
+
+use crate::lower::is_subtype;
 
 /// Small proof engine: propositional reasoning, linear arithmetic over
 /// integers (multiple variables), and quantifier/induction tactics. It
 /// intentionally returns `false` instead of guessing.
 pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
-    prove_depth(facts, goal, self_term, nat_ty, 0)
+    prove_depth(facts, goal, self_term, nat_ty, None, 0)
+}
+
+/// Like [`prove`], but uses the type table for subtype-aware `TypeOf` goals.
+pub fn prove_with_types(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    prove_depth(facts, goal, self_term, nat_ty, Some(types), 0)
 }
 
 fn prove_depth(
@@ -14,6 +27,7 @@ fn prove_depth(
     goal: &Prop,
     self_term: Option<&Term>,
     nat_ty: TypeId,
+    types: Option<&TypeTable>,
     depth: usize,
 ) -> bool {
     if depth > 32 {
@@ -35,7 +49,7 @@ fn prove_depth(
                 facts.iter().any(|existing| existing.kind == premise.kind)
             } else {
                 facts.iter().any(|existing| existing.kind == premise.kind)
-                    || prove_depth(facts, premise, self_term, nat_ty, depth + 1)
+                    || prove_depth(facts, premise, self_term, nat_ty, types, depth + 1)
             };
             if premise_proven {
                 derived
@@ -45,7 +59,7 @@ fn prove_depth(
         }
     }
     if let Some(derived) = derived {
-        return prove_depth(&derived, goal, self_term, nat_ty, depth + 1);
+        return prove_depth(&derived, goal, self_term, nat_ty, types, depth + 1);
     }
 
     let mut expanded = facts.to_vec();
@@ -64,7 +78,7 @@ fn prove_depth(
         }
     }
     if added {
-        return prove_depth(&expanded, goal, self_term, nat_ty, depth + 1);
+        return prove_depth(&expanded, goal, self_term, nat_ty, types, depth + 1);
     }
 
     // DNF normalization: turn the goal into a disjunction of conjunctive
@@ -77,7 +91,7 @@ fn prove_depth(
             && clauses.iter().any(|clause| {
                 clause
                     .iter()
-                    .all(|literal| prove_depth(facts, literal, self_term, nat_ty, depth + 1))
+                    .all(|literal| prove_depth(facts, literal, self_term, nat_ty, types, depth + 1))
             })
         {
             return true;
@@ -92,8 +106,8 @@ fn prove_depth(
             left[index] = (**lhs).clone();
             let mut right = facts.to_vec();
             right[index] = (**rhs).clone();
-            if prove_depth(&left, goal, self_term, nat_ty, depth + 1)
-                && prove_depth(&right, goal, self_term, nat_ty, depth + 1)
+            if prove_depth(&left, goal, self_term, nat_ty, types, depth + 1)
+                && prove_depth(&right, goal, self_term, nat_ty, types, depth + 1)
             {
                 return true;
             }
@@ -103,21 +117,21 @@ fn prove_depth(
     match &goal.kind {
         PropKind::True => true,
         PropKind::False => facts_inconsistent(facts, self_term),
-        PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, depth),
+        PropKind::Atom(name) => atom_proven(facts, name, self_term, nat_ty, types, depth),
         PropKind::Companion { .. } => facts.iter().any(|fact| fact.kind == goal.kind),
         PropKind::Custom { .. } => facts.iter().any(|fact| fact.kind == goal.kind),
         PropKind::And(lhs, rhs) => {
-            prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
-                && prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
+            prove_depth(facts, lhs, self_term, nat_ty, types, depth + 1)
+                && prove_depth(facts, rhs, self_term, nat_ty, types, depth + 1)
         }
         PropKind::Or(lhs, rhs) => {
-            prove_depth(facts, lhs, self_term, nat_ty, depth + 1)
-                || prove_depth(facts, rhs, self_term, nat_ty, depth + 1)
+            prove_depth(facts, lhs, self_term, nat_ty, types, depth + 1)
+                || prove_depth(facts, rhs, self_term, nat_ty, types, depth + 1)
         }
         PropKind::Implies(premise, conclusion) => {
             let mut extended = facts.to_vec();
             extended.push((**premise).clone());
-            prove_depth(&extended, conclusion, self_term, nat_ty, depth + 1)
+            prove_depth(&extended, conclusion, self_term, nat_ty, types, depth + 1)
         }
         PropKind::Iff(lhs, rhs) => {
             let forward = Prop {
@@ -128,37 +142,59 @@ fn prove_depth(
                 kind: PropKind::Implies(rhs.clone(), lhs.clone()),
                 span: goal.span,
             };
-            prove_depth(facts, &forward, self_term, nat_ty, depth + 1)
-                && prove_depth(facts, &backward, self_term, nat_ty, depth + 1)
+            prove_depth(facts, &forward, self_term, nat_ty, types, depth + 1)
+                && prove_depth(facts, &backward, self_term, nat_ty, types, depth + 1)
         }
-        PropKind::Not(inner) => prove_not(facts, inner, self_term, nat_ty, depth + 1),
+        PropKind::Not(inner) => prove_not(facts, inner, self_term, nat_ty, types, depth + 1),
         PropKind::Rel { .. } => prove_rel(facts, goal, self_term),
-        PropKind::TypeOf { .. } => facts
-            .iter()
-            .any(|fact| subst_self(fact, self_term).kind == subst_self(goal, self_term).kind),
+        PropKind::TypeOf { .. } => {
+            let goal = subst_self(goal, self_term);
+            let PropKind::TypeOf {
+                term: goal_value,
+                ty: goal_ty,
+            } = &goal.kind
+            else {
+                return false;
+            };
+            facts.iter().any(|fact| {
+                let fact = subst_self(fact, self_term);
+                match &fact.kind {
+                    PropKind::TypeOf {
+                        term: fact_value,
+                        ty: fact_ty,
+                    } if fact_value == goal_value => {
+                        fact_ty == goal_ty
+                            || types.is_some_and(|table| is_subtype(table, *fact_ty, *goal_ty))
+                    }
+                    _ => false,
+                }
+            })
+        }
         PropKind::Forall { name, ty, body } => {
-            if prove_depth(facts, body, self_term, nat_ty, depth + 1) {
+            if prove_depth(facts, body, self_term, nat_ty, types, depth + 1) {
                 return true;
             }
             if *ty == nat_ty {
-                return prove_by_induction(facts, name, body, self_term, nat_ty, depth + 1);
+                return prove_by_induction(facts, name, body, self_term, nat_ty, types, depth + 1);
             }
             false
         }
         PropKind::Exists { name, body, .. } => {
             for witness in witness_candidates(facts, goal, name) {
                 let instance = subst_named(body, name, &witness);
-                if prove_depth(facts, &instance, self_term, nat_ty, depth + 1) {
+                if prove_depth(facts, &instance, self_term, nat_ty, types, depth + 1) {
                     return true;
                 }
             }
             false
         }
-        PropKind::ForallProp { body, .. } => prove_depth(facts, body, self_term, nat_ty, depth + 1),
+        PropKind::ForallProp { body, .. } => {
+            prove_depth(facts, body, self_term, nat_ty, types, depth + 1)
+        }
         PropKind::ExistsProp { name, body } => {
             for witness in witness_candidates(facts, goal, name) {
                 let instance = subst_named(body, name, &witness);
-                if prove_depth(facts, &instance, self_term, nat_ty, depth + 1) {
+                if prove_depth(facts, &instance, self_term, nat_ty, types, depth + 1) {
                     return true;
                 }
             }
@@ -182,10 +218,11 @@ fn prove_by_induction(
     body: &Prop,
     self_term: Option<&Term>,
     nat_ty: TypeId,
+    types: Option<&TypeTable>,
     depth: usize,
 ) -> bool {
     let base = subst_named(body, name, &Term::Nat(0));
-    if !prove_depth(facts, &base, self_term, nat_ty, depth + 1) {
+    if !prove_depth(facts, &base, self_term, nat_ty, types, depth + 1) {
         return false;
     }
 
@@ -198,7 +235,7 @@ fn prove_by_induction(
     );
     let mut extended = facts.to_vec();
     extended.push(hypothesis);
-    prove_depth(&extended, &goal, self_term, nat_ty, depth + 1)
+    prove_depth(&extended, &goal, self_term, nat_ty, types, depth + 1)
 }
 
 fn fresh_variable(base: &str, facts: &[Prop], body: &Prop) -> String {
@@ -482,21 +519,34 @@ fn atom_proven(
     name: &str,
     self_term: Option<&Term>,
     nat_ty: TypeId,
+    types: Option<&TypeTable>,
     depth: usize,
 ) -> bool {
     for fact in facts {
         match &fact.kind {
             PropKind::Atom(other) if other == name => return true,
             PropKind::And(lhs, rhs) => {
-                if atom_proven(&[((**lhs).clone())], name, self_term, nat_ty, depth + 1)
-                    || atom_proven(&[((**rhs).clone())], name, self_term, nat_ty, depth + 1)
-                {
+                if atom_proven(
+                    &[((**lhs).clone())],
+                    name,
+                    self_term,
+                    nat_ty,
+                    types,
+                    depth + 1,
+                ) || atom_proven(
+                    &[((**rhs).clone())],
+                    name,
+                    self_term,
+                    nat_ty,
+                    types,
+                    depth + 1,
+                ) {
                     return true;
                 }
             }
             PropKind::Implies(premise, conclusion) => {
                 if contains_atom(conclusion, name)
-                    && prove_depth(facts, premise, self_term, nat_ty, depth + 1)
+                    && prove_depth(facts, premise, self_term, nat_ty, types, depth + 1)
                 {
                     return true;
                 }
@@ -522,6 +572,7 @@ fn prove_not(
     inner: &Prop,
     self_term: Option<&Term>,
     nat_ty: TypeId,
+    types: Option<&TypeTable>,
     depth: usize,
 ) -> bool {
     match &inner.kind {
@@ -534,9 +585,9 @@ fn prove_not(
                 },
                 span: inner.span,
             };
-            prove_depth(facts, &negated, self_term, nat_ty, depth + 1)
+            prove_depth(facts, &negated, self_term, nat_ty, types, depth + 1)
         }
-        PropKind::Not(inner) => prove_depth(facts, inner, self_term, nat_ty, depth + 1),
+        PropKind::Not(inner) => prove_depth(facts, inner, self_term, nat_ty, types, depth + 1),
         _ => facts.iter().any(
             |fact| matches!(&fact.kind, PropKind::Not(inner_fact) if inner_fact.kind == inner.kind),
         ),

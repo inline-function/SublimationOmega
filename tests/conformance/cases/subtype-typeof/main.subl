@@ -1,0 +1,15 @@
+fun widen(x: Nat): Int<x : Int> = x
+
+fun tag(x: Any): Any = x
+
+fun impossible(x: Nothing): Nat = 0
+
+fun main(): IO[Null] {
+    var n: Nat = 1
+    ∴ n : Int
+    ∴ n : Rat
+    ∴ n : Any
+    var i: Int = widen(n)
+    ∴ i : Int
+    print(toStr(i))
+}

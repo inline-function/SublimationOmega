@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    var i: Int = 1
+    ∴ i : Nat
+    print(toStr(i))
+}

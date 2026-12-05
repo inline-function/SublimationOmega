@@ -13,6 +13,8 @@ pub enum Prim {
     /// Top type: every value inhabits `Any`, but no operation is available on it
     /// without narrowing.
     Any,
+    /// Bottom type: no value inhabits `Nothing`; it is a subtype of every type.
+    Nothing,
 }
 
 impl Prim {
@@ -25,6 +27,7 @@ impl Prim {
             Prim::Bool => "Bool",
             Prim::Null => "Null",
             Prim::Any => "Any",
+            Prim::Nothing => "Nothing",
         }
     }
 }
@@ -141,6 +144,7 @@ impl TypeTable {
             Prim::Bool,
             Prim::Null,
             Prim::Any,
+            Prim::Nothing,
         ] {
             table.types.push(Type::Prim(prim));
         }

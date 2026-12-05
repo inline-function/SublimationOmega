@@ -1758,6 +1758,8 @@ fn type_test(ir: &IrFile, ty: TypeId) -> String {
         Type::Prim(Prim::Str) => "(typeof __v === \"string\")".to_string(),
         Type::Prim(Prim::Bool) => "(typeof __v === \"boolean\")".to_string(),
         Type::Prim(Prim::Null) => "(__v === null)".to_string(),
+        Type::Prim(Prim::Any) => "true".to_string(),
+        Type::Prim(Prim::Nothing) => "false".to_string(),
         Type::Named { def, .. } => {
             if let Some(union) = ir.types.union_def(*def) {
                 union

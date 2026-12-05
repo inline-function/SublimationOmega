@@ -53,7 +53,7 @@ atomType       = qualifiedIdent [ typeArgs ]         (* List[Nat], IO[Null] *)
 typeArgs       = "[" [ typeList ] "]" ;
 typeList       = type { "," type } [ "," ] ;
 tupleType      = "(" type "," { type "," } ")" ;
-primType       = "Nat" | "Int" | "Rat" | "Str" | "Bool" | "Null" | "Any" ;
+primType       = "Nat" | "Int" | "Rat" | "Str" | "Bool" | "Null" | "Any" | "Nothing" ;
 
 qualifiedIdent = ident { "::" ident } ;   (* module qualification: stdlib::List *)
 

@@ -11,13 +11,14 @@ use subl_ir::{
 type TypeParams = BTreeMap<String, (u32, Kind)>;
 
 fn verify_goal(
+    types: &TypeTable,
     certificates: &mut Vec<FarkasCertificate>,
     facts: &[Prop],
     goal: &Prop,
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    if !prove(facts, goal, self_term, nat_ty) {
+    if !prove_with_types(types, facts, goal, self_term, nat_ty) {
         return false;
     }
     if let Some(proofs) = farkas_certificates(facts, goal, self_term) {
@@ -38,7 +39,9 @@ use crate::parser::{
     ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
     TypeKindAst, VarDeclAst,
 };
-use crate::prove::{farkas_certificates, linarith_prove, prove, simp_prove, subst_prop_with};
+use crate::prove::{
+    farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with,
+};
 
 #[derive(Clone)]
 struct FunSig {
@@ -1177,6 +1180,15 @@ impl<'a> Lowerer<'a> {
         );
         let saved_facts = std::mem::replace(&mut self.facts, {
             let mut initial = self.global_facts.to_vec();
+            for (param, ty) in fun.params.iter().zip(sig.params.iter()) {
+                initial.push(Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(param.name.clone()),
+                        ty: *ty,
+                    },
+                    span: fun.span,
+                });
+            }
             initial.extend(sig.pre.clone());
             initial
         });
@@ -1659,6 +1671,12 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .position(|ty| matches!(ty, Type::Prim(Prim::Any)))
                 .map(|index| TypeId(index as u32)),
+            "Nothing" => self
+                .types
+                .types
+                .iter()
+                .position(|ty| matches!(ty, Type::Prim(Prim::Nothing)))
+                .map(|index| TypeId(index as u32)),
             _ => lookup_type(self.type_names, &self.current_module, name),
         }
     }
@@ -1752,7 +1770,14 @@ impl<'a> Lowerer<'a> {
                 for pre in &sig.pre {
                     let pre = self.substitute_prop_types(pre, &subst);
                     let goal = subst_prop_with(&pre, &param_map);
-                    if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
+                    if !verify_goal(
+                        self.types,
+                        self.certificates,
+                        &self.facts,
+                        &goal,
+                        None,
+                        self.nat_ty,
+                    ) {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明函数的前件")
                                 .with_span(span),
@@ -1902,7 +1927,14 @@ impl<'a> Lowerer<'a> {
             for pre in &info.pre {
                 let pre = self.substitute_prop_types(pre, &subst);
                 let goal = subst_prop_with(&pre, &param_map);
-                if !verify_goal(self.certificates, &self.facts, &goal, None, self.nat_ty) {
+                if !verify_goal(
+                    self.types,
+                    self.certificates,
+                    &self.facts,
+                    &goal,
+                    None,
+                    self.nat_ty,
+                ) {
                     self.diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "无法证明结构体构造上文")
                             .with_span(span),
@@ -3055,7 +3087,14 @@ impl<'a> Lowerer<'a> {
                 }
                 if !checked_term {
                     for goal in goals {
-                        if !verify_goal(self.certificates, &self.facts, goal, None, self.nat_ty) {
+                        if !verify_goal(
+                            self.types,
+                            self.certificates,
+                            &self.facts,
+                            goal,
+                            None,
+                            self.nat_ty,
+                        ) {
                             self.diags.push(
                                 Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                     .with_span(goal.span),
@@ -3075,6 +3114,7 @@ impl<'a> Lowerer<'a> {
                 };
                 for goal in goals {
                     if !verify_goal(
+                        self.types,
                         self.certificates,
                         &self.facts,
                         goal,
@@ -4087,6 +4127,14 @@ impl<'a> Lowerer<'a> {
                             span: decl.span,
                         });
                     }
+                    let ty = self.type_of(id);
+                    self.facts.push(Prop {
+                        kind: PropKind::TypeOf {
+                            term: Term::Var(decl.name.clone()),
+                            ty,
+                        },
+                        span: decl.span,
+                    });
                     lowered.push(id);
                 }
                 StmtAst::Fun(fun) => {
@@ -4145,6 +4193,7 @@ impl<'a> Lowerer<'a> {
                         if let Some((theorem, renaming)) = self.find_theorem(&form_prop) {
                             for premise in &premise_props {
                                 if !verify_goal(
+                                    self.types,
                                     self.certificates,
                                     &self.facts,
                                     premise,
@@ -4172,8 +4221,14 @@ impl<'a> Lowerer<'a> {
                         } else if let PropKind::Implies(required, result) = &form_prop.kind {
                             let mut facts = self.facts.clone();
                             facts.extend(premise_props.clone());
-                            if !verify_goal(self.certificates, &facts, required, None, self.nat_ty)
-                            {
+                            if !verify_goal(
+                                self.types,
+                                self.certificates,
+                                &facts,
+                                required,
+                                None,
+                                self.nat_ty,
+                            ) {
                                 proven = false;
                                 self.diags.push(
                                     Diagnostic::error("E-CANNOT-PROVE", "无法证明形式的前提")
@@ -4201,6 +4256,7 @@ impl<'a> Lowerer<'a> {
                         let mut facts = self.facts.clone();
                         facts.extend(premise_props.clone());
                         if !verify_goal(
+                            self.types,
                             self.certificates,
                             &facts,
                             &conclusion_prop,
@@ -4243,6 +4299,7 @@ impl<'a> Lowerer<'a> {
                 } => {
                     let conclusion_prop = self.prop_from_ast(conclusion, *assert_span);
                     let proven = verify_goal(
+                        self.types,
                         self.certificates,
                         &self.facts,
                         &conclusion_prop,
@@ -4386,9 +4443,14 @@ impl<'a> Lowerer<'a> {
                     let proven = match name.as_str() {
                         "simp" => simp_prove(&prop),
                         "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
-                        "auto" => {
-                            verify_goal(self.certificates, &self.facts, &prop, None, self.nat_ty)
-                        }
+                        "auto" => verify_goal(
+                            self.types,
+                            self.certificates,
+                            &self.facts,
+                            &prop,
+                            None,
+                            self.nat_ty,
+                        ),
                         _ => {
                             self.diags.push(
                                 Diagnostic::error(
@@ -5638,7 +5700,7 @@ fn args_subtype_with(
         )
 }
 
-fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
+pub(crate) fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {
     is_subtype_with(types, actual, &BTreeMap::new(), expected, &BTreeMap::new())
 }
 
@@ -5873,6 +5935,7 @@ fn is_subtype_with(
         | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
         | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat)) => true,
         (_, Type::Prim(Prim::Any)) => true,
+        (Type::Prim(Prim::Nothing), _) => true,
         (Type::Dict(a), Type::Dict(b)) => a == b,
         _ => false,
     }

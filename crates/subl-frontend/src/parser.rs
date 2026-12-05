@@ -3252,6 +3252,7 @@ fn primitive(name: &str) -> Option<Prim> {
         "Bool" => Prim::Bool,
         "Null" => Prim::Null,
         "Any" => Prim::Any,
+        "Nothing" => Prim::Nothing,
         _ => return None,
     })
 }
