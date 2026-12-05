@@ -242,7 +242,31 @@ pub fn lower(
     let mut alias_ids: BTreeMap<String, DefId> = BTreeMap::new();
     let mut trait_ids: BTreeMap<String, DefId> = BTreeMap::new();
 
+    // `type Bool = True | False` together with the empty structs `True` and
+    // `False` is the surface definition of the built-in boolean type. The
+    // implementation keeps that type primitive, so these declarations are
+    // recognized and mapped to `Prim::Bool` rather than creating new data.
+    let bool_surface = ast.unions.iter().any(|decl| {
+        decl.name == "Bool"
+            && decl.type_params.is_empty()
+            && decl.members.len() == 2
+            && decl.members.iter().all(|member| {
+                matches!(&member.kind, TypeKindAst::Named(name, args)
+                    if args.is_empty() && (name == "True" || name == "False"))
+            })
+            && decl
+                .members
+                .iter()
+                .any(|member| matches!(&member.kind, TypeKindAst::Named(name, _) if name == "True"))
+            && decl.members.iter().any(
+                |member| matches!(&member.kind, TypeKindAst::Named(name, _) if name == "False"),
+            )
+    });
+
     for decl in &ast.structs {
+        if bool_surface && (decl.name == "True" || decl.name == "False") {
+            continue;
+        }
         let key = qualified(&decl.module, &decl.name);
         if type_names.contains_key(&key) {
             diags.push(
@@ -266,6 +290,10 @@ pub fn lower(
 
     for decl in &ast.unions {
         let key = qualified(&decl.module, &decl.name);
+        if bool_surface && decl.name == "Bool" {
+            type_names.insert(key, bool_ty);
+            continue;
+        }
         if type_names.contains_key(&key) {
             diags.push(
                 Diagnostic::error("E-DUPLICATE-DEF", format!("重复定义类型 `{key}`"))
@@ -757,6 +785,17 @@ pub fn lower(
                 receiver_ast,
                 &mut diags,
             );
+            let mut ext_locals: BTreeMap<String, TypeId> = BTreeMap::new();
+            ext_locals.insert("self".to_string(), receiver);
+            for (param, ty) in fun.params.iter().zip(params.iter()) {
+                ext_locals.insert(param.name.clone(), *ty);
+            }
+            let term_names = TermNames {
+                module: &fun.module,
+                sigs: &sigs,
+                structs: &structs,
+                locals: Some(&ext_locals),
+            };
             let mut pre = match &fun.pre {
                 Some(ast) => prop_of_ast(
                     ast,
@@ -766,7 +805,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -781,7 +820,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -956,6 +995,18 @@ pub fn lower(
             );
             let param_names: Vec<String> =
                 fun.params.iter().map(|param| param.name.clone()).collect();
+            let param_locals: BTreeMap<String, TypeId> = fun
+                .params
+                .iter()
+                .zip(params.iter())
+                .map(|(param, ty)| (param.name.clone(), *ty))
+                .collect();
+            let term_names = TermNames {
+                module: &fun.module,
+                sigs: &sigs,
+                structs: &structs,
+                locals: Some(&param_locals),
+            };
             let mut pre = match &fun.pre {
                 Some(ast) => prop_of_ast(
                     ast,
@@ -965,7 +1016,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -980,7 +1031,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -1031,11 +1082,23 @@ pub fn lower(
                     span,
                 };
             }
+            let any = types.prim(Prim::Any);
             for (name, ty) in sig.param_names.iter().zip(sig.params.iter()).rev() {
+                let premise = Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(name.clone()),
+                        ty: *ty,
+                    },
+                    span,
+                };
+                form = Prop {
+                    kind: PropKind::Implies(Box::new(premise), Box::new(form)),
+                    span,
+                };
                 form = Prop {
                     kind: PropKind::Forall {
                         name: name.clone(),
-                        ty: *ty,
+                        ty: any,
                         body: Box::new(form),
                     },
                     span,
@@ -1059,6 +1122,60 @@ pub fn lower(
             }
         })
         .collect();
+
+    // ── Natural companion propositions ──
+    // `f<args>` means that the result of `f(args)` satisfies its contract.
+    // Register the global bridge for declared functions so a companion fact
+    // can be used without an explicit call site.
+    for sig in sigs.values() {
+        if sig.post.is_empty() || sig.is_theorem {
+            continue;
+        }
+        let args: Vec<Term> = sig
+            .param_names
+            .iter()
+            .map(|name| Term::Var(name.clone()))
+            .collect();
+        let companion = Prop {
+            kind: PropKind::Companion {
+                name: sig.root_key.clone(),
+                type_args: sig
+                    .type_params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| types.intern(Type::Param(index as u32)))
+                    .collect(),
+                args: args.clone(),
+            },
+            span: sig
+                .post
+                .first()
+                .map(|prop| prop.span)
+                .unwrap_or_else(|| subl_ir::Span::new(subl_ir::FileId(0), 0, 0)),
+        };
+        let call = Term::App {
+            func: Box::new(Term::Var(qualified(&sig.module, &sig.root_key))),
+            args,
+        };
+        for post in &sig.post {
+            let post = subst_self(post, Some(&call));
+            let mut fact = Prop {
+                kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                span: companion.span,
+            };
+            for (name, ty) in sig.param_names.iter().zip(sig.params.iter()).rev() {
+                fact = Prop {
+                    kind: PropKind::Forall {
+                        name: name.clone(),
+                        ty: *ty,
+                        body: Box::new(fact),
+                    },
+                    span: companion.span,
+                };
+            }
+            global_facts.push(fact);
+        }
+    }
 
     // ── Natural definitions ──
     // A single-expression `=` body denotes a structural expression. Such
@@ -1540,11 +1657,10 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        self.check_post_body(&fun.body, &sig.post);
-
         let body = self.expr_expected(&fun.body, Some(sig.ret));
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
+        self.check_post_body(&fun.body, &sig.post);
         if let Some(contract) = self.expr_contract(body) {
             self.fun_return_contracts.insert(sig.id, contract);
         }
@@ -1634,11 +1750,10 @@ impl<'a> Lowerer<'a> {
             self.locals.insert(param.name.clone(), *ty);
         }
 
-        self.check_post_body(&fun.body, &ext.post);
-
         let body = self.expr(&fun.body);
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, ext.ret, fun.body.span);
+        self.check_post_body(&fun.body, &ext.post);
 
         let pre_ids: Vec<PropId> = ext
             .pre
@@ -3841,6 +3956,54 @@ impl<'a> Lowerer<'a> {
         Self::rename_prop_with(&prop, &self.local_names)
     }
 
+    /// Lowers an existential witness statement. The body is checked after
+    /// substituting the explicit witnesses, then the existential proposition
+    /// is returned for the caller to add to the proof context.
+    fn witness_prop(
+        &mut self,
+        bindings: &[(String, ExprAst)],
+        body: &PropAst,
+        span: subl_ir::Span,
+    ) -> Option<Prop> {
+        let mut map = BTreeMap::new();
+        for (name, value) in bindings {
+            let Some(term) = self.resolve_term(value) else {
+                self.diags.push(
+                    Diagnostic::error("E-CANNOT-PROVE", "存在见证值不是可证明的项").with_span(span),
+                );
+                return None;
+            };
+            map.insert(name.clone(), term);
+        }
+        let body_prop = self.prop_from_ast(body, span);
+        let instance = subst_prop_with(&body_prop, &map);
+        if !verify_goal(
+            self.types,
+            self.certificates,
+            &self.facts,
+            &instance,
+            None,
+            self.nat_ty,
+        ) {
+            self.diags
+                .push(Diagnostic::error("E-CANNOT-PROVE", "存在见证不满足命题").with_span(span));
+            return None;
+        }
+        let any = self.types.prim(Prim::Any);
+        let mut prop = body_prop;
+        for (name, _) in bindings.iter().rev() {
+            prop = Prop {
+                kind: PropKind::Exists {
+                    name: name.clone(),
+                    ty: any,
+                    body: Box::new(prop),
+                },
+                span,
+            };
+        }
+        Some(prop)
+    }
+
     fn find_theorem(&self, form: &Prop) -> Option<(TheoremInfo, BTreeMap<String, String>)> {
         for theorem in self.theorems {
             let mut renaming = BTreeMap::new();
@@ -4573,6 +4736,15 @@ impl<'a> Lowerer<'a> {
                                 self.facts.push(prop);
                             }
                         }
+                        StmtAst::Witness {
+                            bindings,
+                            body,
+                            span: witness_span,
+                        } => {
+                            if let Some(prop) = self.witness_prop(bindings, body, *witness_span) {
+                                self.facts.push(prop);
+                            }
+                        }
                         StmtAst::Var(decl) => {
                             if let Some(term) = self.resolve_term(&decl.value) {
                                 self.facts.push(Prop {
@@ -4715,6 +4887,52 @@ impl<'a> Lowerer<'a> {
         current
     }
 
+    /// Registers the companion proposition of a lambda argument.
+    ///
+    /// For `list.filter { x => x != 0 }` this produces
+    /// `∀ x. $filter<x> → x ≠ 0`, which lets a `filter` postcondition that
+    /// mentions the predicate be combined with the lambda body.
+    fn register_lambda_companion(
+        &mut self,
+        arg: &ExprAst,
+        name: &str,
+        span: subl_ir::Span,
+    ) -> bool {
+        let ExprKindAst::Lambda { params, body, .. } = &arg.kind else {
+            return false;
+        };
+        let binder = match params.as_deref() {
+            None => "$".to_string(),
+            Some([BindPatternAst::Name { name, .. }]) if name != "_" => name.clone(),
+            _ => return false,
+        };
+        let any = self.types.prim(Prim::Any);
+        let mut body_prop = Self::prop_of_bool_ast(lambda_body_ast(body), None);
+        body_prop = subst_self(&body_prop, Some(&Term::Var(binder.clone())));
+        let companion = Prop {
+            kind: PropKind::Companion {
+                name: name.to_string(),
+                type_args: Vec::new(),
+                args: vec![Term::Var(binder.clone())],
+            },
+            span,
+        };
+        let mut fact = Prop {
+            kind: PropKind::Implies(Box::new(companion), Box::new(body_prop)),
+            span,
+        };
+        fact = Prop {
+            kind: PropKind::Forall {
+                name: binder,
+                ty: any,
+                body: Box::new(fact),
+            },
+            span,
+        };
+        self.facts.push(fact);
+        true
+    }
+
     /// Verifies a callable contract at a call site: preconditions become
     /// proof obligations, postconditions become facts about the call, and
     /// `$`-based postconditions refine the result type.
@@ -4747,9 +4965,21 @@ impl<'a> Lowerer<'a> {
             }
             None => 0,
         };
-        for (name, arg) in param_names.iter().skip(skip).zip(args.iter()) {
+        let mut lambda_renames: Vec<(String, String)> = Vec::new();
+        let method_name = contract.rsplit('.').next().unwrap_or(contract);
+        for (index, (name, arg)) in param_names.iter().skip(skip).zip(args.iter()).enumerate() {
             if let Some(term) = self.resolve_term(arg) {
                 param_map.insert(name.clone(), term);
+            }
+            if matches!(arg.kind, ExprKindAst::Lambda { .. }) {
+                let companion_name = if index == 0 {
+                    format!("${method_name}")
+                } else {
+                    format!("${method_name}{}", index + 1)
+                };
+                if self.register_lambda_companion(arg, &companion_name, span) {
+                    lambda_renames.push((name.clone(), companion_name));
+                }
             }
         }
 
@@ -4794,8 +5024,11 @@ impl<'a> Lowerer<'a> {
         };
         self.facts.push(companion.clone());
         for conclusion in post {
-            let conclusion = self.substitute_prop_types(conclusion, subst);
-            let conclusion = subst_prop_with(&conclusion, &param_map);
+            let mut conclusion = self.substitute_prop_types(conclusion, subst);
+            conclusion = subst_prop_with(&conclusion, &param_map);
+            for (from, to) in &lambda_renames {
+                conclusion = rename_prop_callee(&conclusion, from, to);
+            }
             self.facts.push(Prop {
                 kind: PropKind::Implies(Box::new(companion.clone()), Box::new(conclusion)),
                 span,
@@ -4813,7 +5046,22 @@ impl<'a> Lowerer<'a> {
     ) -> ExprId {
         let value_id = self.expr(value);
         let value_ty = self.type_of(value_id);
+        if let IsTargetAst::Bool(value_bool) = target {
+            let rhs = self
+                .hir
+                .add_expr(ExprKind::Bool(*value_bool), self.bool_ty, span);
+            return self.hir.add_expr(
+                ExprKind::BinOp {
+                    op: BinOp::Eq,
+                    lhs: value_id,
+                    rhs,
+                },
+                self.bool_ty,
+                span,
+            );
+        }
         let (tested_ty, has_bindings) = match target {
+            IsTargetAst::Bool(_) => unreachable!(),
             IsTargetAst::Named { name, parts } => {
                 let ty = match self.resolve_value_type_name(name) {
                     Some(ty) => ty,
@@ -4891,6 +5139,7 @@ impl<'a> Lowerer<'a> {
         let mut struct_fields: Option<(DefId, Vec<TypeId>, Vec<String>)> = None;
         let mut parts: Option<&[BindPatternAst]> = None;
         let tested_ty = match target {
+            IsTargetAst::Bool(_) => unreachable!(),
             IsTargetAst::Named {
                 name,
                 parts: named_parts,
@@ -5016,6 +5265,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     &mut projections,
                     &mut seen,
+                    false,
                 );
             } else {
                 self.bind_pattern_value(
@@ -5025,6 +5275,7 @@ impl<'a> Lowerer<'a> {
                     span,
                     &mut projections,
                     &mut seen,
+                    true,
                 );
             }
         }
@@ -5269,6 +5520,53 @@ impl<'a> Lowerer<'a> {
             .add_expr(ExprKind::Var("null".to_string()), null, span)
     }
 
+    /// Computes expected parameter types for lambda arguments of an extension
+    /// method. Non-lambda arguments have already been lowered, so their types can
+    /// fill in generic parameters before implicit lambdas (`{ $ != 0 }`) are
+    /// checked.
+    fn method_lambda_expectations(
+        &mut self,
+        receiver_ty: TypeId,
+        method: &str,
+        args: &[ExprAst],
+        arg_slots: &[Option<ExprId>],
+        span: subl_ir::Span,
+    ) -> Vec<Option<TypeId>> {
+        let mut out = vec![None; args.len()];
+        if !args
+            .iter()
+            .any(|arg| matches!(&arg.kind, ExprKindAst::Lambda { params: None, .. }))
+        {
+            return out;
+        }
+        let def = match self.lookup_extension(receiver_ty, method, span) {
+            LookupResult::Found(def) => Some(def),
+            LookupResult::Missing => match self.lookup_extension_head(receiver_ty, method, span) {
+                LookupResult::Found(def) => Some(def),
+                _ => None,
+            },
+            LookupResult::Ambiguous => None,
+        };
+        let Some(ext) = def.and_then(|def| self.find_extension(def).cloned()) else {
+            return out;
+        };
+        let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+        unify_pattern(self.types, ext.receiver, receiver_ty, &mut subst);
+        for (param_ty, arg) in ext.params.iter().zip(arg_slots.iter()) {
+            if let Some(id) = arg {
+                let actual = self.type_of(*id);
+                unify_pattern(self.types, *param_ty, actual, &mut subst);
+            }
+        }
+        for (index, param_ty) in ext.params.iter().enumerate() {
+            let ty = self.substitute(*param_ty, &subst);
+            if !contains_unbound_param(self.types, ty, &subst) {
+                out[index] = Some(ty);
+            }
+        }
+        out
+    }
+
     fn lower_method_call(
         &mut self,
         receiver: &ExprAst,
@@ -5287,7 +5585,24 @@ impl<'a> Lowerer<'a> {
 
         let receiver_id = self.expr(receiver);
         let receiver_ty = self.type_of(receiver_id);
-        let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+        let mut arg_slots: Vec<Option<ExprId>> = vec![None; args.len()];
+        for (index, arg) in args.iter().enumerate() {
+            if !matches!(arg.kind, ExprKindAst::Lambda { .. }) {
+                arg_slots[index] = Some(self.expr(arg));
+            }
+        }
+        let expectations =
+            self.method_lambda_expectations(receiver_ty, method, args, &arg_slots, span);
+        for (index, arg) in args.iter().enumerate() {
+            if arg_slots[index].is_none() {
+                arg_slots[index] =
+                    Some(self.expr_expected(arg, expectations.get(index).copied().flatten()));
+            }
+        }
+        let mut arg_ids: Vec<ExprId> = arg_slots
+            .into_iter()
+            .map(|id| id.unwrap_or_else(|| self.error_expr(span)))
+            .collect();
 
         if let Type::App { func, .. } = self.types.get(receiver_ty).clone() {
             if let Type::Param(index) = self.types.get(func).clone() {
@@ -6131,7 +6446,11 @@ impl<'a> Lowerer<'a> {
     fn lower_var_pattern(&mut self, decl: &VarDeclAst) -> Vec<ExprId> {
         let value = self.expr(&decl.value);
         let value_ty = self.type_of(value);
-        if let Some(annotation) = &decl.ty {
+        let annotation = decl.ty.as_ref().or(match &decl.pattern {
+            Some(BindPatternAst::Tuple { ty: Some(ty), .. }) => Some(ty),
+            _ => None,
+        });
+        if let Some(annotation) = annotation {
             let expected = resolve_type_in(
                 self.types,
                 self.type_names,
@@ -6162,7 +6481,7 @@ impl<'a> Lowerer<'a> {
         let mut seen = BTreeSet::new();
         if let Some(BindPatternAst::Tuple { parts, .. }) = &decl.pattern {
             self.bind_pattern_value(
-                hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen,
+                hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen, false,
             );
         }
         stmts
@@ -6172,7 +6491,11 @@ impl<'a> Lowerer<'a> {
         if let Some(pattern) = &decl.pattern {
             let value = self.expr(&decl.value);
             let value_ty = self.type_of(value);
-            if let Some(annotation) = &decl.ty {
+            let annotation = decl.ty.as_ref().or(match &decl.pattern {
+                Some(BindPatternAst::Tuple { ty: Some(ty), .. }) => Some(ty),
+                _ => None,
+            });
+            if let Some(annotation) = annotation {
                 let expected = resolve_type_in(
                     self.types,
                     self.type_names,
@@ -6204,7 +6527,7 @@ impl<'a> Lowerer<'a> {
             let mut seen = BTreeSet::new();
             if let BindPatternAst::Tuple { parts, .. } = pattern {
                 self.bind_pattern_value(
-                    hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen,
+                    hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen, false,
                 );
             }
             return self.hir.add_expr(
@@ -6271,6 +6594,7 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bind_pattern_value(
         &mut self,
         value: ExprId,
@@ -6279,7 +6603,17 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
         projections: &mut Vec<ExprId>,
         seen: &mut BTreeSet<String>,
+        allow_component_types: bool,
     ) {
+        if !allow_component_types && parts.iter().any(bind_pattern_has_type) {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-DESTRUCTURE-TYPE",
+                    "解构组件不能写类型标注；请在整体上标注类型",
+                )
+                .with_span(span),
+            );
+        }
         match self.types.get(value_ty).clone() {
             Type::Tuple(items) => {
                 if parts.len() > items.len() {
@@ -6306,7 +6640,15 @@ impl<'a> Lowerer<'a> {
                         item_ty,
                         span,
                     );
-                    self.bind_component(part, item, item_ty, span, projections, seen);
+                    self.bind_component(
+                        part,
+                        item,
+                        item_ty,
+                        span,
+                        projections,
+                        seen,
+                        allow_component_types,
+                    );
                 }
             }
             Type::Named { def, args } => {
@@ -6343,7 +6685,15 @@ impl<'a> Lowerer<'a> {
                         field_ty,
                         span,
                     );
-                    self.bind_component(part, field_value, field_ty, span, projections, seen);
+                    self.bind_component(
+                        part,
+                        field_value,
+                        field_ty,
+                        span,
+                        projections,
+                        seen,
+                        allow_component_types,
+                    );
                 }
             }
             _ => self.diags.push(
@@ -6352,6 +6702,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bind_component(
         &mut self,
         part: &BindPatternAst,
@@ -6360,6 +6711,7 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
         projections: &mut Vec<ExprId>,
         seen: &mut BTreeSet<String>,
+        allow_component_types: bool,
     ) {
         match part {
             BindPatternAst::Name { name, ty } => {
@@ -6424,7 +6776,15 @@ impl<'a> Lowerer<'a> {
                         );
                     }
                 }
-                self.bind_pattern_value(value, value_ty, parts, span, projections, seen);
+                self.bind_pattern_value(
+                    value,
+                    value_ty,
+                    parts,
+                    span,
+                    projections,
+                    seen,
+                    allow_component_types,
+                );
             }
         }
     }
@@ -6532,6 +6892,7 @@ impl<'a> Lowerer<'a> {
                                     span,
                                     &mut projections,
                                     &mut seen,
+                                    false,
                                 );
                             }
                         }
@@ -7280,6 +7641,30 @@ impl<'a> Lowerer<'a> {
                         *proof_span,
                     ));
                 }
+                StmtAst::Witness {
+                    bindings,
+                    body,
+                    span: witness_span,
+                } => {
+                    let proven_prop = self.witness_prop(bindings, body, *witness_span);
+                    let proven = proven_prop.is_some();
+                    let conclusion = proven_prop.clone().unwrap_or(Prop {
+                        kind: PropKind::True,
+                        span: *witness_span,
+                    });
+                    let conclusion_id = self.intern_prop(conclusion.clone());
+                    if let Some(prop) = proven_prop {
+                        self.facts.push(prop);
+                    }
+                    lowered.push(self.hir.add_expr(
+                        ExprKind::Assert {
+                            conclusion: conclusion_id,
+                            proven,
+                        },
+                        self.null_ty,
+                        *witness_span,
+                    ));
+                }
                 StmtAst::Strategy {
                     name,
                     prop,
@@ -7289,7 +7674,7 @@ impl<'a> Lowerer<'a> {
                     let proven = match name.as_str() {
                         "simp" => simp_prove(&prop),
                         "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
-                        "auto" => verify_goal(
+                        "auto" | "peano" => verify_goal(
                             self.types,
                             self.certificates,
                             &self.facts,
@@ -7886,6 +8271,15 @@ impl<'a> Lowerer<'a> {
 
                 let mut lowered = Vec::new();
                 let mut seen_bindings = BTreeSet::new();
+                if bindings.iter().any(bind_pattern_has_type) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-DESTRUCTURE-TYPE",
+                            "结构体解构不能写组件类型；请直接写 `is Point(a, b)`",
+                        )
+                        .with_span(span),
+                    );
+                }
                 let args = self.pattern_member_args(scrutinee_ty, info.def);
                 let subst: BTreeMap<u32, TypeId> = args
                     .iter()
@@ -7894,31 +8288,6 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
                     let ty = self.substitute(field.ty, &subst);
-                    if let BindPatternAst::Name {
-                        ty: Some(annotation),
-                        ..
-                    } = binding
-                    {
-                        let expected = resolve_type_in(
-                            self.types,
-                            self.type_names,
-                            &self.current_module,
-                            &self.type_params_map,
-                            annotation,
-                            self.diags,
-                        );
-                        if !is_subtype(self.types, ty, expected)
-                            && !is_subtype(self.types, expected, ty)
-                        {
-                            self.diags.push(
-                                Diagnostic::error(
-                                    "E-TYPE-MISMATCH",
-                                    "模式绑定类型与字段类型不一致",
-                                )
-                                .with_span(span),
-                            );
-                        }
-                    }
                     let source = bind_pattern_name(binding);
                     if source != "_" {
                         if !seen_bindings.insert(source.to_string()) {
@@ -8441,7 +8810,8 @@ fn term_of_proof_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<T
             | StmtAst::Assert { .. }
             | StmtAst::IfProof { .. }
             | StmtAst::WhenProof { .. }
-            | StmtAst::Strategy { .. } => {}
+            | StmtAst::Strategy { .. }
+            | StmtAst::Witness { .. } => {}
             _ => return None,
         }
     }
@@ -8601,7 +8971,7 @@ fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
                         .collect()
                 })
                 .unwrap_or_default(),
-            body: Box::new(term_of_ast_with(body, names)?),
+            body: Box::new(term_of_ast_with(lambda_body_ast(body), names)?),
         }),
         ExprKindAst::Tuple(_) | ExprKindAst::Is { .. } => None,
         ExprKindAst::BinOp { op, lhs, rhs } => {
@@ -8701,9 +9071,24 @@ fn prop_of_ast(
                 };
                 terms.push(term);
             }
-            PropKind::Custom {
-                name: name.clone(),
-                args: terms,
+            let is_companion = names.is_some_and(|names| {
+                names
+                    .locals
+                    .as_ref()
+                    .is_some_and(|locals| locals.contains_key(name))
+                    || scoped_key(names.sigs, names.module, name).is_some()
+            });
+            if is_companion {
+                PropKind::Companion {
+                    name: name.clone(),
+                    type_args: Vec::new(),
+                    args: terms,
+                }
+            } else {
+                PropKind::Custom {
+                    name: name.clone(),
+                    args: terms,
+                }
             }
         }
         PropAst::And(lhs, rhs) => PropKind::And(
@@ -8741,16 +9126,13 @@ fn prop_of_ast(
         PropAst::Not(inner) => PropKind::Not(Box::new(prop_of_ast(
             inner, span, types, type_names, module, params, diags, names,
         )?)),
-        PropAst::Forall { name, ty, body } => {
-            let ty = resolve_type_in(types, type_names, module, params, ty, diags);
-            PropKind::Forall {
-                name: name.clone(),
-                ty,
-                body: Box::new(prop_of_ast(
-                    body, span, types, type_names, module, params, diags, names,
-                )?),
-            }
-        }
+        PropAst::Forall { name, body } => PropKind::Forall {
+            name: name.clone(),
+            ty: types.prim(Prim::Any),
+            body: Box::new(prop_of_ast(
+                body, span, types, type_names, module, params, diags, names,
+            )?),
+        },
         PropAst::ForallProp { name, body } => PropKind::ForallProp {
             name: name.clone(),
             body: Box::new(prop_of_ast(
@@ -8763,16 +9145,13 @@ fn prop_of_ast(
                 body, span, types, type_names, module, params, diags, names,
             )?),
         },
-        PropAst::Exists { name, ty, body } => {
-            let ty = resolve_type_in(types, type_names, module, params, ty, diags);
-            PropKind::Exists {
-                name: name.clone(),
-                ty,
-                body: Box::new(prop_of_ast(
-                    body, span, types, type_names, module, params, diags, names,
-                )?),
-            }
-        }
+        PropAst::Exists { name, body } => PropKind::Exists {
+            name: name.clone(),
+            ty: types.prim(Prim::Any),
+            body: Box::new(prop_of_ast(
+                body, span, types, type_names, module, params, diags, names,
+            )?),
+        },
     };
     Some(Prop { kind, span })
 }
@@ -8781,6 +9160,92 @@ fn bind_pattern_name(part: &BindPatternAst) -> &str {
     match part {
         BindPatternAst::Name { name, .. } => name,
         BindPatternAst::Tuple { .. } => "_",
+    }
+}
+
+/// Implicit lambdas (`{ expr }`) are parsed through a block wrapper. Proof
+/// terms and companion bodies want the single expression itself.
+fn lambda_body_ast(body: &ExprAst) -> &ExprAst {
+    if let ExprKindAst::Block(stmts) = &body.kind {
+        if let [StmtAst::Expr(expr)] = stmts.as_slice() {
+            return expr;
+        }
+    }
+    body
+}
+
+fn bind_pattern_has_type(part: &BindPatternAst) -> bool {
+    match part {
+        BindPatternAst::Name { ty, .. } => ty.is_some(),
+        BindPatternAst::Tuple { parts, ty } => {
+            ty.is_some() || parts.iter().any(bind_pattern_has_type)
+        }
+    }
+}
+
+fn rename_prop_callee(prop: &Prop, from: &str, to: &str) -> Prop {
+    let kind = match &prop.kind {
+        PropKind::Companion {
+            name,
+            type_args,
+            args,
+        } => PropKind::Companion {
+            name: if name == from {
+                to.to_string()
+            } else {
+                name.clone()
+            },
+            type_args: type_args.clone(),
+            args: args.clone(),
+        },
+        PropKind::Custom { name, args } => PropKind::Custom {
+            name: if name == from {
+                to.to_string()
+            } else {
+                name.clone()
+            },
+            args: args.clone(),
+        },
+        PropKind::And(lhs, rhs) => PropKind::And(
+            Box::new(rename_prop_callee(lhs, from, to)),
+            Box::new(rename_prop_callee(rhs, from, to)),
+        ),
+        PropKind::Or(lhs, rhs) => PropKind::Or(
+            Box::new(rename_prop_callee(lhs, from, to)),
+            Box::new(rename_prop_callee(rhs, from, to)),
+        ),
+        PropKind::Implies(lhs, rhs) => PropKind::Implies(
+            Box::new(rename_prop_callee(lhs, from, to)),
+            Box::new(rename_prop_callee(rhs, from, to)),
+        ),
+        PropKind::Iff(lhs, rhs) => PropKind::Iff(
+            Box::new(rename_prop_callee(lhs, from, to)),
+            Box::new(rename_prop_callee(rhs, from, to)),
+        ),
+        PropKind::Not(inner) => PropKind::Not(Box::new(rename_prop_callee(inner, from, to))),
+        PropKind::Forall { name, ty, body } => PropKind::Forall {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(rename_prop_callee(body, from, to)),
+        },
+        PropKind::Exists { name, ty, body } => PropKind::Exists {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(rename_prop_callee(body, from, to)),
+        },
+        PropKind::ForallProp { name, body } => PropKind::ForallProp {
+            name: name.clone(),
+            body: Box::new(rename_prop_callee(body, from, to)),
+        },
+        PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+            name: name.clone(),
+            body: Box::new(rename_prop_callee(body, from, to)),
+        },
+        other => other.clone(),
+    };
+    Prop {
+        kind,
+        span: prop.span,
     }
 }
 

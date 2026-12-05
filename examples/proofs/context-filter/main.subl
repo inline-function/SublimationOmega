@@ -1,0 +1,13 @@
+// The canonical context-system example: a direct lambda argument gets the
+// companion name `$filter`, and the filter postcondition is combined with
+// the lambda body to prove that every remaining element is non-zero.
+
+fun nonzero(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ≠ 0)
+> = xs.filter({ $ != 0 })
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
+    var ys = nonzero(xs, 1)
+    print(toStr(stdlib::listLength(ys)))
+}

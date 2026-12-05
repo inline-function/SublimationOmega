@@ -93,10 +93,13 @@ lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>"
 lambdaParams   = lambdaParam { "," lambdaParam } [ "," ] ;
 lambdaParam    = ident [ ":" type ]                   (* ordinary parameter *)
                | "(" bindingList ")" [ ":" type ] ;  (* destructured parameter *)
+(* `bindingList` component types are allowed only in `is (a: T, b: U)`
+   tuple patterns. They are rejected with E-DESTRUCTURE-TYPE in `var`
+   destructuring, lambda destructuring and struct `is` patterns. *)
 bindingList    = ident [ ":" type ] { "," ident [ ":" type ] } [ "," ] ;
 tupleExpr      = "(" expr "," { expr "," } ")" ;      (* at least two elements *)
 block          = "{" { stmt } "}" ;
-stmt           = varExpr | bindVar | funDecl | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | strategyStmt | expr ;
+stmt           = varExpr | bindVar | funDecl | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | strategyStmt | witnessStmt | expr ;
 varExpr        = "var" pattern [ ":" type ] "=" expr ;
 bindVar        = "var" ident [ ":" type ] "<-" expr ;
 theoremDecl    = "@theorem" "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]
@@ -104,6 +107,7 @@ theoremDecl    = "@theorem" "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "
 axiomStmt      = "axiom" prop ;
 assertStmt     = "∴" prop ;
 strategyStmt   = "#" ident "[" prop "]" ;
+witnessStmt    = "∃" ident "=" expr { "," ident "=" expr } "." prop ;
 proofChain     = "∵" prop { "," prop } "∴" prop ;
 ifProof        = "if" "[" prop "]" block [ "else" block ] ;
 whenProof      = "when" "[" prop "]" "{" { prop "->" block [ ";" ] } "}" ;
@@ -141,12 +145,16 @@ patternList    = pattern { "," pattern } [ "," ] ;
 
 argList        = expr { "," expr } [ "," ] ;
 
+(* Quantifier binders are untyped. A domain is written as a premise
+   proposition, e.g. `∀ n. (n : Nat) → P`; `∀ n : Nat. P` is rejected
+   with E-QUANTIFIER-TYPE. *)
+
 (* ── propositions ─────────────────────────────────────────────── *)
 
 prop           = propAtom { ( "∧" | "∨" | "→" | "↔" ) propAtom } ;
 propAtom       = "¬" propAtom
-               | "∀" ident ":" type "." prop
-               | "∃" ident ":" type "." prop
+               | "∀" ident { "," ident } "." prop
+               | "∃" ident { "," ident } "." prop
                | "∀" "@" ident "." prop         (* proposition quantification *)
                | "∃" "@" ident "." prop
                | "<" prop ">"                    (* grouping *)

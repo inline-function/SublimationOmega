@@ -180,7 +180,7 @@
 - [x] 结构化伴生命题 `PropKind::Companion` 与蕴含事实上的 modus ponens 推导
 - [x] 定理后件自由变量实例化（形式绑定名 → 定理后件重命名）
 - [x] 结构体构造上文：`struct A(n: Nat)<n > 0>` 验证与上下文注入
-- [x] 策略语句 `#simp[命题]` / `#linarith[命题]` / `#auto[命题]`
+- [x] 策略语句 `#simp[命题]` / `#linarith[命题]` / `#auto[命题]` / `#peano[命题]`（薄封装，复用自动证明器与 Nat 归纳）
 - [x] 策略失败 `E-STRATEGY-FAIL` 与未知策略 `E-STRATEGY-UNKNOWN`
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
@@ -208,6 +208,10 @@
 - [x] 结构递归停机检查（Nat 前驱 / 构造子字段）
 - [x] 顶层互递归 size-change：按调用图 SCC 分组，每条递归/互递归边需有结构递减实参（含构造子字段投影），失败报 `E-NOT-TERMINATING`
 - [x] 流敏感收窄（`when`/`is`）：分支内 scrutinee 收窄到构造子类型
+- [x] 无类型量词 `∀ a, b. P` / `∃ a, b. P`；带域前件 `∀ n. (n : Nat) → P`；`∀ n : Nat. P` 报 `E-QUANTIFIER-TYPE`
+- [x] 存在见证语句 `∃a = 1, b = 1 . a = b`
+- [x] `var`/lambda/结构体解构禁止组件类型，元组 `is (a: T, b: U)` 保留组件类型
+- [x] `Bool = True | False` 的表面定义与 `x is True` / `x == True`
 
 ## M4 trait / 见证 / 变构
 
@@ -274,6 +278,9 @@
 - [x] M6 多客户端 server：`acceptTcpMany` 与多连接 echo 用例
 - [x] M6 stdlib `List[T]` 容器操作：length/append/map/filter/reverse/range/fold
 - [x] M6 `List[T]` 索引/切片/排序：`listGet`（越界 `Err`）/ `listTake` / `listDrop` / `listSlice` / `listSort`
+- [x] M6 `List[T]` 扩展后件：`filter` / `map` / `append` / `reverse` / `take` / `drop` 的成员关系与长度约束（暂用 `axiom` 断言难证部分）
+- [x] M6 lambda 伴生命题：直接传给容器方法的 lambda 自动命名 `$<method>`，并与容器后件组合（`examples/proofs/context-filter`）
+- [x] M6 基础算术定理库 `stdlib/theorems.subl`：`addComm` / `addAssoc` / `addZero` / `mulOne` / `mulZero`
 - [x] M6 `withStream` 自动关闭句柄（正常结束、失败、取消均关闭）
 - [x] M6 结构化并发：`race2` / `raceAll`（胜者取消其余）与 `ioFinally` 清理
 - [x] M6 `ioScope` 层级取消：作用域结束时取消所有子动作

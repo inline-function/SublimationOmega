@@ -1,0 +1,9 @@
+struct Point(x: Nat, y: Nat)
+
+fun main(): IO[Null] = do {
+    var p = Point(1, 2)
+    var n = when(p) {
+        is Point(a: Nat, b: Nat) -> a + b
+    }
+    print(toStr(n))
+}

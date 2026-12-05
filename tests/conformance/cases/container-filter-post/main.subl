@@ -1,0 +1,13 @@
+fun filterMembership(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ∈ xs)
+> = xs.filter({ x: Nat => x != 0 })
+
+fun filterLength(xs: stdlib::List[Nat]): stdlib::List[Nat]<
+    stdlib::listLength($) <= stdlib::listLength(xs)
+> = xs.filter({ x: Nat => x != 0 })
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
+    var ys = filterMembership(xs, 1)
+    print(toStr(stdlib::listLength(ys)))
+}

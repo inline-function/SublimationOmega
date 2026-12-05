@@ -1,10 +1,10 @@
-axiom ∀ n : Nat. n >= 0
+axiom ∀ n. (n : Nat) → n >= 0
 
-fun hasWitness()<∃ k : Nat. k + 1 = 2>: Null {
+fun hasWitness()<∃ k. (k : Nat) ∧ k + 1 = 2>: Null {
     axiom True
 }
 
-fun allZero()<forall n : Nat. n + 0 = n>: Null {
+fun allZero()<forall n. (n : Nat) → n + 0 = n>: Null {
     axiom True
 }
 
@@ -14,7 +14,7 @@ fun main(): IO[Null] {
     ∴ m >= 0
 
     // Existential witness search.
-    ∴ ∃ k : Nat. k + 1 = 2
+    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
 
     hasWitness()
     allZero()

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
-    FarkasSource, FarkasTerm, MatchArm, Prop, PropKind, RelOp, Term, TermPattern, Type, TypeId,
-    TypeTable,
+    FarkasSource, FarkasTerm, MatchArm, Prim, Prop, PropKind, RelOp, Term, TermPattern, Type,
+    TypeId, TypeTable,
 };
 
 use crate::lower::is_subtype;
@@ -38,6 +38,115 @@ fn depth_enter(
     }
 }
 
+/// Structural equality that ignores source spans. `PropKind` contains nested
+/// `Prop` values whose spans differ between the declaration and its use.
+pub fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
+    match (&left.kind, &right.kind) {
+        (PropKind::Atom(a), PropKind::Atom(b)) => a == b,
+        (PropKind::True, PropKind::True) | (PropKind::False, PropKind::False) => true,
+        (
+            PropKind::Rel {
+                op: left_op,
+                lhs: left_lhs,
+                rhs: left_rhs,
+            },
+            PropKind::Rel {
+                op: right_op,
+                lhs: right_lhs,
+                rhs: right_rhs,
+            },
+        ) => left_op == right_op && left_lhs == right_lhs && left_rhs == right_rhs,
+        (
+            PropKind::TypeOf {
+                term: left_term,
+                ty: left_ty,
+            },
+            PropKind::TypeOf {
+                term: right_term,
+                ty: right_ty,
+            },
+        ) => left_term == right_term && left_ty == right_ty,
+        (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
+        | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b))
+        | (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b))
+        | (PropKind::Iff(left_a, left_b), PropKind::Iff(right_a, right_b)) => {
+            prop_eq_ignore_span(left_a, right_a) && prop_eq_ignore_span(left_b, right_b)
+        }
+        (PropKind::Not(left), PropKind::Not(right)) => prop_eq_ignore_span(left, right),
+        (
+            PropKind::Companion {
+                name: left_name,
+                type_args: left_types,
+                args: left_args,
+            },
+            PropKind::Companion {
+                name: right_name,
+                type_args: right_types,
+                args: right_args,
+            },
+        ) => left_name == right_name && left_types == right_types && left_args == right_args,
+        (
+            PropKind::Custom {
+                name: left_name,
+                args: left_args,
+            },
+            PropKind::Custom {
+                name: right_name,
+                args: right_args,
+            },
+        ) => left_name == right_name && left_args == right_args,
+        (
+            PropKind::Forall {
+                name: left_name,
+                ty: left_ty,
+                body: left_body,
+            },
+            PropKind::Forall {
+                name: right_name,
+                ty: right_ty,
+                body: right_body,
+            },
+        )
+        | (
+            PropKind::Exists {
+                name: left_name,
+                ty: left_ty,
+                body: left_body,
+            },
+            PropKind::Exists {
+                name: right_name,
+                ty: right_ty,
+                body: right_body,
+            },
+        ) => {
+            left_name == right_name
+                && left_ty == right_ty
+                && prop_eq_ignore_span(left_body, right_body)
+        }
+        (
+            PropKind::ForallProp {
+                name: left_name,
+                body: left_body,
+            },
+            PropKind::ForallProp {
+                name: right_name,
+                body: right_body,
+            },
+        )
+        | (
+            PropKind::ExistsProp {
+                name: left_name,
+                body: left_body,
+            },
+            PropKind::ExistsProp {
+                name: right_name,
+                body: right_body,
+            },
+        ) => left_name == right_name && prop_eq_ignore_span(left_body, right_body),
+        _ => false,
+    }
+}
+
 /// Small proof engine: propositional reasoning, linear arithmetic over
 /// integers (multiple variables), and quantifier/induction tactics. It
 /// intentionally returns `false` instead of guessing.
@@ -66,6 +175,10 @@ fn prove_depth(
 ) -> bool {
     if depth > 32 {
         return false;
+    }
+
+    if facts.iter().any(|fact| prop_eq_ignore_span(fact, goal)) {
+        return true;
     }
 
     // A universally quantified implication can be instantiated directly against
@@ -198,7 +311,7 @@ fn prove_depth(
             else {
                 return false;
             };
-            facts.iter().any(|fact| {
+            let from_facts = facts.iter().any(|fact| {
                 let fact = subst_self(fact, self_term);
                 match &fact.kind {
                     PropKind::TypeOf {
@@ -210,22 +323,41 @@ fn prove_depth(
                     }
                     _ => false,
                 }
+            });
+            if from_facts {
+                return true;
+            }
+            let ground = match goal_value {
+                Term::Nat(_) => Some(nat_ty),
+                Term::Str(_) => types.and_then(|table| table.prim_id(Prim::Str)),
+                Term::Bool(_) | Term::Cmp { .. } => {
+                    types.and_then(|table| table.prim_id(Prim::Bool))
+                }
+                Term::Null => types.and_then(|table| table.prim_id(Prim::Null)),
+                Term::Rat(_, _) => types.and_then(|table| table.prim_id(Prim::Rat)),
+                _ => None,
+            };
+            ground.is_some_and(|actual| {
+                actual == *goal_ty || types.is_some_and(|table| is_subtype(table, actual, *goal_ty))
             })
         }
         PropKind::Forall { name, ty, body } => {
             if prove_depth(facts, body, self_term, nat_ty, types, depth + 1) {
                 return true;
             }
-            if *ty == nat_ty {
-                return prove_by_induction(facts, name, body, self_term, nat_ty, types, depth + 1);
+            // Untyped quantifiers express their domain as a leading
+            // `(x : T)` premise: `∀ x. (x : T) → P`.
+            let (domain, inner) = quantified_domain(body, name).unwrap_or((*ty, body.as_ref()));
+            if domain == nat_ty {
+                return prove_by_induction(facts, name, inner, self_term, nat_ty, types, depth + 1);
             }
             if let Some(table) = types {
                 return prove_by_adt_induction(
                     table,
                     facts,
                     name,
-                    *ty,
-                    body,
+                    domain,
+                    inner,
                     self_term,
                     nat_ty,
                     depth + 1,
@@ -1428,12 +1560,40 @@ fn equation_head(prop: &Prop) -> Option<String> {
     }
 }
 
+/// Detects the domain premise of an untyped binder: `(x : T) → P` has
+/// domain `T` and inner proposition `P`.
+fn quantified_domain<'a>(body: &'a Prop, name: &str) -> Option<(TypeId, &'a Prop)> {
+    let PropKind::Implies(premise, conclusion) = &body.kind else {
+        return None;
+    };
+    let PropKind::TypeOf {
+        term: Term::Var(variable),
+        ty,
+    } = &premise.kind
+    else {
+        return None;
+    };
+    (variable == name).then_some((*ty, conclusion.as_ref()))
+}
+
 fn collect_forall_binders(prop: &Prop) -> (Vec<String>, &Prop) {
     let mut binders = Vec::new();
     let mut current = prop;
     while let PropKind::Forall { name, body, .. } = &current.kind {
         binders.push(name.clone());
         current = body;
+        // Untyped quantifiers carry their domain as `(x : T) → ...`.
+        if let PropKind::Implies(premise, conclusion) = &current.kind {
+            if let PropKind::TypeOf {
+                term: Term::Var(variable),
+                ..
+            } = &premise.kind
+            {
+                if variable == name {
+                    current = conclusion;
+                }
+            }
+        }
     }
     (binders, current)
 }
@@ -1656,6 +1816,15 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         }
         for instance in instances {
             let instance = normalize_prop(&instance);
+            if let PropKind::Implies(premise, conclusion) = &instance.kind {
+                if prop_eq_ignore_span(conclusion, &current)
+                    && expanded
+                        .iter()
+                        .any(|fact| prop_eq_ignore_span(fact, premise))
+                {
+                    return true;
+                }
+            }
             if !expanded.iter().any(|fact| fact.kind == instance.kind) {
                 expanded.push(instance);
             }
@@ -1679,6 +1848,47 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         current = next;
         if !changed || expanded.len() > 1024 {
             break;
+        }
+    }
+
+    // Call-site postconditions form short implication chains:
+    // call-companion → post, and lambda-companion → body. Close only that
+    // bounded chain when checking a function body (self_term is present).
+    let has_companion = facts.iter().any(|fact| match &fact.kind {
+        PropKind::Companion { name, .. } => name.starts_with('$'),
+        PropKind::Implies(premise, _) => {
+            matches!(&premise.kind, PropKind::Companion { name, .. } if name.starts_with('$'))
+        }
+        PropKind::Forall { body, .. } => matches!(
+            &body.kind,
+            PropKind::Implies(premise, _) if matches!(&premise.kind, PropKind::Companion { name, .. } if name.starts_with('$'))
+        ),
+        _ => false,
+    });
+    if self_term.is_some() && has_companion {
+        for _ in 0..8 {
+            let mut added = Vec::new();
+            for fact in &expanded {
+                let PropKind::Implies(premise, conclusion) = &fact.kind else {
+                    continue;
+                };
+                if expanded
+                    .iter()
+                    .any(|existing| prop_eq_ignore_span(existing, premise))
+                    && !expanded
+                        .iter()
+                        .any(|existing| prop_eq_ignore_span(existing, conclusion))
+                    && !added
+                        .iter()
+                        .any(|existing| prop_eq_ignore_span(existing, conclusion))
+                {
+                    added.push((**conclusion).clone());
+                }
+            }
+            if added.is_empty() {
+                break;
+            }
+            expanded.extend(added);
         }
     }
 
@@ -2303,6 +2513,24 @@ fn forall_implication_proves(
                         || prove_depth(facts, premise, self_term, nat_ty, types, depth))
                 {
                     return true;
+                }
+                // Untyped quantifiers can introduce two premises, e.g.
+                // `∀ x. (x : T) → ¬P(x) → Q(x)`. Check the bounded two-step
+                // chain against facts already in context.
+                if matches!(goal.kind, PropKind::Custom { .. })
+                    && facts
+                        .iter()
+                        .any(|existing| prop_eq_ignore_span(existing, premise))
+                {
+                    if let PropKind::Implies(inner_premise, inner_conclusion) = &conclusion.kind {
+                        if prop_eq_ignore_span(inner_conclusion, goal)
+                            && facts
+                                .iter()
+                                .any(|existing| prop_eq_ignore_span(existing, inner_premise))
+                        {
+                            return true;
+                        }
+                    }
                 }
             }
         }

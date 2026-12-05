@@ -1,4 +1,4 @@
 fun main(): IO[Null] {
-    ∴ ∀ xs : stdlib::List[Nat]. stdlib::listLength(xs) = 0 ;
+    ∴ ∀ xs. (xs : stdlib::List[Nat]) → stdlib::listLength(xs) = 0 ;
     print("ok")
 }

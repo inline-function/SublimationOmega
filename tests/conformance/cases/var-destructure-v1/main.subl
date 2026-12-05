@@ -2,10 +2,10 @@ struct P(x: Nat, y: Nat)
 
 fun main(): IO[Null] = do {
     var p = P(1, 2)
-    var (a: Nat, b: Nat) = p
+    var (a, b) = p
     print(toStr(a + b))
     var t = (3, "z")
-    var (n: Nat, s: Str) = t
+    var (n, s) = t
     print(toStr(n))
     print(s)
 }

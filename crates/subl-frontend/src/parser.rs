@@ -125,6 +125,7 @@ pub enum IsTargetAst {
         parts: Vec<BindPatternAst>,
     },
     Tuple(Vec<BindPatternAst>),
+    Bool(bool),
 }
 
 pub struct TypeAst {
@@ -173,12 +174,10 @@ pub enum PropAst {
     Not(Box<PropAst>),
     Forall {
         name: String,
-        ty: TypeAst,
         body: Box<PropAst>,
     },
     Exists {
         name: String,
-        ty: TypeAst,
         body: Box<PropAst>,
     },
     ForallProp {
@@ -294,6 +293,12 @@ pub enum StmtAst {
         prop: PropAst,
         span: Span,
     },
+    /// `∃ a = 1, b = 2 . P` is an existential witness proof statement.
+    Witness {
+        bindings: Vec<(String, ExprAst)>,
+        body: PropAst,
+        span: Span,
+    },
 }
 
 pub struct ProofArmAst {
@@ -357,6 +362,7 @@ pub fn parse(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) -> ParseR
         recovered_errors: 0,
         hkt_reported: false,
         rankn_reported: false,
+        stop_at_dot: false,
     }
     .run()
 }
@@ -377,6 +383,7 @@ pub fn parse_script(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) ->
         recovered_errors: 0,
         hkt_reported: false,
         rankn_reported: false,
+        stop_at_dot: false,
     }
     .run()
 }
@@ -398,6 +405,9 @@ struct Parser {
     recovered_errors: usize,
     hkt_reported: bool,
     rankn_reported: bool,
+    /// While collecting `∃ a = e, ... . P`, a top-level `.` terminates the
+    /// witness value instead of starting a field access.
+    stop_at_dot: bool,
 }
 
 fn declaration_start(kind: &TokenKind) -> bool {
@@ -581,7 +591,7 @@ impl Parser {
         let start = self.pos;
         self.pos += 1; // `struct`
 
-        let (name, _, _) = self.parse_ident()?;
+        let (name, _, _) = self.parse_decl_name()?;
         let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
             self.in_nesting(|parser| parser.parse_type_params())?
         } else {
@@ -655,7 +665,7 @@ impl Parser {
         let start = self.pos;
         self.pos += 1; // `type`
 
-        let (name, _, _) = self.parse_ident()?;
+        let (name, _, _) = self.parse_decl_name()?;
         let type_params = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
             self.in_nesting(|parser| parser.parse_type_params())?
         } else {
@@ -1168,6 +1178,8 @@ impl Parser {
         let (mut name, mut span) = match token.kind {
             TokenKind::Ident(name) => (name, token.span),
             TokenKind::Null => ("Null".to_string(), token.span),
+            TokenKind::True => ("True".to_string(), token.span),
+            TokenKind::False => ("False".to_string(), token.span),
             _ => {
                 self.diags.push(
                     Diagnostic::error("E-PARSE-EXPECTED-TYPE", "期望类型").with_span(token.span),
@@ -1368,14 +1380,22 @@ impl Parser {
                 let span = self.span_range(start, end);
                 let node = self.add_expr_node(start, end, SyntaxKind::Expr);
                 let value = lhs.ast;
-                lhs = ExprNode {
-                    ast: ExprAst {
-                        kind: ExprKindAst::Is {
-                            value: Box::new(value),
-                            target,
-                        },
-                        span,
+                let kind = match target {
+                    IsTargetAst::Bool(expected) => ExprKindAst::BinOp {
+                        op: BinOp::Eq,
+                        lhs: Box::new(value),
+                        rhs: Box::new(ExprAst {
+                            kind: ExprKindAst::Bool(expected),
+                            span,
+                        }),
                     },
+                    target => ExprKindAst::Is {
+                        value: Box::new(value),
+                        target,
+                    },
+                };
+                lhs = ExprNode {
+                    ast: ExprAst { kind, span },
                     node,
                     start,
                     end,
@@ -1423,6 +1443,10 @@ impl Parser {
         loop {
             let save = self.pos;
             self.skip_trivia();
+            if self.stop_at_dot && self.nesting == 0 {
+                self.pos = save;
+                break;
+            }
             if !self.eat_raw(|kind| matches!(kind, TokenKind::Dot)) {
                 self.pos = save;
                 break;
@@ -2362,7 +2386,11 @@ impl Parser {
         if !self.eat(|kind| matches!(kind, TokenKind::Lt)) {
             return None;
         }
-        let prop = self.parse_prop()?;
+        let mut prop = self.parse_prop()?;
+        while self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+            let next = self.parse_prop()?;
+            prop = PropAst::And(Box::new(prop), Box::new(next));
+        }
         if !self.expect(
             |kind| matches!(kind, TokenKind::Gt),
             "E-PARSE-EXPECTED-GT",
@@ -2419,35 +2447,56 @@ impl Parser {
                     }
                 });
             }
-            if !self.expect(
-                |kind| matches!(kind, TokenKind::Colon),
-                "E-PARSE-EXPECTED-COLON",
-                "量词变量后期望 `:`",
-            ) {
-                return None;
+            let mut names = vec![name];
+            if self.at(|kind| matches!(kind, TokenKind::Colon)) {
+                let span = self.tokens[self.pos].span;
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-QUANTIFIER-TYPE",
+                        "量词绑定不能写类型；请写成 `∀ n. (n : Nat) → P`",
+                    )
+                    .with_span(span),
+                );
+                self.pos += 1;
+                let _ = self.parse_type()?;
             }
-            let ty = self.parse_type()?;
+            while self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                let (next, _, next_span) = self.parse_ident()?;
+                names.push(next);
+                if self.at(|kind| matches!(kind, TokenKind::Colon)) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-QUANTIFIER-TYPE",
+                            "量词绑定不能写类型；请写成 `∀ n. (n : Nat) → P`",
+                        )
+                        .with_span(next_span),
+                    );
+                    self.pos += 1;
+                    let _ = self.parse_type()?;
+                }
+            }
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Dot),
                 "E-PARSE-EXPECTED-DOT",
-                "量词类型后期望 `.`",
+                "量词绑定后期望 `.`",
             ) {
                 return None;
             }
-            let body = self.parse_prop()?;
-            return Some(if is_forall {
-                PropAst::Forall {
-                    name,
-                    ty,
-                    body: Box::new(body),
-                }
-            } else {
-                PropAst::Exists {
-                    name,
-                    ty,
-                    body: Box::new(body),
-                }
-            });
+            let mut body = self.parse_prop()?;
+            for binder in names.into_iter().rev() {
+                body = if is_forall {
+                    PropAst::Forall {
+                        name: binder,
+                        body: Box::new(body),
+                    }
+                } else {
+                    PropAst::Exists {
+                        name: binder,
+                        body: Box::new(body),
+                    }
+                };
+            }
+            return Some(body);
         }
 
         if self.at(|kind| matches!(kind, TokenKind::Lt)) {
@@ -2492,6 +2541,31 @@ impl Parser {
         if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             let ty = self.parse_type()?;
             return Some(PropAst::TypeOf { expr: lhs, ty });
+        }
+        if self.eat(|kind| matches!(kind, TokenKind::Is)) {
+            let target_span = self.tokens[self.pos.saturating_sub(1)].span;
+            let target = self.parse_is_target()?;
+            return Some(match target {
+                IsTargetAst::Bool(value) => PropAst::Rel {
+                    op: RelOp::Eq,
+                    lhs,
+                    rhs: ExprAst {
+                        kind: ExprKindAst::Bool(value),
+                        span: target_span,
+                    },
+                },
+                IsTargetAst::Named { name, parts } if parts.is_empty() => PropAst::TypeOf {
+                    expr: lhs,
+                    ty: TypeAst {
+                        kind: TypeKindAst::Named(name, Vec::new()),
+                        span: target_span,
+                    },
+                },
+                _ => {
+                    self.error("E-IS-PROP-BINDING", "命题中的 `is` 不能绑定解构变量");
+                    return None;
+                }
+            });
         }
 
         if let ExprKindAst::Var(name) = lhs.kind {
@@ -2833,6 +2907,9 @@ impl Parser {
             let span = self.span_range(start, self.pos);
             return Some(StmtAst::Axiom { prop, span });
         }
+        if self.at_raw(|kind| matches!(kind, TokenKind::Exists)) {
+            return self.parse_witness_statement();
+        }
         if self.at_raw(|kind| matches!(kind, TokenKind::Therefore)) {
             let start = self.pos;
             self.pos += 1;
@@ -2904,6 +2981,54 @@ impl Parser {
             });
         }
         Some(StmtAst::Expr(self.parse_expr()?.ast))
+    }
+
+    fn parse_witness_statement(&mut self) -> Option<StmtAst> {
+        let start = self.pos;
+        self.pos += 1; // `∃`
+        let saved_stop = self.stop_at_dot;
+        self.stop_at_dot = true;
+        let mut bindings = Vec::new();
+        loop {
+            let (name, _, _) = match self.parse_ident() {
+                Some(ident) => ident,
+                None => {
+                    self.stop_at_dot = saved_stop;
+                    return None;
+                }
+            };
+            if !self.expect(
+                |kind| matches!(kind, TokenKind::Eq),
+                "E-PARSE-EXPECTED-EQ",
+                "存在见证后期望 `=`",
+            ) {
+                self.stop_at_dot = saved_stop;
+                return None;
+            }
+            let Some(value) = self.parse_expr() else {
+                self.stop_at_dot = saved_stop;
+                return None;
+            };
+            bindings.push((name, value.ast));
+            if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                break;
+            }
+        }
+        self.stop_at_dot = saved_stop;
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::Dot),
+            "E-PARSE-EXPECTED-DOT",
+            "存在见证列表后期望 `.`",
+        ) {
+            return None;
+        }
+        let body = self.parse_prop()?;
+        let span = self.span_range(start, self.pos);
+        Some(StmtAst::Witness {
+            bindings,
+            body,
+            span,
+        })
     }
 
     fn bracket_statement_ahead(&mut self) -> bool {
@@ -3128,6 +3253,12 @@ impl Parser {
 
     fn parse_is_target(&mut self) -> Option<IsTargetAst> {
         self.skip_trivia();
+        if self.eat(|kind| matches!(kind, TokenKind::True)) {
+            return Some(IsTargetAst::Bool(true));
+        }
+        if self.eat(|kind| matches!(kind, TokenKind::False)) {
+            return Some(IsTargetAst::Bool(false));
+        }
         if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
             let parts = self.parse_bind_pattern_list()?;
             return Some(IsTargetAst::Tuple(parts));
@@ -3399,6 +3530,24 @@ impl Parser {
                 );
                 None
             }
+        }
+    }
+
+    fn parse_decl_name(&mut self) -> Option<(String, usize, Span)> {
+        self.skip_trivia();
+        let token = self.tokens.get(self.pos)?.clone();
+        match token.kind {
+            TokenKind::True | TokenKind::False => {
+                let name = if matches!(token.kind, TokenKind::True) {
+                    "True".to_string()
+                } else {
+                    "False".to_string()
+                };
+                let index = self.pos;
+                self.pos += 1;
+                Some((name, index, token.span))
+            }
+            _ => self.parse_ident(),
         }
     }
 

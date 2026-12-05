@@ -1,4 +1,4 @@
-fun p()<∀ n : Nat. n <= n * n>: Null { axiom True }
+fun p()<∀ n. (n : Nat) → n <= n * n>: Null { axiom True }
 
 fun main(): IO[Null] {
     p()

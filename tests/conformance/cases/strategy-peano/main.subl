@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    #peano[∀ n. (n : Nat) → n + 0 = n]
+    print("ok")
+}

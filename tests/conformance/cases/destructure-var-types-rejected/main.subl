@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    var (a: Nat, b: Nat) = (1, 2)
+    print(toStr(a + b))
+}

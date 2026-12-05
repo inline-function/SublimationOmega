@@ -1,0 +1,17 @@
+struct Point(x: Nat, y: Nat)
+
+fun useTuple(f: ((Nat, Nat)) => Nat): Nat = f((7, 8))
+
+fun main(): IO[Null] = do {
+    var (a, b): (Nat, Nat) = (1, 2)
+    var p = Point(3, 4)
+    var n = when(p) {
+        is Point(x, y) -> x + y
+    }
+    var t = (5, 6)
+    var m = when(t) {
+        is (u: Nat, v: Nat) -> u + v
+    }
+    var f = useTuple({ (q, r) => q + r })
+    print(toStr(a + b + n + m + f))
+}

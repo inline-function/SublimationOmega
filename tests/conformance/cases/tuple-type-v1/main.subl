@@ -1,10 +1,10 @@
 fun swap(t: (Nat, Str)): (Str, Nat) {
-    var (n: Nat, s: Str) = t
+    var (n, s): (Nat, Str) = t
     (s, n)
 }
 
 fun main(): IO[Null] = do {
-    var (s: Str, n: Nat) = swap((1, "a"))
+    var (s, n): (Str, Nat) = swap((1, "a"))
     print(s)
     print(toStr(n))
     var t = (2, "b", True)

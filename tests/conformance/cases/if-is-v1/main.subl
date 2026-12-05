@@ -5,7 +5,7 @@ fun P.show(): Str = "P"
 
 fun main(): IO[Null] = do {
     var p: Any = P(1, 2)
-    if (p is P(a: Nat, b: Nat)) {
+    if (p is P(a, b)) {
         print(toStr(a + b))
     } else {
         print("no")

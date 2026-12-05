@@ -1,0 +1,6 @@
+fun useTuple(f: ((Nat, Nat)) => Nat): Nat = f((1, 2))
+
+fun main(): IO[Null] = do {
+    var f = useTuple({ (a: Nat, b: Nat) => a + b })
+    print(toStr(f))
+}

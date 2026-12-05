@@ -204,6 +204,14 @@ impl TypeTable {
         self.intern(Type::Prim(prim))
     }
 
+    /// Looks up an already-interned primitive type without mutating the table.
+    pub fn prim_id(&self, prim: Prim) -> Option<TypeId> {
+        self.types
+            .iter()
+            .position(|ty| matches!(ty, Type::Prim(existing) if *existing == prim))
+            .map(|index| TypeId(index as u32))
+    }
+
     pub fn io(&mut self, inner: TypeId) -> TypeId {
         self.intern(Type::Io(inner))
     }

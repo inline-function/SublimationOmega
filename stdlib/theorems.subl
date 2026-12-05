@@ -1,0 +1,27 @@
+// Basic arithmetic theorem library. These are real @theorem declarations:
+// the prover discharges them from its built-in arithmetic normalization.
+
+@theorem
+fun addComm(a: Nat, b: Nat): Null<a + b = b + a> {
+    axiom True
+}
+
+@theorem
+fun addAssoc(a: Nat, b: Nat, c: Nat): Null<a + b + c = a + (b + c)> {
+    axiom True
+}
+
+@theorem
+fun addZero(a: Nat): Null<a + 0 = a> {
+    axiom True
+}
+
+@theorem
+fun mulOne(a: Nat): Null<a * 1 = a> {
+    axiom True
+}
+
+@theorem
+fun mulZero(a: Nat): Null<a * 0 = 0> {
+    axiom True
+}

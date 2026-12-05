@@ -16,8 +16,9 @@
 1. [grammar.ebnf](grammar.ebnf) — 词法与语法骨架
 2. [decisions.md](decisions.md) — 已锁定决策与理由
 3. 本文件 — 类型、证明、IO、trait 的整体模型
-4. [PROVER.md](PROVER.md) — 证明器能力与边界（实测）
-5. [PROGRESS.md](PROGRESS.md) — 实现进度
+4. [CONTEXT.md](CONTEXT.md) — 伴生命题与函数值上下文系统（`$filter` 例子）
+5. [PROVER.md](PROVER.md) — 证明器能力与边界（实测）
+6. [PROGRESS.md](PROGRESS.md) — 实现进度
 
 ## 术语
 
@@ -228,13 +229,14 @@ map  : IO[T].((T) => U) => IO[U]
 - `@theorem` 必须证明后件；定理按自然形式注册并可通过 `∵ 形式, 前提... ∴ 结论` 调用
 - 定理形式支持 alpha 等价；`[p]` 声明命题参数，`∀@p` / `∃@p` 量化命题
 - 函数调用自动验证前件，并把后件与伴生命题 `f<args>` 注入上下文
-- 伴生命题是结构化 `PropKind::Companion`；证明器通过 `f<args> → post` 做 modus ponens 推导后件
+- 伴生命题是结构化 `PropKind::Companion`；证明器通过 `f<args> → post` 做 modus ponens 推导后件；直接传给容器方法的 lambda 生成 `$<method>` 伴生命题
 - 定理匹配会把形式绑定名应用到定理后件；结构体 `struct A(n: Nat)<n > 0>` 构造时验证并注入上文
-- 策略语句：`#simp` 只做封闭项化简，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器
+- 策略语句：`#simp` 只做封闭项化简，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器，`#peano` 复用自动证明器与 Nat 归纳
+- 基础算术定理库在 `stdlib/theorems.subl`；容器后件与 `$filter` 组合见 `docs/spec/CONTEXT.md`
 - 单独 `∴ p` 验证当前上下文；`if[p]` / `when[p]` 在分支上下文中证明并合并共同命题
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
 - `Rat` 用精确分数表示；字面量、四则运算、比较与 `toStr` 都走有理运行时
-- 命题支持 `∀ x : T. P` / `∃ x : T. P`；证明器做量词实例化、witness 搜索、Nat 归纳与有理线性算术
+- 命题支持 `∀ a, b. P` / `∃ a, b. P`；带域形式写 `∀ n. (n : Nat) → P`，`∀ n : Nat. P` 报 `E-QUANTIFIER-TYPE`；证明器做量词实例化、witness 搜索、Nat 归纳与有理线性算术
 - 语法错误后解析器跳到下一个顶层声明或块内下一条语句；被跳过区间在 CST 中是 `Error` 节点
 - 块内恢复后，同一函数中后续合法语句仍会被解析和检查
 - 入口 `fun main(): IO[Null]`；`.subs` 脚本把顶层语句包装成 `main`
@@ -245,6 +247,6 @@ map  : IO[T].((T) => U) => IO[U]
 |---|---|
 | P0 规范汇编 | 进行中 |
 | M0 管道打通 | 进行中：`hello.subl → .sir → .mjs → node` |
-| M1–M8 | 未开始 |
+| M1–M8 | 已落地：见 PROGRESS.md 的勾选项 |
 
-实现细节见 [PROGRESS.md](PROGRESS.md)。
+实现细节见 [PROGRESS.md](PROGRESS.md)；上下文系统见 [CONTEXT.md](CONTEXT.md)；定理库与策略见 [THEOREMS.md](THEOREMS.md)。

@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    axiom ∀ n : Nat. n >= 0
+    print("ok")
+}

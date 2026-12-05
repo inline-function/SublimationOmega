@@ -1,0 +1,8 @@
+fun nonzero(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ≠ 0)
+> = xs.filter({ $ != 0 })
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Nil)
+    print(toStr(stdlib::listLength(nonzero(xs, 1))))
+}

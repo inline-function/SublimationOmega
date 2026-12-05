@@ -143,3 +143,68 @@ fun listUpdateAt[T](xs: List[T], index: Nat, value: T): List[T] = when(xs) {
     Nil -> Nil
     is Cons(h, t) -> if (index == 0) Cons(value, t) else Cons(h, listUpdateAt(t, index - 1, value))
 }
+
+// ── 容器扩展：成员关系与长度后件 ────────────────────────────────
+// 这些后件目前用 axiom 断言；等证明器增强后再替换为真实证明。
+
+fun List[T].filter[T](keep: (T) => Bool): List[T]<
+    ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
+    ∀ e. (e : T) → (e ∈ $) → keep<e>,
+    ∀ e. (e : T) → ((e ∈ self) ∧ (e ∈ $)) → keep<e>,
+    stdlib::listLength($) <= stdlib::listLength(self)
+> {
+    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
+    axiom (∀ e. (e : T) → (e ∈ $) → keep<e>)
+    axiom (∀ e. (e : T) → ((e ∈ self) ∧ (e ∈ $)) → keep<e>)
+    axiom (stdlib::listLength($) <= stdlib::listLength(self))
+    listFilter(self, keep)
+}
+
+fun List[T].map[T, U](f: (T) => U): List[U]<
+    ∀ x. (x : T) → (x ∈ self) → (f(x) ∈ $),
+    stdlib::listLength($) = stdlib::listLength(self)
+> {
+    axiom ((x ∈ self) → (f(x) ∈ $))
+    axiom (stdlib::listLength($) = stdlib::listLength(self))
+    listMap(self, f)
+}
+
+fun List[T].append[T](other: List[T]): List[T]<
+    ∀ e. (e : T) → (e ∈ self) → (e ∈ $),
+    ∀ e. (e : T) → (e ∈ other) → (e ∈ $),
+    stdlib::listLength($) = stdlib::listLength(self) + stdlib::listLength(other)
+> {
+    axiom (∀ e. (e : T) → (e ∈ self) → (e ∈ $))
+    axiom (∀ e. (e : T) → (e ∈ other) → (e ∈ $))
+    axiom (stdlib::listLength($) = stdlib::listLength(self) + stdlib::listLength(other))
+    listAppend(self, other)
+}
+
+fun List[T].reverse[T](): List[T]<
+    ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
+    ∀ e. (e : T) → (e ∈ self) → (e ∈ $)
+> {
+    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
+    axiom (∀ e. (e : T) → (e ∈ self) → (e ∈ $))
+    listReverse(self)
+}
+
+fun List[T].take[T](count: Nat): List[T]<
+    ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
+    stdlib::listLength($) <= count,
+    stdlib::listLength($) <= stdlib::listLength(self)
+> {
+    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
+    axiom (stdlib::listLength($) <= count)
+    axiom (stdlib::listLength($) <= stdlib::listLength(self))
+    listTake(self, count)
+}
+
+fun List[T].drop[T](count: Nat): List[T]<
+    ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
+    stdlib::listLength($) <= stdlib::listLength(self)
+> {
+    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
+    axiom (stdlib::listLength($) <= stdlib::listLength(self))
+    listDrop(self, count)
+}

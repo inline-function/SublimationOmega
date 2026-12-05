@@ -1,0 +1,15 @@
+struct True
+struct False
+type Bool = True | False
+
+fun classify(b: Bool): Str =
+    if (b == True) "true" else "false"
+
+fun main(): IO[Null] {
+    var b: Bool = True
+    if (b is True) {
+        print(classify(b))
+    } else {
+        print("nope")
+    }
+}

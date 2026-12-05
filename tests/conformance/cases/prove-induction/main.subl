@@ -1,4 +1,4 @@
-fun doubleNonneg()<∀ n : Nat. 2 * n >= n>: Null {
+fun doubleNonneg()<∀ n. (n : Nat) → 2 * n >= n>: Null {
     axiom True
 }
 
