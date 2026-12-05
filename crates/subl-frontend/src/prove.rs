@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use subl_ir::{FarkasSource, FarkasTerm, Prop, PropKind, RelOp, Term, TypeId, TypeTable};
+use subl_ir::{
+    FarkasSource, FarkasTerm, MatchArm, Prop, PropKind, RelOp, Term, TermPattern, TypeId, TypeTable,
+};
 
 use crate::lower::is_subtype;
 
@@ -340,6 +342,16 @@ fn collect_term(term: &Term, out: &mut Vec<Term>) {
             collect_term(else_branch, out);
         }
         Term::Lambda { body, .. } => collect_term(body, out),
+        Term::Cmp { lhs, rhs, .. } => {
+            collect_term(lhs, out);
+            collect_term(rhs, out);
+        }
+        Term::Match { scrutinee, arms } => {
+            collect_term(scrutinee, out);
+            for arm in arms {
+                collect_term(&arm.body, out);
+            }
+        }
         Term::Nat(_)
         | Term::Rat(_, _)
         | Term::Str(_)
@@ -495,6 +507,28 @@ fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
                 }
             }
         }
+        Term::Cmp { op, lhs, rhs } => Term::Cmp {
+            op: *op,
+            lhs: Box::new(subst_named_term(lhs, name, replacement)),
+            rhs: Box::new(subst_named_term(rhs, name, replacement)),
+        },
+        Term::Match { scrutinee, arms } => Term::Match {
+            scrutinee: Box::new(subst_named_term(scrutinee, name, replacement)),
+            arms: arms
+                .iter()
+                .map(|arm| MatchArm {
+                    pattern: arm.pattern.clone(),
+                    body: if term_pattern_bindings(&arm.pattern)
+                        .iter()
+                        .any(|b| b == name)
+                    {
+                        arm.body.clone()
+                    } else {
+                        subst_named_term(&arm.body, name, replacement)
+                    },
+                })
+                .collect(),
+        },
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_named_term(lhs, name, replacement)),
             Box::new(subst_named_term(rhs, name, replacement)),
@@ -705,6 +739,123 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
     }
 }
 
+fn term_pattern_bindings(pattern: &TermPattern) -> Vec<String> {
+    let mut out = Vec::new();
+    match pattern {
+        TermPattern::Bind(name) => {
+            if name != "_" {
+                out.push(name.clone());
+            }
+        }
+        TermPattern::Ctor { bindings, .. } => {
+            for binding in bindings {
+                if binding != "_" {
+                    out.push(binding.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn match_pattern_term(pattern: &TermPattern, value: &Term) -> Option<BTreeMap<String, Term>> {
+    let mut bindings = BTreeMap::new();
+    match pattern {
+        TermPattern::Wild => Some(bindings),
+        TermPattern::Bind(name) => {
+            if name != "_" {
+                bindings.insert(name.clone(), value.clone());
+            }
+            Some(bindings)
+        }
+        TermPattern::Ctor {
+            name,
+            bindings: names,
+        } => {
+            let args = match value {
+                Term::App { func, args } => {
+                    let Term::Var(callee) = func.as_ref() else {
+                        return None;
+                    };
+                    if callee != name {
+                        return None;
+                    }
+                    args
+                }
+                // Bare nullary constructors are represented as variables.
+                Term::Var(callee) if names.is_empty() && callee == name => {
+                    return Some(bindings);
+                }
+                _ => return None,
+            };
+            if args.len() != names.len() {
+                return None;
+            }
+            for (name, arg) in names.iter().zip(args.iter()) {
+                if name != "_" {
+                    bindings.insert(name.clone(), arg.clone());
+                }
+            }
+            Some(bindings)
+        }
+        TermPattern::Nat(expected) => {
+            matches!(value, Term::Nat(actual) if actual == expected).then_some(bindings)
+        }
+        TermPattern::Str(expected) => {
+            matches!(value, Term::Str(actual) if actual == expected).then_some(bindings)
+        }
+        TermPattern::Bool(expected) => {
+            matches!(value, Term::Bool(actual) if actual == expected).then_some(bindings)
+        }
+    }
+}
+
+fn reduce_match(scrutinee: &Term, arms: &[MatchArm]) -> Option<Term> {
+    for arm in arms {
+        if let Some(bindings) = match_pattern_term(&arm.pattern, scrutinee) {
+            return Some(subst_term_with(&arm.body, &bindings));
+        }
+    }
+    None
+}
+
+fn normalize_cmp(op: RelOp, lhs: &Term, rhs: &Term) -> Term {
+    let empty = BTreeMap::new();
+    if let (Some(left), Some(right)) = (eval_term(lhs, &empty), eval_term(rhs, &empty)) {
+        let result = match op {
+            RelOp::Eq => left == right,
+            RelOp::Ne => left != right,
+            RelOp::Lt => left < right,
+            RelOp::Le => left <= right,
+            RelOp::Gt => left > right,
+            RelOp::Ge => left >= right,
+        };
+        return Term::Bool(result);
+    }
+    match (lhs, rhs) {
+        (Term::Str(left), Term::Str(right)) if matches!(op, RelOp::Eq | RelOp::Ne) => {
+            Term::Bool(if op == RelOp::Eq {
+                left == right
+            } else {
+                left != right
+            })
+        }
+        (Term::Bool(left), Term::Bool(right)) if matches!(op, RelOp::Eq | RelOp::Ne) => {
+            Term::Bool(if op == RelOp::Eq {
+                left == right
+            } else {
+                left != right
+            })
+        }
+        _ => Term::Cmp {
+            op,
+            lhs: Box::new(lhs.clone()),
+            rhs: Box::new(rhs.clone()),
+        },
+    }
+}
+
 fn normalize_term(term: &Term) -> Term {
     match term {
         Term::Add(lhs, rhs) => {
@@ -755,6 +906,27 @@ fn normalize_term(term: &Term) -> Term {
             params: params.clone(),
             body: Box::new(normalize_term(body)),
         },
+        Term::Cmp { op, lhs, rhs } => {
+            let lhs = normalize_term(lhs);
+            let rhs = normalize_term(rhs);
+            normalize_cmp(*op, &lhs, &rhs)
+        }
+        Term::Match { scrutinee, arms } => {
+            let scrutinee = normalize_term(scrutinee);
+            if let Some(body) = reduce_match(&scrutinee, arms) {
+                return normalize_term(&body);
+            }
+            Term::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: arms
+                    .iter()
+                    .map(|arm| MatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: normalize_term(&arm.body),
+                    })
+                    .collect(),
+            }
+        }
         _ => term.clone(),
     }
 }
@@ -932,6 +1104,25 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
             params: params.clone(),
             body: Box::new(rewrite_term(body, eqs, fuel)),
         },
+        Term::Cmp { op, lhs, rhs } => {
+            let lhs = rewrite_term(lhs, eqs, fuel);
+            let rhs = rewrite_term(rhs, eqs, fuel);
+            normalize_cmp(*op, &lhs, &rhs)
+        }
+        Term::Match { scrutinee, arms } => {
+            let scrutinee = rewrite_term(scrutinee, eqs, fuel);
+            let arms: Vec<MatchArm> = arms
+                .iter()
+                .map(|arm| MatchArm {
+                    pattern: arm.pattern.clone(),
+                    body: rewrite_term(&arm.body, eqs, fuel),
+                })
+                .collect();
+            normalize_term(&Term::Match {
+                scrutinee: Box::new(scrutinee),
+                arms,
+            })
+        }
         _ => term.clone(),
     };
     for (lhs, rhs) in eqs {
@@ -952,59 +1143,72 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         .iter()
         .map(|fact| normalize_prop(&subst_self(fact, self_term)))
         .collect();
-    for _ in 0..3 {
+    if integer_contradiction(&expanded, self_term).is_some() {
+        return true;
+    }
+
+    if !matches!(goal.kind, PropKind::Rel { .. }) {
+        for _ in 0..3 {
+            let before = expanded.len();
+            for instance in instantiate_quantified_facts(&expanded, &goal) {
+                let instance = normalize_prop(&instance);
+                if !expanded.iter().any(|fact| fact.kind == instance.kind) {
+                    expanded.push(instance);
+                }
+            }
+            if expanded.len() == before {
+                break;
+            }
+        }
+        return expanded.iter().any(|fact| fact.kind == goal.kind);
+    }
+
+    let mut current = goal.clone();
+    for _ in 0..32 {
         let before = expanded.len();
-        for instance in instantiate_quantified_facts(&expanded, &goal) {
+        for instance in instantiate_quantified_facts(&expanded, &current) {
             let instance = normalize_prop(&instance);
             if !expanded.iter().any(|fact| fact.kind == instance.kind) {
                 expanded.push(instance);
             }
         }
-        if expanded.len() == before {
+
+        let PropKind::Rel { op, lhs, rhs } = &current.kind else {
+            break;
+        };
+        let eqs = collect_equalities(&expanded);
+        let mut fuel = 256;
+        let lhs = rewrite_term(lhs, &eqs, &mut fuel);
+        let rhs = rewrite_term(rhs, &eqs, &mut fuel);
+        if *op == RelOp::Eq && lhs == rhs {
+            return true;
+        }
+        let next = normalize_prop(&Prop {
+            kind: PropKind::Rel { op: *op, lhs, rhs },
+            span: current.span,
+        });
+        let changed = next.kind != current.kind || expanded.len() != before;
+        current = next;
+        if !changed || expanded.len() > 1024 {
             break;
         }
     }
 
+    if expanded.iter().any(|fact| fact.kind == current.kind) {
+        return true;
+    }
     if integer_contradiction(&expanded, self_term).is_some() {
         return true;
     }
 
-    let PropKind::Rel { op, lhs, rhs } = &goal.kind else {
-        for fact in &expanded {
-            if fact.kind == goal.kind {
-                return true;
-            }
-        }
+    let PropKind::Rel { op, lhs, rhs } = &current.kind else {
         return false;
     };
-
-    let eqs = collect_equalities(&expanded);
-    let mut fuel = 256;
-    let lhs = rewrite_term(lhs, &eqs, &mut fuel);
-    let rhs = rewrite_term(rhs, &eqs, &mut fuel);
-    if *op == RelOp::Eq && lhs == rhs {
-        return true;
-    }
-
-    let rewritten = Prop {
-        kind: PropKind::Rel {
-            op: *op,
-            lhs: lhs.clone(),
-            rhs: rhs.clone(),
-        },
-        span: goal.span,
-    };
-    for fact in &expanded {
-        if fact.kind == rewritten.kind {
-            return true;
-        }
-    }
-
     let bounds = collect_bounds(&expanded, self_term);
-    if check_relation(*op, &lhs, &rhs, &bounds) {
+    if check_relation(*op, lhs, rhs, &bounds) {
         return true;
     }
-    prove_linear(*op, &lhs, &rhs, &expanded)
+    prove_linear(*op, lhs, rhs, &expanded)
 }
 
 fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
@@ -1294,7 +1498,9 @@ fn is_arithmetic_term(term: &Term) -> bool {
         | Term::App { .. }
         | Term::Field { .. }
         | Term::If { .. }
-        | Term::Lambda { .. } => false,
+        | Term::Lambda { .. }
+        | Term::Cmp { .. }
+        | Term::Match { .. } => false,
     }
 }
 
@@ -1525,6 +1731,7 @@ fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
         Term::Nat(value) => Some(*value as i128),
         Term::Str(_) | Term::Bool(_) | Term::Null => None,
         Term::App { .. } | Term::Field { .. } | Term::Lambda { .. } => None,
+        Term::Cmp { .. } | Term::Match { .. } => None,
         Term::If {
             cond,
             then_branch,
@@ -2137,6 +2344,7 @@ fn to_rational(term: &Term) -> Option<RationalLinear> {
         Term::Nat(value) => Some(RationalLinear::integer(i128::from(*value))),
         Term::Str(_) | Term::Bool(_) | Term::Null => None,
         Term::App { .. } | Term::Field { .. } | Term::Lambda { .. } => None,
+        Term::Cmp { .. } | Term::Match { .. } => None,
         Term::If {
             cond,
             then_branch,
@@ -2339,6 +2547,21 @@ pub fn subst_term(term: &Term, self_term: &Term) -> Term {
             params: params.clone(),
             body: Box::new(subst_term(body, self_term)),
         },
+        Term::Cmp { op, lhs, rhs } => Term::Cmp {
+            op: *op,
+            lhs: Box::new(subst_term(lhs, self_term)),
+            rhs: Box::new(subst_term(rhs, self_term)),
+        },
+        Term::Match { scrutinee, arms } => Term::Match {
+            scrutinee: Box::new(subst_term(scrutinee, self_term)),
+            arms: arms
+                .iter()
+                .map(|arm| MatchArm {
+                    pattern: arm.pattern.clone(),
+                    body: subst_term(&arm.body, self_term),
+                })
+                .collect(),
+        },
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term(lhs, self_term)),
             Box::new(subst_term(rhs, self_term)),
@@ -2394,6 +2617,27 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
                 body: Box::new(subst_term_with(body, &inner)),
             }
         }
+        Term::Cmp { op, lhs, rhs } => Term::Cmp {
+            op: *op,
+            lhs: Box::new(subst_term_with(lhs, map)),
+            rhs: Box::new(subst_term_with(rhs, map)),
+        },
+        Term::Match { scrutinee, arms } => Term::Match {
+            scrutinee: Box::new(subst_term_with(scrutinee, map)),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    let mut inner = map.clone();
+                    for binding in term_pattern_bindings(&arm.pattern) {
+                        inner.remove(&binding);
+                    }
+                    MatchArm {
+                        pattern: arm.pattern.clone(),
+                        body: subst_term_with(&arm.body, &inner),
+                    }
+                })
+                .collect(),
+        },
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term_with(lhs, map)),
             Box::new(subst_term_with(rhs, map)),

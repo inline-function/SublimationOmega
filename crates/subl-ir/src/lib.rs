@@ -26,8 +26,8 @@ pub use hir::{
 pub use ids::*;
 pub use modules::{Module, Modules, Mount};
 pub use proof::{
-    Fact, FarkasCertificate, FarkasSource, FarkasTerm, Obligation, ProofRecord, Proofs, Prop,
-    PropKind, RelOp, Term,
+    Fact, FarkasCertificate, FarkasSource, FarkasTerm, MatchArm, Obligation, ProofRecord, Proofs,
+    Prop, PropKind, RelOp, Term, TermPattern,
 };
 pub use resolutions::{DictUse, Resolutions, Witness};
 pub use scopes::{Scope, Scopes};

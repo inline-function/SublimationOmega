@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
     Arm, BinOp, Binding, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FarkasCertificate,
-    FieldDef, FunDef, FunKind, Header, Hir, IrFile, Kind, MethodResolution, Modules, Param,
-    Pattern, Prim, Proofs, Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources, StructDef,
-    SymbolKind, SymbolTable, Syntax, Term, TraitDef, TraitMember, Type, TypeId, TypeParamDef,
-    TypeTable,
+    FieldDef, FunDef, FunKind, Header, Hir, IrFile, Kind, MatchArm, MethodResolution, Modules,
+    Param, Pattern, Prim, Proofs, Prop, PropId, PropKind, RelOp, Resolutions, Scopes, Sources,
+    StructDef, SymbolKind, SymbolTable, Syntax, Term, TermPattern, TraitDef, TraitMember, Type,
+    TypeId, TypeParamDef, TypeTable,
 };
 
 type TypeParams = BTreeMap<String, (u32, Kind)>;
@@ -840,7 +840,6 @@ pub fn lower(
             || fun.is_root
             || fun.is_theorem
             || fun.receiver.is_some()
-            || !fun.type_params.is_empty()
             || matches!(fun.body.kind, ExprKindAst::Block(_))
             || fun.params.iter().any(|param| param.name == "_")
         {
@@ -2568,6 +2567,27 @@ impl<'a> Lowerer<'a> {
                     body: Box::new(Self::rename_term_with(body, &inner)),
                 }
             }
+            Term::Cmp { op, lhs, rhs } => Term::Cmp {
+                op: *op,
+                lhs: Box::new(Self::rename_term_with(lhs, renaming)),
+                rhs: Box::new(Self::rename_term_with(rhs, renaming)),
+            },
+            Term::Match { scrutinee, arms } => Term::Match {
+                scrutinee: Box::new(Self::rename_term_with(scrutinee, renaming)),
+                arms: arms
+                    .iter()
+                    .map(|arm| {
+                        let mut inner = renaming.clone();
+                        for binding in term_pattern_bindings(&arm.pattern) {
+                            inner.remove(&binding);
+                        }
+                        MatchArm {
+                            pattern: arm.pattern.clone(),
+                            body: Self::rename_term_with(&arm.body, &inner),
+                        }
+                    })
+                    .collect(),
+            },
         }
     }
 
@@ -2802,6 +2822,45 @@ impl<'a> Lowerer<'a> {
                     inner.insert(left.clone(), right.clone());
                 }
                 Self::term_alpha_eq(left_body, right_body, &inner)
+            }
+            (
+                Term::Cmp {
+                    op: left_op,
+                    lhs: left_lhs,
+                    rhs: left_rhs,
+                },
+                Term::Cmp {
+                    op: right_op,
+                    lhs: right_lhs,
+                    rhs: right_rhs,
+                },
+            ) => {
+                left_op == right_op
+                    && Self::term_alpha_eq(left_lhs, right_lhs, bound)
+                    && Self::term_alpha_eq(left_rhs, right_rhs, bound)
+            }
+            (
+                Term::Match {
+                    scrutinee: left_scrutinee,
+                    arms: left_arms,
+                },
+                Term::Match {
+                    scrutinee: right_scrutinee,
+                    arms: right_arms,
+                },
+            ) => {
+                Self::term_alpha_eq(left_scrutinee, right_scrutinee, bound)
+                    && left_arms.len() == right_arms.len()
+                    && left_arms
+                        .iter()
+                        .zip(right_arms.iter())
+                        .all(|(left, right)| {
+                            let mut inner = bound.clone();
+                            if !alpha_match_pattern(&left.pattern, &right.pattern, &mut inner) {
+                                return false;
+                            }
+                            Self::term_alpha_eq(&left.body, &right.body, &inner)
+                        })
             }
             _ => false,
         }
@@ -5249,6 +5308,107 @@ fn rel_op(op: BinOp) -> Option<RelOp> {
     })
 }
 
+fn term_pattern_bindings(pattern: &TermPattern) -> Vec<String> {
+    let mut out = Vec::new();
+    match pattern {
+        TermPattern::Bind(name) => {
+            if name != "_" {
+                out.push(name.clone());
+            }
+        }
+        TermPattern::Ctor { bindings, .. } => {
+            for binding in bindings {
+                if binding != "_" {
+                    out.push(binding.clone());
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn alpha_match_pattern(
+    left: &TermPattern,
+    right: &TermPattern,
+    bound: &mut BTreeMap<String, String>,
+) -> bool {
+    match (left, right) {
+        (TermPattern::Wild, TermPattern::Wild) => true,
+        (TermPattern::Bind(left), TermPattern::Bind(right)) => {
+            if left == "_" {
+                return right == "_";
+            }
+            if let Some(existing) = bound.get(left) {
+                return existing == right;
+            }
+            bound.insert(left.clone(), right.clone());
+            true
+        }
+        (
+            TermPattern::Ctor {
+                name: left_name,
+                bindings: left_bindings,
+            },
+            TermPattern::Ctor {
+                name: right_name,
+                bindings: right_bindings,
+            },
+        ) if left_name == right_name && left_bindings.len() == right_bindings.len() => {
+            for (left, right) in left_bindings.iter().zip(right_bindings.iter()) {
+                if left == "_" {
+                    if right != "_" {
+                        return false;
+                    }
+                    continue;
+                }
+                if let Some(existing) = bound.get(left) {
+                    if existing != right {
+                        return false;
+                    }
+                } else {
+                    bound.insert(left.clone(), right.clone());
+                }
+            }
+            true
+        }
+        (TermPattern::Nat(left), TermPattern::Nat(right)) => left == right,
+        (TermPattern::Str(left), TermPattern::Str(right)) => left == right,
+        (TermPattern::Bool(left), TermPattern::Bool(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn term_pattern_of_ast(pattern: &PatternAst) -> Option<TermPattern> {
+    match pattern {
+        PatternAst::Wild => Some(TermPattern::Wild),
+        PatternAst::Name(name) if name == "_" => Some(TermPattern::Wild),
+        PatternAst::Name(name) => {
+            let first = name.chars().next()?;
+            if first.is_uppercase() {
+                Some(TermPattern::Ctor {
+                    name: name.clone(),
+                    bindings: Vec::new(),
+                })
+            } else {
+                Some(TermPattern::Bind(name.clone()))
+            }
+        }
+        PatternAst::Is { name, bindings } => {
+            if bindings.is_empty() {
+                return None;
+            }
+            Some(TermPattern::Ctor {
+                name: name.clone(),
+                bindings: bindings.clone(),
+            })
+        }
+        PatternAst::Nat(value) => Some(TermPattern::Nat(*value)),
+        PatternAst::Str(value) => Some(TermPattern::Str(value.clone())),
+        PatternAst::Bool(value) => Some(TermPattern::Bool(*value)),
+    }
+}
+
 fn term_of_ast(ast: &ExprAst) -> Option<Term> {
     match &ast.kind {
         ExprKindAst::Nat(value) => Some(Term::Nat(*value)),
@@ -5312,12 +5472,35 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
         ExprKindAst::BinOp { op, lhs, rhs } => {
             let lhs = term_of_ast(lhs)?;
             let rhs = term_of_ast(rhs)?;
+            if let Some(rel) = rel_op(*op) {
+                return Some(Term::Cmp {
+                    op: rel,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                });
+            }
             Some(match op {
                 BinOp::Add => Term::Add(Box::new(lhs), Box::new(rhs)),
                 BinOp::Sub => Term::Sub(Box::new(lhs), Box::new(rhs)),
                 BinOp::Mul => Term::Mul(Box::new(lhs), Box::new(rhs)),
                 BinOp::Div => Term::Div(Box::new(lhs), Box::new(rhs)),
                 _ => return None,
+            })
+        }
+        ExprKindAst::When { scrutinee, arms } => {
+            let scrutinee = term_of_ast(scrutinee)?;
+            let mut lowered = Vec::new();
+            for arm in arms {
+                if arm.guard.is_some() {
+                    return None;
+                }
+                let pattern = term_pattern_of_ast(&arm.pattern)?;
+                let body = term_of_ast(&arm.body)?;
+                lowered.push(MatchArm { pattern, body });
+            }
+            Some(Term::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: lowered,
             })
         }
         _ => None,

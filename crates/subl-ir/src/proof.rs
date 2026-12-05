@@ -90,7 +90,7 @@ pub enum PropKind {
     },
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RelOp {
     Eq,
     Ne,
@@ -137,6 +137,33 @@ pub enum Term {
         params: Vec<String>,
         body: Box<Term>,
     },
+    /// Boolean comparison of two expression terms.
+    Cmp {
+        op: RelOp,
+        lhs: Box<Term>,
+        rhs: Box<Term>,
+    },
+    /// Structural match over a constructor or literal scrutinee.
+    Match {
+        scrutinee: Box<Term>,
+        arms: Vec<MatchArm>,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TermPattern {
+    Wild,
+    Bind(String),
+    Ctor { name: String, bindings: Vec<String> },
+    Nat(u64),
+    Str(String),
+    Bool(bool),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MatchArm {
+    pub pattern: TermPattern,
+    pub body: Term,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

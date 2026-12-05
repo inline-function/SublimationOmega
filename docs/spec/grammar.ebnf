@@ -31,6 +31,10 @@ funDecl        = { annotation } "fun" [ typeParams ] [ receiver ] ident
                  [ ( ":" type [ "<" prop ">" ] | ":" "<" prop ">" ) ]
                  ( "=" expr | block ) ;
 
+(* A `=` body whose whole subtree is made of expressions (including `when`
+   with `->` arms, lambdas, calls, `if`, comparisons) receives a
+   definitional equality fact. Block bodies and `:>` arms do not. *)
+
 receiver       = type "." | "(" type { "," type } ")" "." ;
 paramList      = param { "," param } [ "," ] ;
 param          = [ "@list" ] ident ":" type [ "=" expr ] ;

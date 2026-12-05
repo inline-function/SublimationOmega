@@ -1,0 +1,14 @@
+struct Nil
+struct Cons[T](head: T, tail: MyList[T])
+type MyList[T] = Nil | Cons[T]
+
+fun myLength[T](xs: MyList[T]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + myLength(t)
+}
+
+fun main(): IO[Null] {
+    var xs: MyList[Nat] = Cons(1, Cons(2, Nil))
+    ∴ myLength(xs) = 3
+    print(toStr(myLength(xs)))
+}

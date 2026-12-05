@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::{
     Callee, Def, ExprId, ExprKind, FarkasSource, IrFile, Kind, MethodResolution, Pattern, PropId,
-    PropKind, RelOp, Span, SymbolTable, Term, Type, TypeId, TypeTable,
+    PropKind, RelOp, Span, SymbolTable, Term, TermPattern, Type, TypeId, TypeTable,
 };
 
 /// Deterministic, human-readable rendering of an IR file. This is the surface
@@ -704,10 +704,44 @@ pub fn term_text(term: &Term) -> String {
         Term::Lambda { params, body } => {
             format!("{{ {} => {} }}", params.join(", "), term_text(body))
         }
+        Term::Cmp { op, lhs, rhs } => {
+            format!("({} {} {})", term_text(lhs), rel_text(*op), term_text(rhs))
+        }
+        Term::Match { scrutinee, arms } => {
+            let arms = arms
+                .iter()
+                .map(|arm| {
+                    format!(
+                        "{} => {}",
+                        term_pattern_text(&arm.pattern),
+                        term_text(&arm.body)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("match {} {{ {} }}", term_text(scrutinee), arms)
+        }
         Term::Add(lhs, rhs) => format!("({} + {})", term_text(lhs), term_text(rhs)),
         Term::Sub(lhs, rhs) => format!("({} - {})", term_text(lhs), term_text(rhs)),
         Term::Mul(lhs, rhs) => format!("({} * {})", term_text(lhs), term_text(rhs)),
         Term::Div(lhs, rhs) => format!("({} / {})", term_text(lhs), term_text(rhs)),
+    }
+}
+
+fn term_pattern_text(pattern: &TermPattern) -> String {
+    match pattern {
+        TermPattern::Wild => "_".to_string(),
+        TermPattern::Bind(name) => name.clone(),
+        TermPattern::Ctor { name, bindings } => {
+            if bindings.is_empty() {
+                name.clone()
+            } else {
+                format!("is {name}({})", bindings.join(", "))
+            }
+        }
+        TermPattern::Nat(value) => value.to_string(),
+        TermPattern::Str(value) => format!("{value:?}"),
+        TermPattern::Bool(value) => value.to_string(),
     }
 }
 

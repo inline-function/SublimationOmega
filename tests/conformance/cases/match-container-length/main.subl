@@ -1,0 +1,21 @@
+struct Nil
+struct Cons[T](head: T, tail: MyList[T])
+type MyList[T] = Nil | Cons[T]
+
+fun myLength[T](xs: MyList[T]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + myLength(t)
+}
+
+fun myContains(xs: MyList[Nat], n: Nat): Bool = when(xs) {
+    Nil -> False
+    is Cons(h, t) -> if (h == n) True else myContains(t, n)
+}
+
+fun main(): IO[Null] {
+    var xs: MyList[Nat] = Cons(1, Cons(2, Nil))
+    ∴ myLength(xs) = 2
+    ∴ myContains(xs, 2) = True
+    ∴ myContains(xs, 3) = False
+    print(toStr(myLength(xs)))
+}
