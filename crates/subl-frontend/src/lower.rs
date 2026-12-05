@@ -191,6 +191,7 @@ pub fn lower(
     let rat_ty = types.prim(Prim::Rat);
     let bool_ty = types.prim(Prim::Bool);
     let null_ty = types.prim(Prim::Null);
+    let any_ty = types.prim(Prim::Any);
     let io_null = types.io(null_ty);
 
     let mut builtins: BTreeMap<String, BuiltinSig> = BTreeMap::new();
@@ -204,7 +205,7 @@ pub fn lower(
     builtins.insert(
         "toStr".to_string(),
         BuiltinSig {
-            params: vec![rat_ty],
+            params: vec![any_ty],
             ret: str_ty,
         },
     );
@@ -1517,7 +1518,7 @@ impl<'a> Lowerer<'a> {
                 callee,
                 type_args,
                 args,
-            } => self.lower_call(callee, type_args, args, ast.span),
+            } => self.lower_call(callee, type_args, args, ast.span, expected),
             ExprKindAst::FunRef { callee, type_args } => {
                 self.lower_fun_ref(callee, type_args, ast.span)
             }
@@ -1765,11 +1766,11 @@ impl<'a> Lowerer<'a> {
         type_args: &[TypeAst],
         args: &[ExprAst],
         span: subl_ir::Span,
+        expected: Option<TypeId>,
     ) -> ExprId {
         if !self.locals.contains_key(callee) {
             if let Some(sig) = self.resolve_sig(callee) {
                 if sig.is_root {
-                    let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
                     if !sig.dict_params.is_empty() {
                         self.diags.push(
                             Diagnostic::error(
@@ -1780,7 +1781,46 @@ impl<'a> Lowerer<'a> {
                         );
                         return self.error_expr(span);
                     }
-                    let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
+                    let mut subst = if type_args.is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        self.build_substitution(&sig, type_args, &[], span)
+                    };
+                    if type_args.is_empty() {
+                        if let Some(expected) = expected {
+                            if self.expected_constrains(expected) {
+                                unify_pattern(self.types, sig.ret, expected, &mut subst);
+                            }
+                        }
+                    }
+                    let expected_params: Vec<TypeId> = sig
+                        .params
+                        .iter()
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .collect();
+                    let pass_expected: Vec<bool> = expected_params
+                        .iter()
+                        .map(|_| !type_args.is_empty() || sig.type_params.is_empty())
+                        .collect();
+                    let mut arg_ids: Vec<ExprId> = args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, arg)| {
+                            let expected = if pass_expected.get(index).copied().unwrap_or(false) {
+                                expected_params.get(index).copied()
+                            } else {
+                                None
+                            };
+                            self.expr_expected(arg, expected)
+                        })
+                        .collect();
+                    if type_args.is_empty() {
+                        for (param_ty, arg) in sig.params.iter().zip(arg_ids.iter()) {
+                            let actual = self.type_of(*arg);
+                            unify_pattern(self.types, *param_ty, actual, &mut subst);
+                        }
+                        self.default_missing_type_params(&sig, &mut subst, span);
+                    }
                     let params: Vec<TypeId> = sig
                         .params
                         .iter()
@@ -1797,30 +1837,48 @@ impl<'a> Lowerer<'a> {
                         span,
                     );
                 }
-                let (mut arg_ids, subst) = if !sig.type_params.is_empty() && type_args.is_empty() {
-                    let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-                    let subst = self.build_substitution(&sig, type_args, &arg_ids, span);
-                    (arg_ids, subst)
+                let mut subst = if type_args.is_empty() {
+                    BTreeMap::new()
                 } else {
-                    let subst = if type_args.is_empty() {
-                        BTreeMap::new()
-                    } else {
-                        self.build_substitution(&sig, type_args, &[], span)
-                    };
-                    let expected_params: Vec<TypeId> = sig
-                        .params
-                        .iter()
-                        .map(|ty| self.substitute(*ty, &subst))
-                        .collect();
-                    let arg_ids = args
-                        .iter()
-                        .enumerate()
-                        .map(|(index, arg)| {
-                            self.expr_expected(arg, expected_params.get(index).copied())
-                        })
-                        .collect();
-                    (arg_ids, subst)
+                    self.build_substitution(&sig, type_args, &[], span)
                 };
+                if type_args.is_empty() {
+                    if let Some(expected) = expected {
+                        if self.expected_constrains(expected) {
+                            unify_pattern(self.types, sig.ret, expected, &mut subst);
+                        }
+                    }
+                }
+                let expected_params: Vec<TypeId> = sig
+                    .params
+                    .iter()
+                    .map(|ty| self.substitute(*ty, &subst))
+                    .collect();
+                let pass_expected: Vec<bool> = expected_params
+                    .iter()
+                    .map(|ty| {
+                        !type_args.is_empty() || !contains_unbound_param(self.types, *ty, &subst)
+                    })
+                    .collect();
+                let mut arg_ids: Vec<ExprId> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        let expected = if pass_expected.get(index).copied().unwrap_or(false) {
+                            expected_params.get(index).copied()
+                        } else {
+                            None
+                        };
+                        self.expr_expected(arg, expected)
+                    })
+                    .collect();
+                if type_args.is_empty() {
+                    for (param_ty, arg) in sig.params.iter().zip(arg_ids.iter()) {
+                        let actual = self.type_of(*arg);
+                        unify_pattern(self.types, *param_ty, actual, &mut subst);
+                    }
+                    self.default_missing_type_params(&sig, &mut subst, span);
+                }
                 let params: Vec<TypeId> = sig
                     .params
                     .iter()
@@ -2071,7 +2129,11 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(builtin) = self.builtins.get(callee).cloned() {
-            let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
+            let mut arg_ids: Vec<ExprId> = args
+                .iter()
+                .enumerate()
+                .map(|(index, arg)| self.expr_expected(arg, builtin.params.get(index).copied()))
+                .collect();
             self.coerce_args(&mut arg_ids, &builtin.params, span);
             return self.hir.add_expr(
                 ExprKind::Call {
@@ -2272,6 +2334,48 @@ impl<'a> Lowerer<'a> {
         }
 
         subst
+    }
+
+    fn expected_constrains(&self, expected: TypeId) -> bool {
+        !matches!(self.types.get(expected), Type::Prim(Prim::Any))
+    }
+
+    fn default_missing_type_params(
+        &mut self,
+        sig: &FunSig,
+        subst: &mut BTreeMap<u32, TypeId>,
+        span: subl_ir::Span,
+    ) {
+        for (index, param) in sig.type_params.iter().enumerate() {
+            let index = index as u32;
+            if subst.contains_key(&index) {
+                continue;
+            }
+            let mut visiting = BTreeSet::new();
+            let mut variance = Variance::Neutral;
+            for param_ty in &sig.params {
+                let occurrence = variance_of_type(self.types, *param_ty, index, &mut visiting);
+                variance = combine_variance(variance, invert_variance(occurrence));
+            }
+            let return_variance = variance_of_type(self.types, sig.ret, index, &mut visiting);
+            variance = combine_variance(variance, return_variance);
+
+            let default = match variance {
+                Variance::Contravariant => self.types.prim(Prim::Any),
+                Variance::Covariant | Variance::Neutral => self.types.prim(Prim::Nothing),
+                Variance::Invariant => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-CANNOT-INFER",
+                            format!("无法推断类型参数 `{}`", param.name),
+                        )
+                        .with_span(span),
+                    );
+                    self.types.prim(Prim::Any)
+                }
+            };
+            subst.insert(index, default);
+        }
     }
 
     fn substitute(&mut self, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
@@ -6049,6 +6153,43 @@ fn instantiate_forall_subtype(
     is_subtype_with(types, body, &subst, expected, &BTreeMap::new())
 }
 
+#[allow(dead_code)]
+fn contains_unbound_param(types: &TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> bool {
+    contains_unbound_param_bound(types, ty, subst, &BTreeSet::new())
+}
+
+fn contains_unbound_param_bound(
+    types: &TypeTable,
+    ty: TypeId,
+    subst: &BTreeMap<u32, TypeId>,
+    bound: &BTreeSet<u32>,
+) -> bool {
+    match types.get(ty).clone() {
+        Type::Param(index) => !subst.contains_key(&index) && !bound.contains(&index),
+        Type::Prim(_) | Type::Dict(_) => false,
+        Type::Io(inner) => contains_unbound_param_bound(types, inner, subst, bound),
+        Type::Fun { params, ret } => {
+            params
+                .iter()
+                .any(|param| contains_unbound_param_bound(types, *param, subst, bound))
+                || contains_unbound_param_bound(types, ret, subst, bound)
+        }
+        Type::Named { args, .. } | Type::App { args, .. } => args
+            .iter()
+            .any(|arg| contains_unbound_param_bound(types, *arg, subst, bound)),
+        Type::Union(members) => members
+            .iter()
+            .any(|member| contains_unbound_param_bound(types, *member, subst, bound)),
+        Type::Forall { params, body } => {
+            let mut inner = bound.clone();
+            for (param, _) in params {
+                inner.insert(param);
+            }
+            contains_unbound_param_bound(types, body, subst, &inner)
+        }
+    }
+}
+
 fn resolve_subst_type(types: &TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
     let mut current = ty;
     for _ in 0..8 {
@@ -6370,6 +6511,113 @@ fn alpha_eq(
     }
 }
 
+fn unify_union_member(
+    types: &TypeTable,
+    pattern_def: DefId,
+    pattern_args: &[TypeId],
+    actual: TypeId,
+    subst: &mut BTreeMap<u32, TypeId>,
+    bound: &BTreeMap<u32, u32>,
+) -> bool {
+    let Some(actual_def) = type_head_def(types, actual) else {
+        return false;
+    };
+    let Some(union) = types.union_def(pattern_def) else {
+        return false;
+    };
+    let Some(member) = union
+        .members
+        .iter()
+        .find(|member| type_head_def(types, **member) == Some(actual_def))
+    else {
+        return false;
+    };
+    let mut trial = subst.clone();
+    if unify_member_with_union_args(types, *member, pattern_args, actual, &mut trial, bound) {
+        *subst = trial;
+        true
+    } else {
+        false
+    }
+}
+
+fn unify_member_with_union_args(
+    types: &TypeTable,
+    member: TypeId,
+    union_args: &[TypeId],
+    actual: TypeId,
+    subst: &mut BTreeMap<u32, TypeId>,
+    bound: &BTreeMap<u32, u32>,
+) -> bool {
+    if let Type::Param(index) = types.get(member).clone() {
+        let Some(pattern) = union_args.get(index as usize) else {
+            return false;
+        };
+        return unify_pattern_bound(types, *pattern, actual, subst, bound);
+    }
+    match (types.get(member).clone(), types.get(actual).clone()) {
+        (
+            Type::Named {
+                def: member_def,
+                args: member_args,
+            },
+            Type::Named {
+                def: actual_def,
+                args: actual_args,
+            },
+        ) if member_def == actual_def && member_args.len() == actual_args.len() => member_args
+            .iter()
+            .zip(actual_args.iter())
+            .all(|(member, actual)| {
+                unify_member_with_union_args(types, *member, union_args, *actual, subst, bound)
+            }),
+        (
+            Type::App {
+                func: member_func,
+                args: member_args,
+            },
+            Type::App {
+                func: actual_func,
+                args: actual_args,
+            },
+        ) if member_args.len() == actual_args.len() => {
+            unify_pattern_bound(types, member_func, actual_func, subst, bound)
+                && member_args
+                    .iter()
+                    .zip(actual_args.iter())
+                    .all(|(member, actual)| {
+                        unify_member_with_union_args(
+                            types, *member, union_args, *actual, subst, bound,
+                        )
+                    })
+        }
+        (Type::Io(member), Type::Io(actual)) => {
+            unify_member_with_union_args(types, member, union_args, actual, subst, bound)
+        }
+        (
+            Type::Fun {
+                params: member_params,
+                ret: member_ret,
+            },
+            Type::Fun {
+                params: actual_params,
+                ret: actual_ret,
+            },
+        ) if member_params.len() == actual_params.len() => {
+            member_params
+                .iter()
+                .zip(actual_params.iter())
+                .all(|(member, actual)| {
+                    unify_member_with_union_args(types, *member, union_args, *actual, subst, bound)
+                })
+                && unify_member_with_union_args(
+                    types, member_ret, union_args, actual_ret, subst, bound,
+                )
+        }
+        _ => unify_pattern_bound(types, member, actual, subst, bound),
+    }
+}
+
 fn contains_param(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Param(_) => true,
@@ -6408,7 +6656,17 @@ fn unify_pattern_bound(
             return matches!(types.get(actual), Type::Param(other) if other == actual_index);
         }
         if let Some(binding) = subst.get(&index) {
-            return *binding == actual;
+            if *binding == actual {
+                return true;
+            }
+            if is_subtype(types, actual, *binding) {
+                return true;
+            }
+            if is_subtype(types, *binding, actual) {
+                subst.insert(index, actual);
+                return true;
+            }
+            return false;
         }
         subst.insert(index, actual);
         return true;
@@ -6508,6 +6766,19 @@ fn unify_pattern_bound(
             .iter()
             .zip(am.iter())
             .all(|(p, a)| unify_pattern_bound(types, *p, *a, subst, bound)),
+        (Type::Union(members), _) => {
+            for member in members {
+                let mut trial = subst.clone();
+                if unify_pattern_bound(types, member, actual, &mut trial, bound) {
+                    *subst = trial;
+                    return true;
+                }
+            }
+            false
+        }
+        (Type::Named { def, args }, _) if types.union_def(def).is_some() => {
+            unify_union_member(types, def, &args, actual, subst, bound)
+        }
         (Type::Prim(p), Type::Prim(a)) => p == a,
         (Type::Dict(p), Type::Dict(a)) => p == a,
         _ => is_subtype(types, actual, pattern),

@@ -1,0 +1,17 @@
+struct Left[A, B](a: A, b: B)
+struct Right[B](b: B)
+type Mix[A, B] = Left[A, B] | Right[B]
+
+fun rightOf[A, B](m: Mix[A, B]): B = when(m) {
+    is Right(b) -> b
+    is Left(a, b) -> b
+}
+
+fun main(): IO[Null] {
+    var z = rightOf(Right("hi"))
+    var y: Str = rightOf(Right("bye"))
+    var w = rightOf(Left(1, "left"))
+    print(z)
+    print(y)
+    print(w)
+}

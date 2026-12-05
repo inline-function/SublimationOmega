@@ -71,6 +71,10 @@
 - [x] `Any` / `Nothing` 单位元：`Any | T = Any`、`Nothing | T = T`、空联合 = `Nothing`
 - [x] 联合归一化接入类型替换与 `when` 分支返回联合构造
 - [x] 归一化单元测试与嵌套联合 conformance 用例
+- [x] 期望类型驱动泛型推断：返回类型先与期望类型统一
+- [x] 联合成员参数推断：`rightOf(Right("hi"))` 从 `Mix[A,B]` 的 `Right[B]` 成员推出 `B = Str`
+- [x] 未约束类型参数按变构默认：协变/中性 → `Nothing`，逆变 → `Any`，不变 → `E-CANNOT-INFER`
+- [x] builtin 调用的实参也接收期望类型；`toStr` 参数改为 `Any` 避免错误的数值期望
 - [x] 自定义命题直接用 `p<a, ...>` 书写（无声明关键字），作为不透明原子命题，事实由 `axiom` 提供
 - [x] 二元自定义命题中缀写法 `a ∈ b`
 - [x] 尖括号命题分组 `<p>` 与 `: <p>`（无返回类型时返回 `Null` 的后件）
