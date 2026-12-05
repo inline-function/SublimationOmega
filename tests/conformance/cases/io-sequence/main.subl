@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print("a")
     print("b")
 }

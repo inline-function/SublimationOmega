@@ -96,8 +96,10 @@
 - [x] 扩展函数 `fun T.m()` 与 `trait` 声明
 - [x] 泛型函数与约束 `[T: Show]`
 - [x] lambda 与函数类型、`with` / `apply` / `run`
-- [x] 块内 IO 语句序列（`then` / `pure`）
-- [x] `var x <- action` IO bind 与 `do { ... }` 块
+- [x] 普通块的值 = 末尾表达式；无表达式时为 `Null`；不支持提前 `return`
+- [x] 普通块中末尾之前的裸 `IO` 表达式不执行，并警告 `W-UNUSED-IO`
+- [x] `do { ... }` 显式 IO 串行作用域（`then` / `pure`，嵌套分支块继承）
+- [x] `var x <- action` IO bind 显式串行
 - [x] 错误恢复：顶层错误跳到下一个声明，CST 保留 `Error` 节点
 - [x] 语句级恢复：块内坏语句跳到下一个语句，保留同一函数其余语句
 - [x] 含恢复错误的函数跳过降级，避免级联类型错误
@@ -136,20 +138,12 @@
 - [x] 别名依赖拓扑排序，支持前向 / 链式别名引用
 - [x] 别名循环依赖诊断 `E-ALIAS-CYCLE`
 - [x] 别名到联合 / 函数类型的解析
-- [x] kind 系统与高阶类型参数 `F[_]`
-- [x] 类型构造子应用 `F[A]` 与推断
-- [x] 多态函数值显式实例化 `identity[Nat]`
-- [x] 显式 `forall` 类型与 rank-2 多态函数值
-- [x] 高阶 `forall [F[_], A] ...` 与构造子实例化
-- [x] 隐式 forall 实例化（函数值 coercion + 调用点推断）
-- [x] 嵌套函数类型中的 rank-N forall（rank-4 用例）
-- [x] rank-N 函数参数/返回中的 forall 子类型检查与实例化
-- [x] 绑定感知的 forall 统一：可推断 forall 体内出现的外层类型参数
-- [x] 双向 lambda 参数推断：未注解参数从期望类型推断 forall / rank-N 类型
-- [x] impredicative 实例化：forall 类型可作为类型实参
-- [x] 独立泛型 lambda `{ [T] (x: T) => x }` 自动泛化为 `forall`
-- [x] rank-2 参数 + 泛型 lambda 值（无需显式 forall 包装）
-- [x] 负例诊断 `E-LAMBDA-PARAM-TYPE`、`E-CANNOT-INFER` 与 rank-N 类型不匹配
+- [x] 多态函数值显式单态实例化 `identity[Nat]`
+- [x] 双向 lambda 参数推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
+- [x] 独立 rank-1 泛型 lambda `{ [T] (x: T) => x }`
+- [x] 负例诊断 `E-CANNOT-INFER`
+- [x] 源码级移除 HKT/rank-N/impredicative：`E-HKT-UNSUPPORTED` / `E-RANK-N-UNSUPPORTED`
+- [x] 每个文件每类不支持特性只报一次
 - [ ] 联合归一化
 - [x] 变构：由字段/成员推导协变、逆变、不变，`Box[Nat] <: Box[Int]`、`Consumer[Int] <: Consumer[Nat]`
 - [ ] 类型检查与穷尽性（trait 部分）
@@ -205,14 +199,10 @@
 - [x] 歧义诊断 `E-AMBIGUOUS-EXTENSION`
 - [x] 泛型约束字典传递 `[T: Show]`
 - [x] trait 继承（父链成员与父链字典）
-- [x] 高阶类型参数 `F[_]` 与 `F[A]`（类型层，运行时擦除）
-- [x] 泛型 trait 声明 `trait T[F[_]]`
-- [x] 类型构造子约束 `[F[_]: T]` 与构造子字典（按 `F` 分发）
-- [x] `F[A]` 接收者上的 trait 方法分发与字典转发
 - [x] trait 成员级类型参数 `fun map[A, B](...)`
 - [x] 泛型扩展函数 `fun Box[A].map[A, B](...)`
-- [x] 真正的多态 `Functor[F[_]].map`（Nat / Str 元素）
 - [x] 多 witness 与首个匹配
+- [x] HKT 类型构造子与 `trait T[F[_]]` 已从源码层移除（报 `E-HKT-UNSUPPORTED`）
 - [ ] 隐式上转
 - [x] `@root` 信任边界（仅受信 `stdlib` 模块）
 - [ ] 完整 stdlib
@@ -224,6 +214,7 @@
 - [x] 顶层 `axiom` 与全局事实
 - [x] 更多 `@root` 原语：字符串/数学/JSON/IO/时间/随机
 - [x] 真实 `readLine` / `readFile` / `writeFile` 根原语
+- [x] `@root` 原语可按裸名或模块限定名调用（`readLine()` / `stdlib::readLine()`）
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
@@ -257,11 +248,7 @@
 - [x] M6 `withStream` 自动关闭句柄（正常结束、失败、取消均关闭）
 - [x] M6 结构化并发：`race2` / `raceAll`（胜者取消其余）与 `ioFinally` 清理
 - [x] M6 `ioScope` 层级取消：作用域结束时取消所有子动作
-- [x] M7 kind + HKT（类型层）
-- [x] M8 一等多态显式 `forall` / rank-2（显式实例化）
-- [x] M8 类型构造子字典与 `trait T[F[_]]`
-- [x] M8 成员级类型参数与多态 `Functor.map`
-- [x] M8 泛型扩展函数与方法调用
-- [x] M9 嵌套模块与 `.subs` 脚本入口
-- [x] M8 隐式 forall 实例化
-- [x] M8 嵌套 forall / rank-N 函数类型
+- [x] M7 kind + HKT（类型层；源码层已移除，报 `E-HKT-UNSUPPORTED`）
+- [x] M8 一等多态：保留 prenex 泛型与显式单态实例化；`forall` / rank-N 源码层报 `E-RANK-N-UNSUPPORTED`
+- [x] M8 成员级类型参数与泛型扩展函数
+- [x] M9 嵌套模块与 `.subs` 脚本入口（脚本顶层语句按 `do` 串行）

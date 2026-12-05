@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var cert <- stdlib::readFile("../cert.pem")
     var key <- stdlib::readFile("../key.pem")
     var listening <- stdlib::listenTls("localhost", 0, cert, key)

@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var w1 <- stdlib::writeFileResult("a.txt", "alpha")
     var w2 <- stdlib::writeFileResult("b.txt", "beta")
 

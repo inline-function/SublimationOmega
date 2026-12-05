@@ -1,15 +1,15 @@
-fun slowPrint(ms: Nat, msg: Str): IO[Null] {
+fun slowPrint(ms: Nat, msg: Str): IO[Null] = do {
     var tick <- stdlib::ioDelay(ms, msg)
     print(msg)
 }
 
-fun slowResult(ms: Nat, msg: Str): IO[stdlib::Result[Str, Str]] {
+fun slowResult(ms: Nat, msg: Str): IO[stdlib::Result[Str, Str]] = do {
     var tick <- stdlib::ioDelay(ms, msg)
     print(msg)
     stdlib::ioOk(msg)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var p2 <- stdlib::ioCancelAfter(
         10,
         stdlib::par2Plain(

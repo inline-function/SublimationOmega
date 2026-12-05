@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var name <- stdlib::readLine()
     print(stdlib::strConcat("hello ", name))
 

@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(toStr(app::base(1)))
     print(toStr(app::core::value()))
     print(toStr(app::core::deep::inc(4)))

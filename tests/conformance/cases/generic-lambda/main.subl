@@ -1,10 +1,7 @@
 fun identity[T](x: T): T = x
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var id = { [T] (x: T) => x }
     print(id[Str]("omega"))
     print(toStr(id[Nat](7)))
-
-    var rank2 = { [A] (h: forall [U] (U) => U) => h[Nat](1) }
-    print(toStr(rank2[Nat](identity)))
 }

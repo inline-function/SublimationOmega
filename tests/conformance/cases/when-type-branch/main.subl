@@ -6,7 +6,7 @@ fun kind(x: Int): Str = when(x) {
     else -> "nonnat"
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(kind(3))
     print(kind(0 - 1))
 }

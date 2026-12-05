@@ -90,10 +90,13 @@
 
 ## D-013 HKT 与一等多态
 
-- 状态：已锁定（推迟）
+- 状态：已锁定（推迟），后续修订为源码层移除
 - 决定：M7 做 kind 系统 + HKT；M8 做显式 `forall` 与 rank-N。
 - 理由：v1 的 stdlib 不需要；过早引入会与局部见证、refinement 组合爆炸。
 - 后果：v1 的 trait 只做一阶；`traits` 模块不含 Functor/Applicative。
+- 后续修订：HKT 与显式 `forall` / rank-N / impredicative 语法已从源码层移除，
+  解析期分别报 `E-HKT-UNSUPPORTED` / `E-RANK-N-UNSUPPORTED`；
+  保留 prenex 泛型、显式单态实例化 `identity[Nat]` 与 rank-1 泛型 lambda。
 
 ## D-014 证明片段一阶
 
@@ -143,3 +146,14 @@
 - 决定：诊断消息中文，代码与标识符英文。
 - 理由：旧宪法总原则；面向中文使用者。
 - 后果：诊断码稳定（`E-*`、`W-*`），消息可演进。
+
+## D-021 块值与 IO 串行
+
+- 状态：已锁定
+- 决定：普通块的值是最后一条表达式（无表达式为 `Null`），不支持提前 `return`；
+  末尾之前的裸 `IO` 表达式不执行并警告 `W-UNUSED-IO`；
+  `do { ... }` 是唯一的显式 IO 串行作用域，嵌套分支块继承其串行语义；
+  `var x <- action` 始终显式串行。
+- 理由：与“IO 是描述而非执行”一致；避免普通块隐式产生副作用；
+  让 `fun main(): IO[Null] = do { ... }` 成为明确入口。
+- 后果：多步 IO 必须写在 `do { ... }` 或 `<-` 链中；脚本模式的顶层语句自动按 `do` 处理。

@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var au: a::User = a::make()
     var bu: b::User = b::make()
 

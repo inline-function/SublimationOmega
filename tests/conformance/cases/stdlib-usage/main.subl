@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(stdlib::strConcat("sum=", toStr(stdlib::sumTo(4))))
     print(toStr(stdlib::nlistSum(stdlib::nlist3(1, 2, 3))))
     print(toStr(stdlib::absInt(0 - 5)))

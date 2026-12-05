@@ -6,7 +6,7 @@ type Handler = (Nat) => Nat
 
 fun double(n: Nat): Nat = n * 2
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var a: IntBox = Box(3)
     var b: Pair[Nat] = Box(4)
     var h: Handler = double

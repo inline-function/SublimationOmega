@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    var text = readLine()
+    print(text)
+}

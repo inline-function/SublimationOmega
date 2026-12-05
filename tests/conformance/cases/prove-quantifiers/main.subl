@@ -12,7 +12,7 @@ fun allZero()<forall n : Nat. n + 0 = n>: Null {
     axiom True
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(toStr(useNonneg(3)))
     hasWitness()
     allZero()

@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var ok <- stdlib::par2Plain(stdlib::ioPure(1), stdlib::ioPure("x"))
     when(ok) {
         is stdlib::Ok(pair) :> {

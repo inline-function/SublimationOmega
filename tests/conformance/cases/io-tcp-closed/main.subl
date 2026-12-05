@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
         is stdlib::Ok(server) :> {

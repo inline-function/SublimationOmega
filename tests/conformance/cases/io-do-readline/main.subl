@@ -1,0 +1,5 @@
+fun main(): IO[Null] = do {
+    print("input something:")
+    var text <- readLine()
+    print(text)
+}

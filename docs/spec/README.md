@@ -47,7 +47,7 @@
 ### 类型
 
 - 基础类型：`Nat`、`Int`、`Rat`、`Str`、`Bool`、`Null`
-- 名义类型：`struct`、`type`（联合）、泛型参数、HKT（M7）
+- 名义类型：`struct`、`type`（联合）、泛型参数
 - 子类型：
   - `Nat <: Int <: Rat`
   - `S <: T` 当 `S` 在当前作用域结构上满足 trait `T`
@@ -88,7 +88,14 @@
 - `:>` 分支只含证明语句与末尾表达式时参与定义展开，证明语句不影响项
 - 自定义命题支持模块限定名：`m::p<a>` 统一解析为内部点号名 `m.p`
 - 空 lambda `{}` 与无参 lambda 可赋给 `IO[A]`：`() => A <: IO[A]`，由 `IO.pure` 包装
-- `fun main(): IO[Null] = {}` 与块体写法都支持
+- `fun main(): IO[Null] = {}`、块体写法与 `= do { ... }` 都支持
+- 块的值是最后一条表达式；没有表达式时为 `Null`；不支持提前 `return`
+- 普通块中末尾之前的裸 `IO` 表达式不会执行，并产生 `W-UNUSED-IO`
+- `do { ... }` 是显式 IO 串行作用域：其中（含嵌套分支块）末尾之前的 `IO` 表达式按顺序 `then`
+- `var x <- action` 显式绑定并串行，不受普通块规则影响
+- `forall` / `∀` 类型语法、rank-N 与 impredicative 一等多态类型被移除；解析期报 `E-RANK-N-UNSUPPORTED`
+- HKT 类型构造子 `F[_]` / `F[A]` 被移除；解析期报 `E-HKT-UNSUPPORTED`
+- 保留 prenex 泛型、显式单态实例化 `identity[Nat]` 与独立泛型 lambda `{ [T] (x: T) => x }`
 - 自定义命题直接写作 `p<a, ...>`，无需声明；事实由 `axiom` 提供，属于不透明原子命题
 - 二元自定义命题可中缀写作 `a ∈ b`；`<p>` 用于命题分组，`: <p>` 表示返回 `Null` 的后件
 - `Any` 是顶层类型，任意值都能赋给 `Any`，但不提供任何操作
@@ -129,7 +136,10 @@ map  : IO[T].((T) => U) => IO[U]
 ```
 
 - `print`、`readLine`、`readFile`、`writeFile`、`now`、`rand` 都是 `@root`，返回 `IO[...]`
-- `var x <- action` 绑定 IO 结果；`do { ... }` 把块提升为 IO
+- `@root` 宿主原语可按裸名调用（如 `readLine()`），也可写模块限定名（如 `stdlib::readLine()`）
+- `var x <- action` 绑定 IO 结果；`do { ... }` 把块内的 IO 动作按顺序串行
+- 普通块的值为末尾表达式；末尾之前的裸 IO 动作被丢弃并警告 `W-UNUSED-IO`
+- 推荐的入口写法：`fun main(): IO[Null] = do { ... }`
 - IO 是异步 Promise thunk；宿主用 top-level `await` 执行 `main`
 - `readLine` 读取 stdin，`readFile`/`writeFile` 走真实文件系统
 - `readFileResult` / `writeFileResult` 返回 `Result[T, Str]` 错误通道
@@ -164,9 +174,10 @@ map  : IO[T].((T) => U) => IO[U]
 - 限定名 `tool::triple(4)`、`list.size(xs)`、`a::User("x")`
 - 泛型联合 `type Option[T] = Some[T] | None` 与泛型别名 `type Pair[T] = Box[T]`
 - 别名按依赖拓扑展开，可前向引用；循环依赖报 `E-ALIAS-CYCLE`
-- `forall` 函数值按目标类型或调用实参隐式实例化；支持嵌套函数类型中的 rank-N forall 与 forall 体内外层参数推断
+- 显式单态实例化 `identity[Nat]` 与独立泛型 lambda `{ [T] (x: T) => x }` 保留
 - lambda 参数可省略类型，由期望类型双向推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
-- forall 类型可作为类型实参（impredicative）；独立泛型 lambda `{ [T] (x: T) => x }` 自动泛化为 forall
+- 显式 `forall` / `∀` 类型、rank-N 与 impredicative 实例化被拒绝：`E-RANK-N-UNSUPPORTED`
+- HKT 类型构造子 `F[_]` / `F[A]` 被拒绝：`E-HKT-UNSUPPORTED`
 - 析取事实通过分情况证明参与 LP；多不等式可做 Farkas 风格线性组合
 - 目标先做 DNF 归一化；线性矛盾会记录显式 Farkas 乘子证书
 - 整数整除矛盾（如 `2*n = 1`）单独标记为 `integer` 证书

@@ -307,6 +307,8 @@ pub fn parse(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) -> ParseR
         in_block: 0,
         script: false,
         recovered_errors: 0,
+        hkt_reported: false,
+        rankn_reported: false,
     }
     .run()
 }
@@ -325,6 +327,8 @@ pub fn parse_script(file: FileId, tokens: Vec<Token>, diags: Vec<Diagnostic>) ->
         in_block: 0,
         script: true,
         recovered_errors: 0,
+        hkt_reported: false,
+        rankn_reported: false,
     }
     .run()
 }
@@ -344,6 +348,8 @@ struct Parser {
     script: bool,
     /// Number of `Error` recovery nodes created so far.
     recovered_errors: usize,
+    hkt_reported: bool,
+    rankn_reported: bool,
 }
 
 fn declaration_start(kind: &TokenKind) -> bool {
@@ -456,7 +462,10 @@ impl Parser {
                     pre: None,
                     post: None,
                     body: ExprAst {
-                        kind: ExprKindAst::Block(stmts),
+                        kind: ExprKindAst::Do(Box::new(ExprAst {
+                            kind: ExprKindAst::Block(stmts),
+                            span,
+                        })),
                         span,
                     },
                     span,
@@ -981,6 +990,7 @@ impl Parser {
         let token = self.tokens.get(self.pos)?.clone();
 
         if matches!(&token.kind, TokenKind::Forall) {
+            self.report_rankn(token.span);
             self.pos += 1;
             if !self.expect(
                 |kind| matches!(kind, TokenKind::LBracket),
@@ -1137,7 +1147,7 @@ impl Parser {
         let mut params = Vec::new();
         if !self.at(|kind| matches!(kind, TokenKind::RBracket)) {
             loop {
-                let (name, _, _) = self.parse_ident()?;
+                let (name, _, name_span) = self.parse_ident()?;
                 let kind = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
                     self.skip_trivia();
                     let is_wildcard = match self.tokens.get(self.pos).map(|token| &token.kind) {
@@ -1173,6 +1183,9 @@ impl Parser {
                 } else {
                     None
                 };
+                if matches!(kind, Kind::Constructor) {
+                    self.report_hkt(name_span);
+                }
                 params.push(TypeParamAst {
                     name,
                     kind,
@@ -3278,6 +3291,34 @@ impl Parser {
             .unwrap_or_else(|| Span::new(self.file, 0, 0));
         self.diags
             .push(Diagnostic::error(code, message).with_span(span));
+    }
+
+    fn report_hkt(&mut self, span: Span) {
+        if self.hkt_reported {
+            return;
+        }
+        self.hkt_reported = true;
+        self.diags.push(
+            Diagnostic::error(
+                "E-HKT-UNSUPPORTED",
+                "当前语言不支持高阶类型（`F[_]` / `F[A]` 类型构造子）",
+            )
+            .with_span(span),
+        );
+    }
+
+    fn report_rankn(&mut self, span: Span) {
+        if self.rankn_reported {
+            return;
+        }
+        self.rankn_reported = true;
+        self.diags.push(
+            Diagnostic::error(
+                "E-RANK-N-UNSUPPORTED",
+                "当前语言不支持 rank-N / 一等多态函数类型（`forall`）",
+            )
+            .with_span(span),
+        );
     }
 }
 

@@ -1,4 +1,4 @@
-fun readOr(path: Str, fallback: Str): IO[Str] {
+fun readOr(path: Str, fallback: Str): IO[Str] = do {
     var r <- stdlib::readFileResult(path)
     when(r) {
         is stdlib::Ok(s) -> s
@@ -6,7 +6,7 @@ fun readOr(path: Str, fallback: Str): IO[Str] {
     }
 }
 
-fun writeStatus(path: Str): IO[Str] {
+fun writeStatus(path: Str): IO[Str] = do {
     var r <- stdlib::writeFileResult(path, "hello")
     when(r) {
         is stdlib::Ok(v) -> "wrote"
@@ -14,7 +14,7 @@ fun writeStatus(path: Str): IO[Str] {
     }
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var status <- writeStatus("payload.txt")
     print(status)
 

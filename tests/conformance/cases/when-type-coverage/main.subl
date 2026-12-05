@@ -6,7 +6,7 @@ fun all(x: AB): Str = when(x) {
     is AB -> "all"
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(all(A))
     print(all(B))
 }

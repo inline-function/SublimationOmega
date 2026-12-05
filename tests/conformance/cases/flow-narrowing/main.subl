@@ -7,7 +7,7 @@ fun area(s: Shape): Nat = when(s) {
     is Rect(w, h) -> s.width * s.height
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var circle: Shape = Circle(3)
     var rect: Shape = Rect(3, 4)
     print(toStr(area(circle)))

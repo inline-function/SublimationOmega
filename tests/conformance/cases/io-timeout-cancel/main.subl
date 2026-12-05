@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var ok <- stdlib::ioTimeout(100, stdlib::ioPure(7))
     when(ok) {
         is stdlib::Ok(v) -> print(toStr(v))

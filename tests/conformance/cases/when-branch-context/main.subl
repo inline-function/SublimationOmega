@@ -18,7 +18,7 @@ fun guarded(x: Nat): Nat = when(x) {
     else -> 0
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(toStr(branch(1)))
     print(toStr(guarded(2)))
 }

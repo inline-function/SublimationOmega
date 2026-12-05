@@ -39,19 +39,19 @@ M0（管道打通）已完成：`hello.subl → .sir → .mjs → node`。
 M1/M2/M3/M4 进行中：函数参数、`if`、算术、`struct`/`type` 联合、构造子、
 `when`/`is` 穷尽性匹配、`var` 与多语句块、字段访问、扩展函数、
 `trait` 与局部 witness 派发、泛型函数与 `[T: Show]` 字典传递、
-lambda、`with/apply/run`、块内 IO 序列、`axiom`/`∵∴`、前后件与
+lambda、`with/apply/run`、显式 `do { ... }` IO 串行与块末尾表达式语义、`axiom`/`∵∴`、前后件与
 `$` 后件收窄、结构递归停机检查、`.settings` 模块挂载、限定名调用、
 受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
-trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、HKT 类型参数、
-多态函数值实例化、显式 `forall` / rank-2 多态函数值，以及
-`trait T[F[_]]` 类型构造子字典与按 `F` 的字典分发、trait 成员级
-类型参数、泛型扩展函数、真正的多态 `Functor[F[_]].map`，以及
+trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、
+多态函数值显式单态实例化、trait 成员级
+类型参数、泛型扩展函数、以及
 嵌套模块（`tool::deep::f`）、递归 `.settings` mount、模块作用域类型名、
 模块级 axiom、限定构造子模式、`.subs` 脚本模式、顶层与语句级解析错误恢复、
 量词与 Nat 归纳、多变量线性算术、IO bind/do 与真实 readLine/readFile、
 泛型联合类型与泛型类型别名、别名前向依赖、Rat 运行时与有理证明、
 变构（由字段推导协变/逆变/不变）、`when`/`is` 流敏感收窄、
-隐式 forall 实例化、rank-N 嵌套 forall、forall 体内参数推断、双向 lambda 参数推断、独立泛型 lambda、impredicative forall 实例化、析取/多不等式 LP 证明、DNF 目标归一化与 Farkas 证书、多变量整数整除/有界枚举证书、析取分支证书、`@theorem`/完整 `∵`/单独 `∴`、`if[]`/`when[]` 证明语句、定理 alpha 匹配与命题参数、定理后件自由变量实例化、函数调用上下文注入、结构化伴生命题与后件推导、结构体构造上文、策略语句 `#simp`/`#linarith`/`#auto`、模式分支命题与顺序否定、守卫、`is T` 类型分支与运行时测试、`is T` 联合穷尽性、多分支类型覆盖、合取事实拆解、结构体字段解构上下文、伴生命题类型/值实参与类型替换、结构体字段级/泛型字段伴生命题、联合成员伴生命题类型实参实例化、自然定义等式与定义展开、`when`/`Match` 项与容器展开、比较项归约、项级名字解析与 stdlib 容器证明、ADT 结构归纳与符号化容器性质、模式匹配式等式实例化、联合归一化（展平/去重/子类型吸收/Any-Nothing）、期望类型驱动的泛型推断与联合成员实例化、按变构默认未约束参数、守卫分支与 `:>` 证明块的 Match 展开、模块限定自定义命题 `m::p<a>`、空 lambda / 无参 lambda 到 `IO[A]` 的自动包装、命题表达式调用/字段、`Any`/`Nothing` 上下界与子类型感知 `TypeOf`、自定义命题 `p<a,...>`/中缀 `a ∈ b`、尖括号命题分组、`: <p>` 后件、`Any` 顶层类型、穷尽分支联合返回、穷尽性析取注入、`↔` 双向证明、通配模式绑定、模式/绑定作用域诊断、
+泛型函数值隐式单态实例化、双向 lambda 参数推断、独立泛型 lambda、析取/多不等式 LP 证明、DNF 目标归一化与 Farkas 证书、多变量整数整除/有界枚举证书、析取分支证书、`@theorem`/完整 `∵`/单独 `∴`、`if[]`/`when[]` 证明语句、定理 alpha 匹配与命题参数、定理后件自由变量实例化、函数调用上下文注入、结构化伴生命题与后件推导、结构体构造上文、策略语句 `#simp`/`#linarith`/`#auto`、模式分支命题与顺序否定、守卫、`is T` 类型分支与运行时测试、`is T` 联合穷尽性、多分支类型覆盖、合取事实拆解、结构体字段解构上下文、伴生命题类型/值实参与类型替换、结构体字段级/泛型字段伴生命题、联合成员伴生命题类型实参实例化、自然定义等式与定义展开、`when`/`Match` 项与容器展开、比较项归约、项级名字解析与 stdlib 容器证明、ADT 结构归纳与符号化容器性质、模式匹配式等式实例化、联合归一化（展平/去重/子类型吸收/Any-Nothing）、期望类型驱动的泛型推断与联合成员实例化、按变构默认未约束参数、守卫分支与 `:>` 证明块的 Match 展开、模块限定自定义命题 `m::p<a>`、空 lambda / 无参 lambda 到 `IO[A]` 的自动包装、命题表达式调用/字段、`Any`/`Nothing` 上下界与子类型感知 `TypeOf`、自定义命题 `p<a,...>`/中缀 `a ∈ b`、尖括号命题分组、`: <p>` 后件、`Any` 顶层类型、穷尽分支联合返回、穷尽性析取注入、`↔` 双向证明、通配模式绑定、模式/绑定作用域诊断、
+HKT / rank-N / impredicative 源码级拒绝（`E-HKT-UNSUPPORTED` / `E-RANK-N-UNSUPPORTED`）、
 异步 IO、IO Result 错误通道、泛型并发 `par2[A, B]`、列表版 `parAll[A]`、
 并发映射 `parMap[A, B]`、超时与取消 `ioTimeout` / `ioCancelAfter`、
 流式文件 IO（`Stream` / `readChunk` / `writeChunk`）、stdin/网络流句柄、

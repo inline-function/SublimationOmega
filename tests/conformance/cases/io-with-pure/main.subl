@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print("a")
     var x = 1
     print(toStr(x + 1))

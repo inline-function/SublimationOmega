@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var w <- stdlib::writeFileResult("auto.txt", "abcdef")
     var opened <- stdlib::openRead("auto.txt")
     when(opened) {

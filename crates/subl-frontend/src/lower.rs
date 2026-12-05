@@ -953,6 +953,12 @@ pub fn lower(
         }
     }
 
+    let unsupported = diags.iter().any(|diag| {
+        matches!(
+            diag.code.as_str(),
+            "E-HKT-UNSUPPORTED" | "E-RANK-N-UNSUPPORTED"
+        )
+    });
     let mut entry = None;
     {
         let mut lowerer = Lowerer {
@@ -965,6 +971,7 @@ pub fn lower(
             type_names: &type_names,
             global_exts: &global_exts,
             ext_scopes: Vec::new(),
+            do_depth: 0,
             diags: &mut diags,
             str_ty,
             nat_ty,
@@ -985,28 +992,30 @@ pub fn lower(
             module_names: &module_names,
         };
 
-        for fun in &ast.funs {
-            if fun.receiver.is_some() || fun.is_root {
-                continue;
+        if !unsupported {
+            for fun in &ast.funs {
+                if fun.receiver.is_some() || fun.is_root {
+                    continue;
+                }
+                let key = qualified(&fun.module, &fun.name);
+                let Some(sig) = sigs.get(&key).cloned() else {
+                    continue;
+                };
+                if fun.module.is_empty() && fun.name == "main" {
+                    entry = Some(sig.id);
+                }
+                if fun.has_errors {
+                    continue;
+                }
+                lowerer.lower_function(fun, &sig);
             }
-            let key = qualified(&fun.module, &fun.name);
-            let Some(sig) = sigs.get(&key).cloned() else {
-                continue;
-            };
-            if fun.module.is_empty() && fun.name == "main" {
-                entry = Some(sig.id);
-            }
-            if fun.has_errors {
-                continue;
-            }
-            lowerer.lower_function(fun, &sig);
-        }
 
-        for (index, ext) in &pending_exts {
-            if ast.funs[*index].has_errors {
-                continue;
+            for (index, ext) in &pending_exts {
+                if ast.funs[*index].has_errors {
+                    continue;
+                }
+                lowerer.lower_extension(&ast.funs[*index], ext);
             }
-            lowerer.lower_extension(&ast.funs[*index], ext);
         }
     }
 
@@ -1215,6 +1224,7 @@ struct Lowerer<'a> {
     type_names: &'a BTreeMap<String, TypeId>,
     global_exts: &'a [ExtSig],
     ext_scopes: Vec<Vec<ExtSig>>,
+    do_depth: usize,
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
@@ -1262,6 +1272,7 @@ impl<'a> Lowerer<'a> {
             initial
         });
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
+        let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
 
         let regular: Vec<Param> = fun
             .params
@@ -1338,6 +1349,7 @@ impl<'a> Lowerer<'a> {
         self.type_params_map = saved_map;
         self.facts = saved_facts;
         self.current_module = saved_module;
+        self.do_depth = saved_do_depth;
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
@@ -1353,6 +1365,7 @@ impl<'a> Lowerer<'a> {
         );
         let saved_facts = std::mem::replace(&mut self.facts, self.global_facts.to_vec());
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
+        let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
         for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
@@ -1400,6 +1413,7 @@ impl<'a> Lowerer<'a> {
         self.type_params_map = saved_map;
         self.facts = saved_facts;
         self.current_module = saved_module;
+        self.do_depth = saved_do_depth;
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
@@ -1555,7 +1569,9 @@ impl<'a> Lowerer<'a> {
                 returns_receiver,
             } => self.lower_with(receiver, body, *returns_receiver, ast.span),
             ExprKindAst::Do(body) => {
+                self.do_depth += 1;
                 let body = self.expr(body);
+                self.do_depth -= 1;
                 self.ensure_io(body, ast.span)
             }
         }
@@ -1757,7 +1773,24 @@ impl<'a> Lowerer<'a> {
                 return Some(sig.clone());
             }
         }
-        self.sigs.get(name).cloned()
+        if let Some(sig) = self.sigs.get(name) {
+            return Some(sig.clone());
+        }
+        // Host `@root` primitives are callable by their bare declared name,
+        // e.g. `readLine()` in addition to `stdlib::readLine()`.
+        if !name.contains('.') {
+            let mut found = None;
+            for sig in self.sigs.values() {
+                if sig.is_root && sig.root_key == name {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(sig);
+                }
+            }
+            return found.cloned();
+        }
+        None
     }
 
     fn lower_call(
@@ -4268,7 +4301,9 @@ impl<'a> Lowerer<'a> {
         for param in &lowered {
             self.locals.insert(param.name.clone(), param.ty);
         }
+        let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let body_id = self.expr(body);
+        self.do_depth = saved_do_depth;
         let ret = self.type_of(body_id);
         self.locals = saved;
 
@@ -4810,16 +4845,30 @@ impl<'a> Lowerer<'a> {
         };
         let mut io_count = 0usize;
         let mut kept = Vec::new();
+        let sequence_io = self.do_depth > 0;
 
         for id in lowered.into_iter().rev() {
             let ty = self.type_of(id);
             if matches!(self.types.get(ty), Type::Io(_)) {
-                io_count += 1;
-                let rest = self.ensure_io(tail, span);
-                let rest_ty = self.type_of(rest);
-                tail = self
-                    .hir
-                    .add_expr(ExprKind::Then { first: id, rest }, rest_ty, span);
+                if sequence_io {
+                    io_count += 1;
+                    let rest = self.ensure_io(tail, span);
+                    let rest_ty = self.type_of(rest);
+                    tail = self
+                        .hir
+                        .add_expr(ExprKind::Then { first: id, rest }, rest_ty, span);
+                } else {
+                    let stmt_span = self.hir.expr(id).span;
+                    self.diags.push(Diagnostic {
+                        code: "W-UNUSED-IO".to_string(),
+                        severity: subl_ir::Severity::Warning,
+                        message:
+                            "该 `IO` 动作没有连接到块的结果，不会被执行；如需顺序执行请使用 `do { ... }`"
+                                .to_string(),
+                        span: Some(stmt_span),
+                        notes: Vec::new(),
+                    });
+                }
             } else {
                 kept.push(id);
             }

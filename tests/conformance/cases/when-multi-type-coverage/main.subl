@@ -12,7 +12,7 @@ fun pick(flag: Bool): Str {
     }
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(pick(True))
     print(pick(False))
 }

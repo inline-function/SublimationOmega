@@ -19,7 +19,7 @@ fun rightOf[A, B](m: Mix[A, B]): B = when(m) {
     is Left(a, b) -> b
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(get(Right("hi")))
     print(rightOf[Nat, Str](Right("bye")))
 }

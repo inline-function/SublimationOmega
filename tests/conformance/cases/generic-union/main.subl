@@ -14,7 +14,7 @@ fun describe(o: Option[Str]): Str = when(o) {
     None -> "none"
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var a: Option[Nat] = Some(3)
     var b: Option[Nat] = None
     print(toStr(unwrapOr(a, 0)))

@@ -20,8 +20,9 @@ field          = ident ":" type [ "=" expr ] ;
 typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
 
 typeParams     = "[" typeParam { "," typeParam } "]" ;
-typeParam      = ident [ "[" "_" "]" ] [ ":" type ] ;
-                 (* lowercase ident = proposition parameter [p] *)
+typeParam      = ident [ ":" type ] ;
+                 (* lowercase ident = proposition parameter [p]
+                    Type constructors (`F[_]`) are rejected with E-HKT-UNSUPPORTED. *)
 
 traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
 funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ ":" type ] ;
@@ -46,14 +47,16 @@ axiomDecl      = "axiom" prop ;
 
 type           = atomType { "|" atomType } ;
 atomType       = qualifiedIdent [ typeArgs ]         (* List[Nat], IO[Null] *)
-               | "forall" "[" typeParam { "," typeParam } "]" atomType
-                                                     (* forall [T] (T) => T *)
-               | "∀" "[" typeParam { "," typeParam } "]" atomType
                | primType
                | "(" [ typeList ] ")" "=>" type      (* (A, B) => C *)
                | type "." "(" [ typeList ] ")" "=>" type  (* R.(A) => B *)
                | tupleType                            (* (A, B) *)
                | "(" type ")" ;                       (* grouping *)
+
+(* `forall` / `∀` type syntax and HKT applications are not part of the
+   language surface. They are rejected by the parser with
+   E-RANK-N-UNSUPPORTED / E-HKT-UNSUPPORTED. `identity[Nat]` remains a
+   monomorphic explicit instantiation. *)
 typeArgs       = "[" [ typeList ] "]" ;
 typeList       = type { "," type } [ "," ] ;
 tupleType      = "(" type "," { type "," } ")" ;
@@ -72,7 +75,13 @@ expr           = ifExpr
                | proofChain
                | binary ;
 
-doExpr         = "do" block ;
+doExpr         = "do" block ;              (* explicit IO sequencing scope *)
+
+(* Block value is the last expression (or Null when absent). Statements
+   before it are bindings / proof statements / unused values. A bare
+   `IO` expression before the last one is not executed and warns
+   W-UNUSED-IO. Inside `do { ... }` (and nested blocks within it) bare
+   `IO` expressions are sequenced with `then`. *)
 
 ifExpr         = "if" "(" expr ")" expr [ "else" expr ] ;
 whenExpr       = "when" "(" expr ")" "{" { arm [ ";" ] } "}" ;

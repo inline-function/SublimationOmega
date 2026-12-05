@@ -2,7 +2,7 @@ struct Box[T](value: T)
 
 fun unbox[T](b: Box[T]): T = b.value
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var b = Box[Nat](42)
     print(toStr(unbox(b)))
     var c = Box("hi")

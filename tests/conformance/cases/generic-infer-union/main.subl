@@ -7,7 +7,7 @@ fun rightOf[A, B](m: Mix[A, B]): B = when(m) {
     is Left(a, b) -> b
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var z = rightOf(Right("hi"))
     var y: Str = rightOf(Right("bye"))
     var w = rightOf(Left(1, "left"))

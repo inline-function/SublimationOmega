@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     print(toStr(tool::base(2)))
     print(toStr(tool::deep::triple(3)))
     print(tool::deep::describe(2))

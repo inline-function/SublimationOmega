@@ -1,8 +1,10 @@
 fun printList(xs: stdlib::List[Str]): IO[Null] = when(xs) {
     stdlib::Nil -> print("end")
     is stdlib::Cons(h, t) :> {
-        print(h)
-        printList(t)
+        do {
+            print(h)
+            printList(t)
+        }
     }
 }
 
@@ -11,7 +13,7 @@ fun sumList(xs: stdlib::List[Nat]): Nat = when(xs) {
     is stdlib::Cons(h, t) -> h + sumList(t)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var w1 <- stdlib::writeFileResult("a.txt", "alpha")
     var w2 <- stdlib::writeFileResult("b.txt", "beta")
 

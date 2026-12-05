@@ -1,9 +1,9 @@
-fun showPair(p: stdlib::StrPair): IO[Null] {
+fun showPair(p: stdlib::StrPair): IO[Null] = do {
     print(p.first)
     print(p.second)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var w1 <- stdlib::writeFileResult("alpha.txt", "alpha")
     var w2 <- stdlib::writeFileResult("beta.txt", "beta")
 

@@ -7,7 +7,7 @@ type C = Box[Nat]
 type P[T] = Q[T]
 type Q[T] = Box[T]
 
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var a: A = Box(1)
     var p: P[Str] = Box("x")
     print(toStr(a.value))

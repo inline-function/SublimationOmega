@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null] = do {
     var raced <- stdlib::ioScope(stdlib::race2(stdlib::ioDelay(200, "slow"), stdlib::ioDelay(5, "fast")))
     when(raced) {
         is stdlib::Ok(v) -> print(v)
