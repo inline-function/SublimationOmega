@@ -1,0 +1,7 @@
+fun main(): IO[Null] = do {
+    var base = 10
+    fun addBase(x: Nat): Nat = x + base
+    var g = addBase
+    print(toStr(addBase(5)))
+    print(toStr(g(3)))
+}

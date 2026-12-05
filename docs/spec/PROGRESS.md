@@ -125,6 +125,9 @@
 - [x] 受信 `stdlib` 模块的 `@root` 声明与后端注册表
 - [x] 非受信模块 `@root` 拒绝（`E-ROOT-NOT-TRUSTED`）
 - [x] 局部作用域与变量绑定（块级）
+- [x] 块内普通局部函数：捕获外层变量、作为函数值传递、非递归调用
+- [x] 局部直接递归的结构递减检查（构造子字段 / `n - k` / 分支收窄），失败报 `E-NOT-TERMINATING`
+- [ ] 局部函数前件/后件与局部互递归 size-change 检查
 - [x] 基础类型检查：`Nat`/`Str`/`Bool`/`Null`、`if`、算术/比较、函数调用、struct/union
 - [x] 基础子类型：数值放宽 + 联合成员
 - [x] trait 上转与 witness 构造（作用域内扩展 → `__dict`）

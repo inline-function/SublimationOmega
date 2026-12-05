@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
+    print(toStr(fact(5)))
+}

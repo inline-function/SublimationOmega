@@ -90,7 +90,7 @@ arm            = pattern [ "if" expr ] ( "->" expr | ":>" block ) ;
 lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>" ] expr "}" ;
 lambdaParams   = pattern { "," pattern } ;
 block          = "{" { stmt } "}" ;
-stmt           = varExpr | bindVar | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | strategyStmt | expr ;
+stmt           = varExpr | bindVar | funDecl | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | strategyStmt | expr ;
 varExpr        = "var" pattern [ ":" type ] "=" expr ;
 bindVar        = "var" ident [ ":" type ] "<-" expr ;
 theoremDecl    = "@theorem" "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]

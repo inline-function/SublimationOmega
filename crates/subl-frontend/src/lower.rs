@@ -1626,6 +1626,95 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn lower_local_function(&mut self, fun: &FunAst) -> ExprId {
+        if fun.pre.is_some() || fun.post.is_some() {
+            self.diags.push(
+                Diagnostic::error("E-LOCAL-FUN-PROOF-UNSUPPORTED", "局部函数暂不支持前件/后件")
+                    .with_span(fun.span),
+            );
+        }
+
+        let base = self
+            .type_params_map
+            .values()
+            .map(|(index, _)| *index + 1)
+            .max()
+            .unwrap_or(0);
+        let mut local_map = self.type_params_map.clone();
+        let mut bound = Vec::new();
+        for (offset, param) in fun.type_params.iter().enumerate() {
+            let index = base + offset as u32;
+            local_map.insert(param.name.clone(), (index, param.kind));
+            bound.push((index, param.kind));
+        }
+
+        let param_tys: Vec<TypeId> = fun
+            .params
+            .iter()
+            .map(|param| {
+                resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.current_module,
+                    &local_map,
+                    &param.ty,
+                    self.diags,
+                )
+            })
+            .collect();
+        let ret_ty = resolve_type_in(
+            self.types,
+            self.type_names,
+            &self.current_module,
+            &local_map,
+            &fun.ret,
+            self.diags,
+        );
+        let fun_ty = self.types.intern(Type::Fun {
+            params: param_tys,
+            ret: ret_ty,
+        });
+        let binding_ty = if bound.is_empty() {
+            fun_ty
+        } else {
+            self.types.intern(Type::Forall {
+                params: bound,
+                body: fun_ty,
+            })
+        };
+
+        // Make the name visible while lowering the body so direct recursion
+        // resolves to this local binding.
+        self.locals.insert(fun.name.clone(), binding_ty);
+        let value = self.lower_lambda(
+            &fun.type_params,
+            &fun.params,
+            &fun.body,
+            fun.span,
+            Some(fun_ty),
+            Some(ret_ty),
+        );
+        let value_ty = self.type_of(value);
+        self.locals.insert(fun.name.clone(), value_ty);
+
+        self.facts.push(Prop {
+            kind: PropKind::TypeOf {
+                term: Term::Var(fun.name.clone()),
+                ty: value_ty,
+            },
+            span: fun.span,
+        });
+
+        self.hir.add_expr(
+            ExprKind::VarDecl {
+                name: fun.name.clone(),
+                value,
+            },
+            value_ty,
+            fun.span,
+        )
+    }
+
     fn expr(&mut self, ast: &ExprAst) -> ExprId {
         self.expr_expected(ast, None)
     }
@@ -1702,7 +1791,7 @@ impl<'a> Lowerer<'a> {
                 type_params,
                 params,
                 body,
-            } => self.lower_lambda(type_params, params, body, ast.span, expected),
+            } => self.lower_lambda(type_params, params, body, ast.span, expected, None),
             ExprKindAst::With {
                 receiver,
                 body,
@@ -4612,6 +4701,7 @@ impl<'a> Lowerer<'a> {
         body: &ExprAst,
         span: subl_ir::Span,
         expected: Option<TypeId>,
+        declared_ret: Option<TypeId>,
     ) -> ExprId {
         let base = self
             .type_params_map
@@ -4687,7 +4777,12 @@ impl<'a> Lowerer<'a> {
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let body_id = self.expr(body);
         self.do_depth = saved_do_depth;
-        let ret = self.type_of(body_id);
+        let body_ty = self.type_of(body_id);
+        let body_id = match declared_ret {
+            Some(ret) => self.coerce(body_id, body_ty, ret, span),
+            None => body_id,
+        };
+        let ret = declared_ret.unwrap_or(body_ty);
         self.locals = saved;
 
         let fun_ty = self.types.intern(Type::Fun {
@@ -4857,10 +4952,8 @@ impl<'a> Lowerer<'a> {
                 }
                 StmtAst::Fun(fun) => {
                     if fun.receiver.is_none() {
-                        self.diags.push(
-                            Diagnostic::error("E-LOCAL-FUN-UNSUPPORTED", "块内只支持扩展函数声明")
-                                .with_span(fun.span),
-                        );
+                        let decl = self.lower_local_function(fun);
+                        lowered.push(decl);
                     } else {
                         let ext = self.register_extension(fun);
                         if let Some(scope) = self.ext_scopes.last_mut() {

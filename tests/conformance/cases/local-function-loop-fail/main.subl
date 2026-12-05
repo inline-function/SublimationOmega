@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    fun loop(n: Nat): Nat = loop(n)
+    print(toStr(loop(1)))
+}

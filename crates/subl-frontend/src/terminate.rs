@@ -51,9 +51,7 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
         }
 
         let index = scc[0];
-        if adj[index].contains(&index) {
-            checker.analyze(defs[index]);
-        }
+        checker.analyze(defs[index]);
     }
 }
 
@@ -61,6 +59,12 @@ struct Checker<'a> {
     hir: &'a Hir,
     types: &'a TypeTable,
     diags: &'a mut Vec<Diagnostic>,
+}
+
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Def(DefId),
+    Local(&'a str),
 }
 
 impl<'a> Checker<'a> {
@@ -71,21 +75,26 @@ impl<'a> Checker<'a> {
             .take_while(|param| !matches!(self.types.get(param.ty), Type::Dict(_)))
             .count();
         let mut smaller: Vec<BTreeSet<Term>> = vec![BTreeSet::new(); param_count];
-        self.walk(fun.body, &mut smaller, fun.id, &fun.params[..param_count]);
+        self.walk(
+            fun.body,
+            &mut smaller,
+            Target::Def(fun.id),
+            &fun.params[..param_count],
+        );
     }
 
     fn walk(
         &mut self,
         id: ExprId,
         smaller: &mut [BTreeSet<Term>],
-        current: DefId,
+        target: Target<'_>,
         params: &[subl_ir::Param],
     ) {
         let kind = self.hir.expr(id).kind.clone();
         match kind {
             ExprKind::Call { callee, args } => {
-                if let Callee::Def(def) = callee {
-                    if def == current && !has_decreasing_arg(&args, smaller, self.hir) {
+                if let (Target::Def(current), Callee::Def(def)) = (target, &callee) {
+                    if *def == current && !has_decreasing_arg(&args, smaller, self.hir) {
                         self.diags.push(
                             Diagnostic::error(
                                 "E-NOT-TERMINATING",
@@ -96,7 +105,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 for arg in args {
-                    self.walk(arg, smaller, current, params);
+                    self.walk(arg, smaller, target, params);
                 }
             }
             ExprKind::MethodCall {
@@ -105,8 +114,10 @@ impl<'a> Checker<'a> {
                 resolution,
                 ..
             } => {
-                if let MethodResolution::Extension(def) = resolution {
-                    if def == current {
+                if let (Target::Def(current), MethodResolution::Extension(def)) =
+                    (target, &resolution)
+                {
+                    if *def == current {
                         let mut actuals = vec![receiver];
                         actuals.extend(args.iter().copied());
                         if !has_decreasing_arg(&actuals, smaller, self.hir) {
@@ -120,15 +131,28 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                self.walk(receiver, smaller, current, params);
+                self.walk(receiver, smaller, target, params);
                 for arg in args {
-                    self.walk(arg, smaller, current, params);
+                    self.walk(arg, smaller, target, params);
                 }
             }
             ExprKind::Apply { func, args } => {
-                self.walk(func, smaller, current, params);
+                if let Target::Local(name) = target {
+                    if let ExprKind::Var(callee) = &self.hir.expr(func).kind {
+                        if callee == name && !has_decreasing_arg(&args, smaller, self.hir) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-NOT-TERMINATING",
+                                    "局部递归调用没有在结构上递减的实参",
+                                )
+                                .with_span(self.hir.expr(id).span),
+                            );
+                        }
+                    }
+                }
+                self.walk(func, smaller, target, params);
                 for arg in args {
-                    self.walk(arg, smaller, current, params);
+                    self.walk(arg, smaller, target, params);
                 }
             }
             ExprKind::If {
@@ -136,26 +160,26 @@ impl<'a> Checker<'a> {
                 then_branch,
                 else_branch,
             } => {
-                self.walk(cond, smaller, current, params);
+                self.walk(cond, smaller, target, params);
                 let mut then_smaller = smaller.to_vec();
                 augment_condition(cond, true, &mut then_smaller, params, self.hir, self.types);
-                self.walk(then_branch, &mut then_smaller, current, params);
+                self.walk(then_branch, &mut then_smaller, target, params);
 
                 if let Some(branch) = else_branch {
                     let mut else_smaller = smaller.to_vec();
                     augment_condition(cond, false, &mut else_smaller, params, self.hir, self.types);
-                    self.walk(branch, &mut else_smaller, current, params);
+                    self.walk(branch, &mut else_smaller, target, params);
                 }
             }
             ExprKind::When { scrutinee, arms } => {
-                self.walk(scrutinee, smaller, current, params);
+                self.walk(scrutinee, smaller, target, params);
                 for arm in arms {
                     let mut arm_smaller = smaller.to_vec();
                     augment_pattern(scrutinee, &arm.pattern, &mut arm_smaller, params, self.hir);
                     if let Some(guard) = arm.guard {
-                        self.walk(guard, &mut arm_smaller, current, params);
+                        self.walk(guard, &mut arm_smaller, target, params);
                     }
-                    self.walk(arm.body, &mut arm_smaller, current, params);
+                    self.walk(arm.body, &mut arm_smaller, target, params);
                 }
             }
             ExprKind::Block { stmts, value } => {
@@ -165,7 +189,7 @@ impl<'a> Checker<'a> {
                         _ => None,
                     };
                     if let Some((name, value)) = var {
-                        self.walk(value, smaller, current, params);
+                        self.walk(value, smaller, target, params);
                         if let Some(term) = hir_term(self.hir, self.hir.expr(value)) {
                             for set in smaller.iter_mut() {
                                 if set.contains(&term) {
@@ -173,12 +197,25 @@ impl<'a> Checker<'a> {
                                 }
                             }
                         }
+                        let local = match &self.hir.expr(value).kind {
+                            ExprKind::Lambda { params, body } => Some((params.clone(), *body)),
+                            _ => None,
+                        };
+                        if let Some((local_params, local_body)) = local {
+                            let mut local_smaller = vec![BTreeSet::new(); local_params.len()];
+                            self.walk(
+                                local_body,
+                                &mut local_smaller,
+                                Target::Local(&name),
+                                &local_params,
+                            );
+                        }
                     } else {
-                        self.walk(*stmt, smaller, current, params);
+                        self.walk(*stmt, smaller, target, params);
                     }
                 }
                 if let Some(value) = value {
-                    self.walk(value, smaller, current, params);
+                    self.walk(value, smaller, target, params);
                 }
             }
             ExprKind::ProofIf {
@@ -186,14 +223,14 @@ impl<'a> Checker<'a> {
                 else_branch,
                 ..
             } => {
-                self.walk(then_branch, smaller, current, params);
+                self.walk(then_branch, smaller, target, params);
                 if let Some(branch) = else_branch {
-                    self.walk(branch, smaller, current, params);
+                    self.walk(branch, smaller, target, params);
                 }
             }
             ExprKind::ProofWhen { arms, .. } => {
                 for (_, body) in arms {
-                    self.walk(body, smaller, current, params);
+                    self.walk(body, smaller, target, params);
                 }
             }
             ExprKind::With {
@@ -201,7 +238,7 @@ impl<'a> Checker<'a> {
                 body,
                 returns_receiver: _,
             } => {
-                self.walk(receiver, smaller, current, params);
+                self.walk(receiver, smaller, target, params);
                 let mut body_smaller = smaller.to_vec();
                 if let Some(term) = hir_term(self.hir, self.hir.expr(receiver)) {
                     for set in body_smaller.iter_mut() {
@@ -210,40 +247,40 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                self.walk(body, &mut body_smaller, current, params);
+                self.walk(body, &mut body_smaller, target, params);
             }
             ExprKind::Lambda { body, .. } => {
-                self.walk(body, smaller, current, params);
+                self.walk(body, smaller, target, params);
             }
             ExprKind::BinOp { lhs, rhs, .. } => {
-                self.walk(lhs, smaller, current, params);
-                self.walk(rhs, smaller, current, params);
+                self.walk(lhs, smaller, target, params);
+                self.walk(rhs, smaller, target, params);
             }
             ExprKind::Struct { args, .. } => {
                 for arg in args {
-                    self.walk(arg, smaller, current, params);
+                    self.walk(arg, smaller, target, params);
                 }
             }
             ExprKind::Field { receiver, .. } => {
-                self.walk(receiver, smaller, current, params);
+                self.walk(receiver, smaller, target, params);
             }
             ExprKind::Then { first, rest } => {
-                self.walk(first, smaller, current, params);
-                self.walk(rest, smaller, current, params);
+                self.walk(first, smaller, target, params);
+                self.walk(rest, smaller, target, params);
             }
             ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
-                self.walk(value, smaller, current, params);
+                self.walk(value, smaller, target, params);
             }
             ExprKind::Bind { action, rest, .. } => {
-                self.walk(action, smaller, current, params);
-                self.walk(rest, smaller, current, params);
+                self.walk(action, smaller, target, params);
+                self.walk(rest, smaller, target, params);
             }
             ExprKind::Inst { value } => {
-                self.walk(value, smaller, current, params);
+                self.walk(value, smaller, target, params);
             }
             ExprKind::DictCall { args, .. } => {
                 for arg in args {
-                    self.walk(arg, smaller, current, params);
+                    self.walk(arg, smaller, target, params);
                 }
             }
             ExprKind::DictLit { .. }

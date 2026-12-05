@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    fun checked(n: Nat)<n > 0>: Nat = n
+    print(toStr(checked(1)))
+}

@@ -1,0 +1,7 @@
+fun main(): IO[Null] = do {
+    fun total(xs: stdlib::List[Nat]): Nat = when(xs) {
+        stdlib::Nil -> 0
+        is stdlib::Cons(h, t) -> h + total(t)
+    }
+    print(toStr(total(stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil)))))
+}
