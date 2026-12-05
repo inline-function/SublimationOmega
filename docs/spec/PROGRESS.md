@@ -219,6 +219,7 @@
 - [x] 目标中 `if` 条件真假分情况
 - [x] 线性算术把函数应用/字段/未归约项视为不透明原子
 - [x] 无 axiom 证明 `filter` 长度上界、`map` 长度不变、`append` 长度相加、`reverse` 累加器长度引理
+- [x] 符号多参数 ADT 定义展开（`nlistSum(nlist3(a, b, c))`）与展开事实裁剪
 
 ## M4 trait / 见证 / 变构
 

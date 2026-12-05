@@ -1954,7 +1954,18 @@ fn prove_rel(
         for fact in &expanded {
             if equation_head(fact).is_some() {
                 instances.extend(equation_instances(fact, &current));
-            } else {
+            } else if matches!(
+                &fact.kind,
+                PropKind::Forall { body, .. }
+                    if matches!(
+                        &body.kind,
+                        PropKind::Implies(premise, _)
+                            if matches!(
+                                premise.kind,
+                                PropKind::TypeOf { .. } | PropKind::Companion { .. }
+                            )
+                    )
+            ) {
                 instances.extend(instantiate_quantified_facts(
                     std::slice::from_ref(fact),
                     &current,
