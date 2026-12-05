@@ -1,0 +1,8 @@
+fun pin(n: Nat)<n > 0>: Nat = n
+
+fun make(): (Nat) => Nat = pin
+
+fun main(): IO[Null] = do {
+    var g = make()
+    print(toStr(g(0)))
+}

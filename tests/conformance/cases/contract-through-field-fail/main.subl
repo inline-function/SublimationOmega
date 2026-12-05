@@ -1,0 +1,9 @@
+fun pin(n: Nat)<n > 0>: Nat = n
+
+struct Holder(f: (Nat) => Nat)
+
+fun main(): IO[Null] = do {
+    var h = Holder(pin)
+    var g = h.f
+    print(toStr(g(0)))
+}

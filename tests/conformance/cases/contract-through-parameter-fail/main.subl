@@ -1,0 +1,7 @@
+fun pin(n: Nat)<n > 0>: Nat = n
+
+fun applyFn(f: (Nat) => Nat, k: Nat): Nat = f(k)
+
+fun main(): IO[Null] = do {
+    print(toStr(applyFn(pin, 0)))
+}

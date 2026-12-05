@@ -95,6 +95,7 @@ use crate::parser::{
 };
 use crate::prove::{
     farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with, subst_self,
+    subst_term_with,
 };
 
 #[derive(Clone)]
@@ -111,6 +112,7 @@ struct FunSig {
     dict_params: Vec<DictParamInfo>,
     pre: Vec<Prop>,
     post: Vec<Prop>,
+    param_summary: ParamSummary,
 }
 
 #[derive(Clone)]
@@ -164,6 +166,13 @@ struct ExtSig {
     param_names: Vec<String>,
     pre: Vec<Prop>,
     post: Vec<Prop>,
+}
+
+#[derive(Clone, Default)]
+struct ParamSummary {
+    calls: BTreeMap<String, Vec<Vec<Term>>>,
+    returns_param: Option<String>,
+    returns_param_call: Option<String>,
 }
 
 #[derive(Clone)]
@@ -985,6 +994,7 @@ pub fn lower(
                     dict_params,
                     pre,
                     post,
+                    param_summary: summarize_params(&fun.body, &fun.params),
                 },
             );
         }
@@ -1124,6 +1134,10 @@ pub fn lower(
             global_exts: &global_exts,
             ext_scopes: Vec::new(),
             local_contracts: Vec::new(),
+            local_field_contracts: Vec::new(),
+            expr_contracts: BTreeMap::new(),
+            expr_field_contracts: BTreeMap::new(),
+            fun_return_contracts: BTreeMap::new(),
             do_depth: 0,
             checked_witnesses: BTreeSet::new(),
             diags: &mut diags,
@@ -1388,6 +1402,10 @@ struct Lowerer<'a> {
     global_exts: &'a [ExtSig],
     ext_scopes: Vec<Vec<ExtSig>>,
     local_contracts: Vec<BTreeMap<String, LocalContract>>,
+    local_field_contracts: Vec<BTreeMap<String, BTreeMap<String, LocalContract>>>,
+    expr_contracts: BTreeMap<ExprId, LocalContract>,
+    expr_field_contracts: BTreeMap<ExprId, BTreeMap<String, LocalContract>>,
+    fun_return_contracts: BTreeMap<DefId, LocalContract>,
     do_depth: usize,
     checked_witnesses: BTreeSet<(DefId, DefId, TypeId, Vec<TypeId>)>,
     diags: &'a mut Vec<Diagnostic>,
@@ -1439,6 +1457,7 @@ impl<'a> Lowerer<'a> {
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
+        let saved_field_contracts = std::mem::take(&mut self.local_field_contracts);
 
         let regular: Vec<Param> = fun
             .params
@@ -1477,6 +1496,9 @@ impl<'a> Lowerer<'a> {
         let body = self.expr_expected(&fun.body, Some(sig.ret));
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
+        if let Some(contract) = self.expr_contract(body) {
+            self.fun_return_contracts.insert(sig.id, contract);
+        }
 
         let pre_ids: Vec<PropId> = sig
             .pre
@@ -1518,6 +1540,7 @@ impl<'a> Lowerer<'a> {
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
+        self.local_field_contracts = saved_field_contracts;
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
@@ -1555,6 +1578,7 @@ impl<'a> Lowerer<'a> {
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
+        let saved_field_contracts = std::mem::take(&mut self.local_field_contracts);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
         for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
@@ -1619,6 +1643,7 @@ impl<'a> Lowerer<'a> {
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
+        self.local_field_contracts = saved_field_contracts;
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
@@ -1965,7 +1990,11 @@ impl<'a> Lowerer<'a> {
 
     fn lower_var_expr(&mut self, name: &str, span: subl_ir::Span) -> ExprId {
         if let Some(ty) = self.locals.get(name).copied() {
-            return self.hir.add_expr(ExprKind::Var(name.to_string()), ty, span);
+            let expr = self.hir.add_expr(ExprKind::Var(name.to_string()), ty, span);
+            if let Some(contract) = self.local_contract(name) {
+                self.expr_contracts.insert(expr, contract);
+            }
+            return expr;
         }
 
         if let Some(sig) = self.resolve_sig(name) {
@@ -2000,7 +2029,7 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 self.types.intern(Type::Forall { params, body })
             };
-            return self.hir.add_expr(
+            let expr = self.hir.add_expr(
                 ExprKind::FunRef {
                     def: sig.id,
                     type_args: Vec::new(),
@@ -2008,6 +2037,10 @@ impl<'a> Lowerer<'a> {
                 ty,
                 span,
             );
+            if let Some(contract) = self.value_contract(name) {
+                self.expr_contracts.insert(expr, contract);
+            }
+            return expr;
         }
 
         if let Some(info) = self.resolve_struct(name) {
@@ -2104,14 +2137,18 @@ impl<'a> Lowerer<'a> {
         }
         let ty = self.types.intern(Type::Fun { params, ret });
 
-        self.hir.add_expr(
+        let expr = self.hir.add_expr(
             ExprKind::FunRef {
                 def: sig.id,
                 type_args: resolved,
             },
             ty,
             span,
-        )
+        );
+        if let Some(contract) = self.value_contract(callee) {
+            self.expr_contracts.insert(expr, contract);
+        }
+        expr
     }
 
     fn lower_root_value(
@@ -2375,12 +2412,115 @@ impl<'a> Lowerer<'a> {
                 if type_args.is_empty() {
                     self.default_missing_type_params(&sig, &mut subst, span);
                 }
+
+                let arg_terms: Vec<Option<Term>> =
+                    args.iter().map(|arg| self.resolve_term(arg)).collect();
+                let mut return_contract: Option<LocalContract> = None;
+                let mut param_posts: Vec<(LocalContract, BTreeMap<String, Term>)> = Vec::new();
+                for (index, arg_id) in arg_ids.iter().copied().enumerate() {
+                    let contract = self.expr_contract(arg_id).or_else(|| {
+                        args.get(index).and_then(|arg| {
+                            if let ExprKindAst::Var(name) = &arg.kind {
+                                self.value_contract(name)
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                    let Some(contract) = contract else {
+                        continue;
+                    };
+                    let Some(param_name) = sig.param_names.get(index) else {
+                        continue;
+                    };
+                    if let Some(calls) = sig.param_summary.calls.get(param_name) {
+                        for call_args in calls {
+                            let mut map: BTreeMap<String, Term> = BTreeMap::new();
+                            let mut complete = true;
+                            for (name, term) in sig.param_names.iter().zip(arg_terms.iter()) {
+                                match term {
+                                    Some(term) => {
+                                        map.insert(name.clone(), term.clone());
+                                    }
+                                    None => {
+                                        complete = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !complete {
+                                continue;
+                            }
+                            let substituted: Vec<Term> = call_args
+                                .iter()
+                                .map(|term| subst_term_with(term, &map))
+                                .collect();
+                            let call_map: BTreeMap<String, Term> = contract
+                                .param_names
+                                .iter()
+                                .zip(substituted.iter())
+                                .map(|(name, term)| (name.clone(), term.clone()))
+                                .collect();
+                            for pre in &contract.pre {
+                                let goal = subst_prop_with(pre, &call_map);
+                                if !verify_goal(
+                                    self.types,
+                                    self.certificates,
+                                    &self.facts,
+                                    &goal,
+                                    None,
+                                    self.nat_ty,
+                                ) {
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E-CANNOT-PROVE",
+                                            format!("无法证明函数参数 `{param_name}` 的前件"),
+                                        )
+                                        .with_span(span),
+                                    );
+                                }
+                            }
+                            if sig.param_summary.returns_param_call.as_deref() == Some(param_name)
+                                && param_posts.is_empty()
+                            {
+                                param_posts.push((contract.clone(), call_map));
+                            }
+                        }
+                    }
+                    if sig.param_summary.returns_param.as_deref() == Some(param_name) {
+                        return_contract = Some(contract.clone());
+                    }
+                }
+
                 let params: Vec<TypeId> = sig
                     .params
                     .iter()
                     .map(|ty| self.substitute(*ty, &subst))
                     .collect();
-                let ret = self.substitute(sig.ret, &subst);
+                let mut ret = self.substitute(sig.ret, &subst);
+                for (contract, call_map) in &param_posts {
+                    ret = self.refine_return(ret, &contract.post);
+                    let companion = Prop {
+                        kind: PropKind::Companion {
+                            name: format!("{}::{}", callee, "parameter"),
+                            type_args: Vec::new(),
+                            args: contract
+                                .param_names
+                                .iter()
+                                .filter_map(|name| call_map.get(name).cloned())
+                                .collect(),
+                        },
+                        span,
+                    };
+                    self.facts.push(companion.clone());
+                    for post in &contract.post {
+                        let post = subst_prop_with(post, call_map);
+                        self.facts.push(Prop {
+                            kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                            span,
+                        });
+                    }
+                }
                 self.coerce_args(&mut arg_ids, &params, span);
 
                 let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
@@ -2445,7 +2585,7 @@ impl<'a> Lowerer<'a> {
 
                 arg_ids.extend(dict_arg_ids);
 
-                return self.hir.add_expr(
+                let call = self.hir.add_expr(
                     ExprKind::Call {
                         callee: Callee::Def(sig.id),
                         args: arg_ids,
@@ -2453,6 +2593,12 @@ impl<'a> Lowerer<'a> {
                     ret,
                     span,
                 );
+                if let Some(contract) = return_contract {
+                    self.expr_contracts.insert(call, contract);
+                } else if let Some(contract) = self.fun_return_contracts.get(&sig.id).cloned() {
+                    self.expr_contracts.insert(call, contract);
+                }
+                return call;
             }
         }
 
@@ -2561,6 +2707,13 @@ impl<'a> Lowerer<'a> {
                 }
             }
 
+            let mut field_contracts: BTreeMap<String, LocalContract> = BTreeMap::new();
+            for (field, arg_id) in info.fields.iter().zip(arg_ids.iter()) {
+                if let Some(contract) = self.expr_contract(*arg_id) {
+                    field_contracts.insert(field.name.clone(), contract);
+                }
+            }
+
             let result = self.hir.add_expr(
                 ExprKind::Struct {
                     def: info.def,
@@ -2569,6 +2722,9 @@ impl<'a> Lowerer<'a> {
                 ty,
                 span,
             );
+            if !field_contracts.is_empty() {
+                self.expr_field_contracts.insert(result, field_contracts);
+            }
             self.facts.push(companion.clone());
             for pre in &info.pre {
                 let pre = self.substitute_prop_types(pre, &subst);
@@ -2803,6 +2959,27 @@ impl<'a> Lowerer<'a> {
         None
     }
 
+    fn expr_contract(&self, id: ExprId) -> Option<LocalContract> {
+        self.expr_contracts.get(&id).cloned()
+    }
+
+    fn copy_contract(&mut self, from: ExprId, to: ExprId) {
+        if let Some(contract) = self.expr_contracts.get(&from).cloned() {
+            self.expr_contracts.insert(to, contract);
+        }
+    }
+
+    fn local_field_contract(&self, name: &str, field: &str) -> Option<LocalContract> {
+        for scope in self.local_field_contracts.iter().rev() {
+            if let Some(fields) = scope.get(name) {
+                if let Some(contract) = fields.get(field) {
+                    return Some(contract.clone());
+                }
+            }
+        }
+        None
+    }
+
     /// Contract attached to a function value referenced by `name`, used when
     /// aliasing a function into a local variable.
     fn value_contract(&mut self, name: &str) -> Option<LocalContract> {
@@ -2967,9 +3144,11 @@ impl<'a> Lowerer<'a> {
                 self.instantiate_forall_expected(&bound, body, expected, subst)
             {
                 let value = arg_ids[index];
-                arg_ids[index] = self
+                let expr = self
                     .hir
                     .add_expr(ExprKind::Inst { value }, instantiated, span);
+                self.copy_contract(value, expr);
+                arg_ids[index] = expr;
                 unify_pattern(self.types, *param_ty, instantiated, subst);
             }
         }
@@ -4419,7 +4598,7 @@ impl<'a> Lowerer<'a> {
                     .map(|(index, ty)| (index as u32, *ty))
                     .collect();
                 let field_ty = self.substitute(field.ty, &subst);
-                return self.hir.add_expr(
+                let expr = self.hir.add_expr(
                     ExprKind::Field {
                         receiver: receiver_id,
                         name: name.to_string(),
@@ -4427,6 +4606,19 @@ impl<'a> Lowerer<'a> {
                     field_ty,
                     span,
                 );
+                let contract = match receiver.kind {
+                    ExprKindAst::Var(ref variable) => self.local_field_contract(variable, name),
+                    _ => None,
+                }
+                .or_else(|| {
+                    self.expr_field_contracts
+                        .get(&receiver_id)
+                        .and_then(|fields| fields.get(name).cloned())
+                });
+                if let Some(contract) = contract {
+                    self.expr_contracts.insert(expr, contract);
+                }
+                return expr;
             }
         }
 
@@ -5177,9 +5369,11 @@ impl<'a> Lowerer<'a> {
         if let Type::Forall { params, body } = self.types.get(actual).clone() {
             if !matches!(self.types.get(expected), Type::Forall { .. }) {
                 if let Some(instantiated) = self.instantiate_forall(params, body, expected) {
-                    return self
+                    let expr = self
                         .hir
                         .add_expr(ExprKind::Inst { value }, instantiated, span);
+                    self.copy_contract(value, expr);
+                    return expr;
                 }
             }
         }
@@ -5323,11 +5517,21 @@ impl<'a> Lowerer<'a> {
 
         if decl.name != "_" {
             self.locals.insert(decl.name.clone(), ty);
-            if let ExprKindAst::Var(source) = &decl.value.kind {
-                if let Some(contract) = self.value_contract(source) {
-                    if let Some(scope) = self.local_contracts.last_mut() {
-                        scope.insert(decl.name.clone(), contract);
-                    }
+            let contract = self.expr_contract(value).or_else(|| {
+                if let ExprKindAst::Var(source) = &decl.value.kind {
+                    self.value_contract(source)
+                } else {
+                    None
+                }
+            });
+            if let Some(contract) = contract {
+                if let Some(scope) = self.local_contracts.last_mut() {
+                    scope.insert(decl.name.clone(), contract);
+                }
+            }
+            if let Some(fields) = self.expr_field_contracts.get(&value).cloned() {
+                if let Some(scope) = self.local_field_contracts.last_mut() {
+                    scope.insert(decl.name.clone(), fields);
                 }
             }
         }
@@ -5624,6 +5828,7 @@ impl<'a> Lowerer<'a> {
         let saved_facts = self.facts.clone();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
+        self.local_field_contracts.push(BTreeMap::new());
 
         // Local functions are hoisted so siblings can be mutually recursive.
         // A `<-` binding starts a nested rest block; functions after it are
@@ -6085,6 +6290,7 @@ impl<'a> Lowerer<'a> {
 
         self.ext_scopes.pop();
         self.local_contracts.pop();
+        self.local_field_contracts.pop();
         self.last_facts = self.facts.clone();
         self.locals = saved;
         self.facts = saved_facts;
@@ -6908,6 +7114,91 @@ fn term_of_proof_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<T
         }
     }
     Some(value.unwrap_or(Term::Null))
+}
+
+fn summarize_params(body: &ExprAst, params: &[ParamAst]) -> ParamSummary {
+    let names: BTreeSet<String> = params.iter().map(|param| param.name.clone()).collect();
+    let mut summary = ParamSummary::default();
+    match &body.kind {
+        ExprKindAst::Var(name) if names.contains(name) => {
+            summary.returns_param = Some(name.clone());
+        }
+        ExprKindAst::Call { callee, .. } if names.contains(callee) => {
+            summary.returns_param_call = Some(callee.clone());
+        }
+        _ => {}
+    }
+    collect_param_calls(body, &names, &mut summary.calls);
+    summary
+}
+
+fn collect_param_calls(
+    expr: &ExprAst,
+    names: &BTreeSet<String>,
+    out: &mut BTreeMap<String, Vec<Vec<Term>>>,
+) {
+    match &expr.kind {
+        ExprKindAst::Call { callee, args, .. } => {
+            if names.contains(callee) {
+                if let Some(terms) = args
+                    .iter()
+                    .map(|arg| term_of_ast_with(arg, None))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    out.entry(callee.clone()).or_default().push(terms);
+                }
+            }
+            for arg in args {
+                collect_param_calls(arg, names, out);
+            }
+        }
+        ExprKindAst::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_param_calls(cond, names, out);
+            collect_param_calls(then_branch, names, out);
+            if let Some(branch) = else_branch {
+                collect_param_calls(branch, names, out);
+            }
+        }
+        ExprKindAst::BinOp { lhs, rhs, .. } => {
+            collect_param_calls(lhs, names, out);
+            collect_param_calls(rhs, names, out);
+        }
+        ExprKindAst::Block(stmts) => {
+            for stmt in stmts {
+                match stmt {
+                    StmtAst::Expr(expr) => collect_param_calls(expr, names, out),
+                    StmtAst::Var(decl) => collect_param_calls(&decl.value, names, out),
+                    _ => {}
+                }
+            }
+        }
+        ExprKindAst::When { scrutinee, arms } => {
+            collect_param_calls(scrutinee, names, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_param_calls(guard, names, out);
+                }
+                collect_param_calls(&arm.body, names, out);
+            }
+        }
+        ExprKindAst::Field { receiver, .. } => collect_param_calls(receiver, names, out),
+        ExprKindAst::MethodCall { receiver, args, .. } => {
+            collect_param_calls(receiver, names, out);
+            for arg in args {
+                collect_param_calls(arg, names, out);
+            }
+        }
+        ExprKindAst::With { receiver, body, .. } => {
+            collect_param_calls(receiver, names, out);
+            collect_param_calls(body, names, out);
+        }
+        ExprKindAst::Do(body) => collect_param_calls(body, names, out),
+        _ => {}
+    }
 }
 
 fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {

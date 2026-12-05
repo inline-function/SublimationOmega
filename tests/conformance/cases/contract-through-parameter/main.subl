@@ -1,0 +1,14 @@
+fun pin(n: Nat)<n > 0>: Nat<n ∈ tagged> {
+    axiom n ∈ tagged
+    n
+}
+
+fun applyFn(f: (Nat) => Nat, k: Nat): Nat = f(k)
+
+fun main(): IO[Null] = do {
+    var k = 5
+    axiom k > 0
+    var v = applyFn(pin, k)
+    ∴ k ∈ tagged
+    print(toStr(v))
+}

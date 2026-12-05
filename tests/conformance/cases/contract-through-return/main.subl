@@ -1,0 +1,14 @@
+fun pin(n: Nat)<n > 0>: Nat<n ∈ tagged> {
+    axiom n ∈ tagged
+    n
+}
+
+fun make(): (Nat) => Nat = pin
+
+fun main(): IO[Null] = do {
+    var g = make()
+    var k = 3
+    var v = g(k)
+    ∴ k ∈ tagged
+    print(toStr(v))
+}
