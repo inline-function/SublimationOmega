@@ -235,6 +235,7 @@
 - [x] 真实 `readLine` / `readFile` / `writeFile` 根原语
 - [x] `@root` 原语可按裸名或模块限定名调用（`readLine()` / `stdlib::readLine()`）
 - [x] `@root` 宿主原语作为一等值：泛型根原语包装为多态函数值，显式 `f[T]` 生成单态包装
+- [x] `@root` 函数可带 trait 约束：调用点验证约束是否满足（原生原语不需字典），不满足报 `E-TRAIT-NOT-SATISFIED`
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`

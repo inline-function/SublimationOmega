@@ -844,26 +844,11 @@ pub fn lower(
                 continue;
             }
 
-            if fun.is_root {
-                if !trusted_modules.contains(&fun.module) {
-                    diags.push(
-                        Diagnostic::error(
-                            "E-ROOT-NOT-TRUSTED",
-                            "只有受信 stdlib 模块可以声明 `@root`",
-                        )
+            if fun.is_root && !trusted_modules.contains(&fun.module) {
+                diags.push(
+                    Diagnostic::error("E-ROOT-NOT-TRUSTED", "只有受信 stdlib 模块可以声明 `@root`")
                         .with_span(fun.span),
-                    );
-                }
-                if fun
-                    .type_params
-                    .iter()
-                    .any(|param| param.constraint.is_some())
-                {
-                    diags.push(
-                        Diagnostic::error("E-ROOT-CONSTRAINED", "`@root` 函数暂不支持 trait 约束")
-                            .with_span(fun.span),
-                    );
-                }
+                );
             }
 
             let mut type_params = Vec::new();
@@ -2369,6 +2354,11 @@ impl<'a> Lowerer<'a> {
         subst: Option<&BTreeMap<u32, TypeId>>,
         span: subl_ir::Span,
     ) -> ExprId {
+        if let Some(subst) = subst {
+            if !sig.dict_params.is_empty() {
+                self.validate_root_constraints(sig, subst, span);
+            }
+        }
         let params: Vec<TypeId> = sig
             .params
             .iter()
@@ -2503,16 +2493,6 @@ impl<'a> Lowerer<'a> {
         if !self.locals.contains_key(callee) {
             if let Some(sig) = self.resolve_sig(callee) {
                 if sig.is_root {
-                    if !sig.dict_params.is_empty() {
-                        self.diags.push(
-                            Diagnostic::error(
-                                "E-ROOT-CONSTRAINED",
-                                "`@root` 函数暂不支持 trait 约束",
-                            )
-                            .with_span(span),
-                        );
-                        return self.error_expr(span);
-                    }
                     let mut subst = if type_args.is_empty() {
                         BTreeMap::new()
                     } else {
@@ -2553,6 +2533,9 @@ impl<'a> Lowerer<'a> {
                         }
                         self.instantiate_forall_args(&sig.params, &mut arg_ids, &mut subst, span);
                         self.default_missing_type_params(&sig, &mut subst, span);
+                    }
+                    if !sig.dict_params.is_empty() {
+                        self.validate_root_constraints(&sig, &subst, span);
                     }
                     let params: Vec<TypeId> = sig
                         .params
@@ -3519,6 +3502,18 @@ impl<'a> Lowerer<'a> {
                 normalize_union(self.types, members)
             }
             Type::Prim(_) | Type::Dict(_) => ty,
+        }
+    }
+
+    fn validate_root_constraints(
+        &mut self,
+        sig: &FunSig,
+        subst: &BTreeMap<u32, TypeId>,
+        span: subl_ir::Span,
+    ) {
+        let mut probe = subst.clone();
+        for dict in &sig.dict_params {
+            let _ = self.build_dict_arg(dict, &mut probe, sig.type_params.len(), None, span);
         }
     }
 

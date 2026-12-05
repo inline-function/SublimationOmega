@@ -1,0 +1,6 @@
+struct User(name: Str)
+fun User.show(): Str = self.name
+
+fun main(): IO[Null] = do {
+    print(strConcat[User]("a", "b"))
+}

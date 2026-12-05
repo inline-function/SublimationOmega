@@ -1,0 +1,1 @@
+@root fun strConcat[T: Show](a: Str, b: Str): Str
