@@ -200,6 +200,8 @@ pub fn lower(
     trusted_modules: BTreeSet<String>,
     mut diags: Vec<Diagnostic>,
 ) -> IrFile {
+    let timing = std::env::var_os("SUBL_TIMING").is_some();
+    let lower_start = std::time::Instant::now();
     let mut types = TypeTable::new();
     let mut symbols = SymbolTable::default();
     let mut hir = Hir::default();
@@ -1060,6 +1062,10 @@ pub fn lower(
         }
     }
 
+    if timing {
+        eprintln!("lower pass0-4={:?}", lower_start.elapsed());
+    }
+
     // ── Pass 5: bodies ──
     let theorem_forms: Vec<TheoremInfo> = sigs
         .values()
@@ -1285,6 +1291,9 @@ pub fn lower(
             "E-HKT-UNSUPPORTED" | "E-RANK-N-UNSUPPORTED"
         )
     });
+    if timing {
+        eprintln!("lower prelude={:?}", lower_start.elapsed());
+    }
     let mut entry = None;
     {
         let mut lowerer = Lowerer {
@@ -1342,19 +1351,43 @@ pub fn lower(
                 if fun.has_errors {
                     continue;
                 }
+                let fn_start = std::time::Instant::now();
                 lowerer.lower_function(fun, &sig);
+                if timing && fn_start.elapsed() > std::time::Duration::from_millis(4) {
+                    eprintln!(
+                        "lower fn {}.{} = {:?}",
+                        sig.module,
+                        fun.name,
+                        fn_start.elapsed()
+                    );
+                }
             }
 
             for (index, ext) in &pending_exts {
                 if ast.funs[*index].has_errors {
                     continue;
                 }
+                let fn_start = std::time::Instant::now();
                 lowerer.lower_extension(&ast.funs[*index], ext);
+                if timing && fn_start.elapsed() > std::time::Duration::from_millis(4) {
+                    eprintln!(
+                        "lower ext {}.{} = {:?}",
+                        ext.module,
+                        ast.funs[*index].name,
+                        fn_start.elapsed()
+                    );
+                }
             }
         }
     }
 
+    if timing {
+        eprintln!("lower bodies={:?}", lower_start.elapsed());
+    }
     crate::terminate::check(&hir, &types, &mut diags);
+    if timing {
+        eprintln!("lower terminate={:?}", lower_start.elapsed());
+    }
 
     let mut header = Header::new();
     header.source_hash = source_hash;
@@ -4890,14 +4923,26 @@ impl<'a> Lowerer<'a> {
                     return;
                 };
                 for goal in goals {
-                    if !verify_goal(
+                    let proof_start = std::time::Instant::now();
+                    let proved = verify_goal(
                         self.types,
                         self.certificates,
                         &self.facts,
                         goal,
                         Some(&term),
                         self.nat_ty,
-                    ) {
+                    );
+                    if std::env::var_os("SUBL_TIMING_PROOF").is_some()
+                        && proof_start.elapsed() > std::time::Duration::from_millis(5)
+                    {
+                        eprintln!(
+                            "proof {:?} = {:?} proved={}",
+                            goal.kind,
+                            proof_start.elapsed(),
+                            proved
+                        );
+                    }
+                    if !proved {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),

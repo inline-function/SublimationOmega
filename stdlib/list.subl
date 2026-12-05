@@ -164,7 +164,7 @@ fun List[T].map[T, U](f: (T) => U): List[U]<
     ∀ x. (x : T) → (x ∈ self) → (f(x) ∈ $),
     stdlib::listLength($) = stdlib::listLength(self)
 > {
-    axiom ((x ∈ self) → (f(x) ∈ $))
+    axiom (∀ x. (x : T) → (x ∈ self) → (f(x) ∈ $))
     axiom (stdlib::listLength($) = stdlib::listLength(self))
     listMap(self, f)
 }

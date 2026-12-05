@@ -59,7 +59,17 @@ pub fn load_project(root: &Path) -> Result<Project> {
 }
 
 pub fn compile_project(root: &Path) -> Result<IrFile> {
+    let timing = std::env::var_os("SUBL_TIMING").is_some();
+    let total_start = std::time::Instant::now();
+    let load_start = std::time::Instant::now();
     let project = load_project(root)?;
+    if timing {
+        eprintln!(
+            "timing load={:?} files={}",
+            load_start.elapsed(),
+            project.files.len()
+        );
+    }
     if project.files.is_empty() {
         bail!("{} 下没有 .subl 文件", root.display());
     }
@@ -74,6 +84,7 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         std::collections::BTreeMap::new();
 
     let mut hasher = blake3::Hasher::new();
+    let parse_start = std::time::Instant::now();
 
     for file in &project.files {
         let file_id = sources.add(&file.relative, &file.text);
@@ -139,6 +150,9 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         ast.axioms.extend(file_ast.axioms);
         diags.extend(parsed.diags);
     }
+    if timing {
+        eprintln!("timing parse={:?}", parse_start.elapsed());
+    }
 
     let root_id = NodeId(nodes.len() as u32);
     nodes.push(CstNode {
@@ -196,7 +210,8 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
 
     let source_hash = *hasher.finalize().as_bytes();
 
-    Ok(crate::lower::lower(
+    let lower_start = std::time::Instant::now();
+    let result = crate::lower::lower(
         source_hash,
         sources,
         syntax,
@@ -204,7 +219,12 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         modules,
         project.trusted,
         diags,
-    ))
+    );
+    if timing {
+        eprintln!("timing lower={:?}", lower_start.elapsed());
+        eprintln!("timing total={:?}", total_start.elapsed());
+    }
+    Ok(result)
 }
 
 fn read_mounts_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {

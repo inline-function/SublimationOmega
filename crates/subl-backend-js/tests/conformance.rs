@@ -2,6 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use subl_ir::Severity;
 
@@ -21,9 +23,45 @@ fn conformance_cases() {
     cases.sort();
 
     assert!(!cases.is_empty(), "conformance directory is empty");
-    for case in cases {
-        run_case(&case);
-    }
+
+    // Each conformance case is an independent compilation/emission/node run.
+    // Run a bounded number in parallel to keep the suite practical while
+    // leaving headroom for node subprocesses.
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::<String>::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(case) = cases.get(index) else {
+                    break;
+                };
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_case(case)));
+                if let Err(payload) = result {
+                    let message = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|text| text.to_string()))
+                        .unwrap_or_else(|| "conformance case panicked".to_string());
+                    failures.lock().expect("failure mutex").push(message);
+                }
+            });
+        }
+    });
+
+    let mut failures = failures.into_inner().expect("failure mutex");
+    failures.sort();
+    assert!(
+        failures.is_empty(),
+        "{} conformance case(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 fn cases_dir() -> PathBuf {
