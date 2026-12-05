@@ -84,10 +84,10 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         std::collections::BTreeMap::new();
 
     let mut hasher = blake3::Hasher::new();
-    let parse_start = std::time::Instant::now();
-
+    let mut file_ids: Vec<FileId> = Vec::with_capacity(project.files.len());
     for file in &project.files {
         let file_id = sources.add(&file.relative, &file.text);
+        file_ids.push(file_id);
         module_files
             .entry(file.module.clone())
             .or_default()
@@ -97,14 +97,65 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         hasher.update(b"\0");
         hasher.update(file.text.as_bytes());
         hasher.update(b"\0");
+    }
 
+    let parse_start = std::time::Instant::now();
+    let parse_one = |index: usize| {
+        let file = &project.files[index];
+        let file_id = file_ids[index];
         let lexed = crate::lexer::lex(file_id, &file.text);
-        let parsed = if file.script {
+        if file.script {
             crate::parser::parse_script(file_id, lexed.tokens, lexed.diags)
         } else {
             crate::parser::parse(file_id, lexed.tokens, lexed.diags)
-        };
+        }
+    };
 
+    // Files are independent translation units at this stage. Parse them in
+    // parallel and merge in the original order so tokens, nodes, diagnostics and
+    // module IDs stay deterministic.
+    let parsed_files: Vec<crate::parser::ParseResult> = {
+        let total = project.files.len();
+        let workers = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, 8)
+            .min(total.max(1));
+        if workers <= 1 || total < 4 {
+            (0..total).map(parse_one).collect()
+        } else {
+            let chunk = total.div_ceil(workers);
+            let mut outputs: Vec<Vec<(usize, crate::parser::ParseResult)>> = Vec::new();
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|worker| {
+                        let parse_one = &parse_one;
+                        scope.spawn(move || {
+                            let start = worker * chunk;
+                            let end = (start + chunk).min(total);
+                            let mut local = Vec::with_capacity(end.saturating_sub(start));
+                            for index in start..end {
+                                local.push((index, parse_one(index)));
+                            }
+                            local
+                        })
+                    })
+                    .collect();
+                for handle in handles {
+                    outputs.push(handle.join().expect("parse worker panicked"));
+                }
+            });
+            outputs
+                .sort_by_key(|chunk| chunk.first().map(|(index, _)| *index).unwrap_or(usize::MAX));
+            outputs
+                .into_iter()
+                .flatten()
+                .map(|(_, parsed)| parsed)
+                .collect()
+        }
+    };
+
+    for (file, parsed) in project.files.iter().zip(parsed_files) {
         let node_offset = nodes.len() as u32;
         let token_offset = tokens.len() as u32;
 

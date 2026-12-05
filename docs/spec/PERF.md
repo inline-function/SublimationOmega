@@ -98,16 +98,31 @@ self.facts = saved;
 ### 6. 避免函数签名重复克隆
 
 函数体主循环直接借用 `&FunSig`，不再对每个函数执行
-`sigs.get(&key).cloned()`。
+`sigs.get(&key).cloned()`。顶层扩展也直接复用全局事实基线，不再每次复制。
 
-### 7. 综合结果
+### 7. 并行解析
+
+各源文件在 CST 合并前互相独立。现在按文件并行 lex/parse，再按原始文件顺序合并
+token、node、诊断与模块，保持输出确定性。并行度取
+`available_parallelism`，上限 8；文件数少于 4 时仍走单线程，避免调度开销。
+
+实测 `stdlib-usage`：
+
+```text
+parse：约 20ms → 约 11ms
+```
+
+并行解析不改变输出：对 `stdlib-usage` 连续 `emit --dump-ir` 三次，dump 的
+SHA256 完全相同。
+
+### 8. 综合结果
 
 `tests/conformance/cases/stdlib-usage`（12 个文件，完整 stdlib）：
 
 ```text
-lower bodies：约 458ms → 约 58ms
-lower 总计：  约 480ms → 约 61ms
-compile 总计：约 500ms → 约 88ms
+lower bodies：约 458ms → 约 45–55ms
+lower 总计：  约 480ms → 约 49–55ms
+compile 总计：约 500ms → 约 68–73ms
 ```
 
 阶段计时现在还会输出 `lower fn-loop` 与 `lower ext-loop`，便于区分普通函数与
@@ -118,7 +133,7 @@ compile 总计：约 500ms → 约 88ms
 当前安全收益最高的是：
 
 1. 并行 conformance / 独立编译单元
-2. 并行文件读取和解析（后续可选）
+2. 并行文件解析（已落地；读取仍串行）
 3. 保持 lower/prove 单线程，确保 `DefId`、symbol 顺序和 `.sir` 确定性
 
 不直接并行 lower/prove：共享 `TypeTable` / `SymbolTable` / 证明上下文，且会破坏确定性。

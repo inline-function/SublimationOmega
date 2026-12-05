@@ -1830,8 +1830,18 @@ impl<'a> Lowerer<'a> {
                 .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
                 .collect(),
         );
-        let saved_facts = std::mem::take(&mut self.facts);
-        self.facts.extend_from_slice(self.global_facts);
+        let base_len = self.global_facts.len();
+        // Top-level extensions already start from the global fact base; only a
+        // nested extension (declared inside a block) needs to temporarily drop
+        // the enclosing local facts.
+        let saved_facts = if self.facts.len() == base_len {
+            self.facts.truncate(base_len);
+            None
+        } else {
+            let outer = std::mem::take(&mut self.facts);
+            self.facts.extend_from_slice(self.global_facts);
+            Some(outer)
+        };
         self.facts.push(Prop {
             kind: PropKind::TypeOf {
                 term: Term::Var("self".to_string()),
@@ -1922,7 +1932,10 @@ impl<'a> Lowerer<'a> {
         self.locals = saved;
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
-        self.facts = saved_facts;
+        match saved_facts {
+            Some(outer) => self.facts = outer,
+            None => self.facts.truncate(base_len),
+        }
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
