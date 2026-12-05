@@ -4,10 +4,9 @@
 
 ```text
 SUBL_TIMING=1
-SUBL_TIMING_PROOF=1
 ```
 
-`SUBL_TIMING` 输出 project load / parse / lower 各阶段耗时；`SUBL_TIMING_PROOF` 输出单次后件证明耗时。
+`SUBL_TIMING` 输出 project load / parse / lower 各阶段耗时，以及超过 4ms 的单函数/扩展耗时。
 
 ## 已落地优化
 

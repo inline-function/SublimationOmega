@@ -2626,9 +2626,7 @@ fn ring_normalize(term: &Term) -> Term {
             let rhs = ring_normalize(rhs);
             match (&lhs, &rhs) {
                 (value, Term::Nat(0)) => value.clone(),
-                (Term::Nat(left), Term::Nat(right)) if left >= right => {
-                    Term::Nat(left - right)
-                }
+                (Term::Nat(left), Term::Nat(right)) if left >= right => Term::Nat(left - right),
                 _ => Term::Sub(Box::new(lhs), Box::new(rhs)),
             }
         }

@@ -262,7 +262,7 @@
 - [x] 联合与字典运行时：标称联合分派、`is Trait` witness 检查、子 trait → 父 trait 上转与字典转发
 - [x] conformance 套件（持续扩充，当前覆盖全部已实现语义）
 - [x] conformance 有界并行执行（独立用例并行编译/发射/运行）
-- [x] 编译阶段计时开关 `SUBL_TIMING` / `SUBL_TIMING_PROOF`
+- [x] 编译阶段计时开关 `SUBL_TIMING`
 - [x] stdlib `map` 成员关系公理量词化，避免每次编译触发大范围证明搜索
 - [x] `#ring` 快速半环归一化策略
 

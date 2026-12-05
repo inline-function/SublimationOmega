@@ -1351,15 +1351,17 @@ pub fn lower(
                 if fun.has_errors {
                     continue;
                 }
-                let fn_start = std::time::Instant::now();
+                let fn_start = timing.then(std::time::Instant::now);
                 lowerer.lower_function(fun, &sig);
-                if timing && fn_start.elapsed() > std::time::Duration::from_millis(4) {
-                    eprintln!(
-                        "lower fn {}.{} = {:?}",
-                        sig.module,
-                        fun.name,
-                        fn_start.elapsed()
-                    );
+                if let Some(start) = fn_start {
+                    if start.elapsed() > std::time::Duration::from_millis(4) {
+                        eprintln!(
+                            "lower fn {}.{} = {:?}",
+                            sig.module,
+                            fun.name,
+                            start.elapsed()
+                        );
+                    }
                 }
             }
 
@@ -1367,15 +1369,17 @@ pub fn lower(
                 if ast.funs[*index].has_errors {
                     continue;
                 }
-                let fn_start = std::time::Instant::now();
+                let fn_start = timing.then(std::time::Instant::now);
                 lowerer.lower_extension(&ast.funs[*index], ext);
-                if timing && fn_start.elapsed() > std::time::Duration::from_millis(4) {
-                    eprintln!(
-                        "lower ext {}.{} = {:?}",
-                        ext.module,
-                        ast.funs[*index].name,
-                        fn_start.elapsed()
-                    );
+                if let Some(start) = fn_start {
+                    if start.elapsed() > std::time::Duration::from_millis(4) {
+                        eprintln!(
+                            "lower ext {}.{} = {:?}",
+                            ext.module,
+                            ast.funs[*index].name,
+                            start.elapsed()
+                        );
+                    }
                 }
             }
         }
@@ -4923,26 +4927,14 @@ impl<'a> Lowerer<'a> {
                     return;
                 };
                 for goal in goals {
-                    let proof_start = std::time::Instant::now();
-                    let proved = verify_goal(
+                    if !verify_goal(
                         self.types,
                         self.certificates,
                         &self.facts,
                         goal,
                         Some(&term),
                         self.nat_ty,
-                    );
-                    if std::env::var_os("SUBL_TIMING_PROOF").is_some()
-                        && proof_start.elapsed() > std::time::Duration::from_millis(5)
-                    {
-                        eprintln!(
-                            "proof {:?} = {:?} proved={}",
-                            goal.kind,
-                            proof_start.elapsed(),
-                            proved
-                        );
-                    }
-                    if !proved {
+                    ) {
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),
