@@ -197,9 +197,8 @@
 - [x] 后件检查（`if` 分支事实 + `$ = 表达式`）
 - [x] 后件驱动的 Int → Nat 收窄
 - [x] 结构递归停机检查（Nat 前驱 / 构造子字段）
-- [x] 互递归拒绝（`E-MUTUAL-RECURSION`）
+- [x] 顶层互递归 size-change：按调用图 SCC 分组，每条递归/互递归边需有结构递减实参（含构造子字段投影），失败报 `E-NOT-TERMINATING`
 - [x] 流敏感收窄（`when`/`is`）：分支内 scrutinee 收窄到构造子类型
-- [ ] 互递归 size-change 分析
 
 ## M4 trait / 见证 / 变构
 

@@ -1,0 +1,19 @@
+struct Node(next: Node)
+struct Leaf
+
+type Tree = Node | Leaf
+
+fun even(t: Tree): Bool = when(t) {
+    is Leaf -> True
+    is Node(n) -> odd(n.next)
+}
+
+fun odd(t: Tree): Bool = when(t) {
+    is Leaf -> False
+    is Node(n) -> even(n.next)
+}
+
+fun main(): IO[Null] = do {
+    print(toStr(even(Leaf)))
+    print(toStr(odd(Leaf)))
+}

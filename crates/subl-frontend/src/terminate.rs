@@ -8,9 +8,8 @@ use subl_ir::{
 /// Structural-recursion termination checker.
 ///
 /// The rule is deliberately small:
-/// - direct self-recursion must have a structurally smaller argument
-///   (a constructor field, or `n - k` where `n` is a numeric parameter),
-/// - mutual recursion is rejected,
+/// - every recursive call (self or mutual) must have a structurally smaller
+///   argument than the corresponding parameter of the caller,
 /// - calls through function parameters are ignored (they are not recursion).
 pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
     let defs: Vec<&FunDef> = hir
@@ -36,22 +35,10 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
     let mut checker = Checker { hir, types, diags };
 
     for scc in sccs {
-        if scc.len() > 1 {
-            let names = scc
-                .iter()
-                .map(|index| defs[*index].name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let span = defs[scc[0]].span;
-            checker.diags.push(
-                Diagnostic::error("E-MUTUAL-RECURSION", format!("暂不支持互递归：{names}"))
-                    .with_span(span),
-            );
-            continue;
+        let group: BTreeSet<DefId> = scc.iter().map(|index| defs[*index].id).collect();
+        for index in &scc {
+            checker.analyze(defs[*index], &group);
         }
-
-        let index = scc[0];
-        checker.analyze(defs[index]);
     }
 }
 
@@ -63,12 +50,12 @@ struct Checker<'a> {
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
-    Def(DefId),
+    Defs(&'a BTreeSet<DefId>),
     Local(&'a BTreeSet<String>),
 }
 
 impl<'a> Checker<'a> {
-    fn analyze(&mut self, fun: &FunDef) {
+    fn analyze(&mut self, fun: &FunDef, group: &BTreeSet<DefId>) {
         let param_count = fun
             .params
             .iter()
@@ -78,7 +65,7 @@ impl<'a> Checker<'a> {
         self.walk(
             fun.body,
             &mut smaller,
-            Target::Def(fun.id),
+            Target::Defs(group),
             &fun.params[..param_count],
         );
     }
@@ -93,14 +80,16 @@ impl<'a> Checker<'a> {
         let kind = self.hir.expr(id).kind.clone();
         match kind {
             ExprKind::Call { callee, args } => {
-                if let (Target::Def(current), Callee::Def(def)) = (target, &callee) {
-                    if *def == current && !has_decreasing_arg(&args, smaller, self.hir) {
+                if let (Target::Defs(group), Callee::Def(def)) = (target, &callee) {
+                    if group.contains(def) && !has_decreasing_arg(&args, smaller, self.hir) {
+                        let message = if group.len() > 1 {
+                            "递归调用没有在结构上递减的实参（互递归）"
+                        } else {
+                            "递归调用没有在结构上递减的实参"
+                        };
                         self.diags.push(
-                            Diagnostic::error(
-                                "E-NOT-TERMINATING",
-                                "递归调用没有在结构上递减的实参",
-                            )
-                            .with_span(self.hir.expr(id).span),
+                            Diagnostic::error("E-NOT-TERMINATING", message)
+                                .with_span(self.hir.expr(id).span),
                         );
                     }
                 }
@@ -114,10 +103,10 @@ impl<'a> Checker<'a> {
                 resolution,
                 ..
             } => {
-                if let (Target::Def(current), MethodResolution::Extension(def)) =
+                if let (Target::Defs(group), MethodResolution::Extension(def)) =
                     (target, &resolution)
                 {
-                    if *def == current {
+                    if group.contains(def) {
                         let mut actuals = vec![receiver];
                         actuals.extend(args.iter().copied());
                         if !has_decreasing_arg(&actuals, smaller, self.hir) {
@@ -341,8 +330,20 @@ fn has_decreasing_arg(actuals: &[ExprId], smaller: &[BTreeSet<Term>], hir: &Hir)
         actuals
             .get(index)
             .and_then(|id| hir_term(hir, hir.expr(*id)))
-            .is_some_and(|term| set.contains(&term))
+            .is_some_and(|term| term_is_smaller(&term, set))
     })
+}
+
+/// A structural subterm of a known-smaller term is also smaller. Constructor
+/// fields become `Field` terms, so `n.next` counts when `n` is smaller.
+fn term_is_smaller(term: &Term, smaller: &BTreeSet<Term>) -> bool {
+    if smaller.contains(term) {
+        return true;
+    }
+    if let Term::Field { receiver, .. } = term {
+        return term_is_smaller(receiver, smaller);
+    }
+    false
 }
 
 fn augment_condition(
@@ -486,6 +487,10 @@ fn hir_term(hir: &Hir, expr: &subl_ir::Expr) -> Option<Term> {
                 _ => return None,
             })
         }
+        ExprKind::Field { receiver, name } => Some(Term::Field {
+            receiver: Box::new(hir_term(hir, hir.expr(*receiver))?),
+            name: name.clone(),
+        }),
         _ => None,
     }
 }

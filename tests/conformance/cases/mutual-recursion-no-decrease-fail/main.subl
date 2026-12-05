@@ -1,0 +1,4 @@
+fun f(n: Nat): Nat = if (n == 0) { 0 } else { g(n) }
+fun g(n: Nat): Nat = if (n == 0) { 0 } else { f(n - 1) }
+
+fun main(): IO[Null] = print("x")

@@ -1,0 +1,8 @@
+fun isEven(n: Nat): Bool = if (n == 0) { True } else { isOdd(n - 1) }
+fun isOdd(n: Nat): Bool = if (n == 0) { False } else { isEven(n - 1) }
+
+fun main(): IO[Null] = do {
+    print(toStr(isEven(4)))
+    print(toStr(isOdd(5)))
+    print(toStr(isEven(7)))
+}
