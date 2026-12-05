@@ -1,0 +1,12 @@
+fun pin(n: Nat)<$1 > 0>: Nat<n ∈ tagged> {
+    axiom n ∈ tagged
+    n
+}
+
+fun main(): IO[Null] = do {
+    var k = 5
+    axiom k > 0
+    var v = pin(k)
+    ∴ k ∈ tagged
+    print(toStr(v))
+}

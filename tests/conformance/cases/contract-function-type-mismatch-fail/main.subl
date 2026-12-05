@@ -1,0 +1,6 @@
+fun plain(x: Nat): Nat = x
+
+fun main(): IO[Null] = do {
+    var g: (Nat)<$1 > 0> => Nat<$ > 0> = plain
+    print(toStr(g(3)))
+}

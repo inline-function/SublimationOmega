@@ -1,0 +1,6 @@
+fun inc(x: Nat)<$1 > 0>: Nat<$ > 0> = x + 1
+
+fun main(): IO[Null] = do {
+    var g: (Nat)<$1 > 0> => Nat<$ > 0> = inc
+    print(toStr(g(0)))
+}

@@ -49,7 +49,7 @@ axiomDecl      = "axiom" prop ;
 type           = atomType { "|" atomType } ;
 atomType       = qualifiedIdent [ typeArgs ]         (* List[Nat], IO[Null] *)
                | primType
-               | "(" [ typeList ] ")" "=>" type      (* (A, B) => C *)
+               | "(" [ typeList ] ")" [ "<" prop ">" ] "=>" type [ "<" prop ">" ]  (* contract type *)
                | type "." "(" [ typeList ] ")" "=>" type  (* R.(A) => B *)
                | tupleType                            (* (A, B) *)
                | "(" type ")" ;                       (* grouping *)
@@ -147,7 +147,7 @@ customProp     = ident "<" [ expr { "," expr } [ "," ] ] ">" ;
 opSymbol       = ? any non-ASCII symbol that is not a reserved token ? ;
 relation       = expr ( "=" | "≠" | "<" | "≤" | ">" | "≥" | ":" ) expr ;
 propExpr       = propPrimary { "." ident [ "(" [ propArgList ] ")" ] } ;
-propPrimary    = literal | ident [ "(" [ propArgList ] ")" ] | "(" propExpr ")" | "$" ;
+propPrimary    = literal | ident [ "(" [ propArgList ] ")" ] | "(" propExpr ")" | "$" [ natLit ] ;
 propArgList    = propExpr { "," propExpr } [ "," ] ;
 
 (* ── lexical ──────────────────────────────────────────────────── *)

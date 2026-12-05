@@ -741,7 +741,7 @@ pub fn lower(
                 receiver_ast,
                 &mut diags,
             );
-            let pre = match &fun.pre {
+            let mut pre = match &fun.pre {
                 Some(ast) => prop_of_ast(
                     ast,
                     fun.span,
@@ -756,7 +756,7 @@ pub fn lower(
                 .collect(),
                 None => Vec::new(),
             };
-            let post = match &fun.post {
+            let mut post = match &fun.post {
                 Some(ast) => prop_of_ast(
                     ast,
                     fun.span,
@@ -771,6 +771,11 @@ pub fn lower(
                 .collect(),
                 None => Vec::new(),
             };
+            let ext_names: Vec<String> = std::iter::once("self".to_string())
+                .chain(fun.params.iter().map(|param| param.name.clone()))
+                .collect();
+            normalize_param_refs(&mut pre, &ext_names, fun.span, &mut diags);
+            normalize_param_refs(&mut post, &ext_names, fun.span, &mut diags);
             let label = type_label(&types, &symbols, receiver);
             let module_prefix = if fun.module.is_empty() {
                 String::new()
@@ -948,8 +953,9 @@ pub fn lower(
                 },
                 fun.span,
             );
-            let param_names = fun.params.iter().map(|param| param.name.clone()).collect();
-            let pre = match &fun.pre {
+            let param_names: Vec<String> =
+                fun.params.iter().map(|param| param.name.clone()).collect();
+            let mut pre = match &fun.pre {
                 Some(ast) => prop_of_ast(
                     ast,
                     fun.span,
@@ -964,7 +970,7 @@ pub fn lower(
                 .collect(),
                 None => Vec::new(),
             };
-            let post = match &fun.post {
+            let mut post = match &fun.post {
                 Some(ast) => prop_of_ast(
                     ast,
                     fun.span,
@@ -979,6 +985,8 @@ pub fn lower(
                 .collect(),
                 None => Vec::new(),
             };
+            normalize_param_refs(&mut pre, &param_names, fun.span, &mut diags);
+            normalize_param_refs(&mut post, &param_names, fun.span, &mut diags);
             sigs.insert(
                 key,
                 FunSig {
@@ -1233,16 +1241,45 @@ fn resolve_type_in(
         TypeKindAst::Fun {
             params: fun_params,
             ret,
+            pre,
+            post,
         } => {
-            let resolved = fun_params
+            let resolved: Vec<TypeId> = fun_params
                 .iter()
                 .map(|param| resolve_type_in(types, type_names, module, params, param, diags))
                 .collect();
             let ret = resolve_type_in(types, type_names, module, params, ret, diags);
-            types.intern(Type::Fun {
+            let fun_ty = types.intern(Type::Fun {
                 params: resolved,
                 ret,
-            })
+            });
+            if pre.is_none() && post.is_none() {
+                fun_ty
+            } else {
+                let pre_props: Vec<Prop> = pre
+                    .as_ref()
+                    .and_then(|prop| {
+                        prop_of_ast(
+                            prop, ast.span, types, type_names, module, params, diags, None,
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                let post_props: Vec<Prop> = post
+                    .as_ref()
+                    .and_then(|prop| {
+                        prop_of_ast(
+                            prop, ast.span, types, type_names, module, params, diags, None,
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                let contract = types.intern_contract(pre_props, post_props);
+                types.intern(Type::Contract {
+                    base: fun_ty,
+                    contract,
+                })
+            }
         }
         TypeKindAst::Forall {
             params: forall_params,
@@ -1682,7 +1719,7 @@ impl<'a> Lowerer<'a> {
             &fun.ret,
             self.diags,
         );
-        let pre = match &fun.pre {
+        let mut pre = match &fun.pre {
             Some(ast) => prop_of_ast(
                 ast,
                 fun.span,
@@ -1697,7 +1734,7 @@ impl<'a> Lowerer<'a> {
             .collect(),
             None => Vec::new(),
         };
-        let post = match &fun.post {
+        let mut post = match &fun.post {
             Some(ast) => prop_of_ast(
                 ast,
                 fun.span,
@@ -1712,6 +1749,11 @@ impl<'a> Lowerer<'a> {
             .collect(),
             None => Vec::new(),
         };
+        let ext_names: Vec<String> = std::iter::once("self".to_string())
+            .chain(fun.params.iter().map(|param| param.name.clone()))
+            .collect();
+        normalize_param_refs(&mut pre, &ext_names, fun.span, self.diags);
+        normalize_param_refs(&mut post, &ext_names, fun.span, self.diags);
 
         let label = type_label(self.types, self.symbols, receiver);
         let base = format!(
@@ -1788,7 +1830,7 @@ impl<'a> Lowerer<'a> {
             &fun.ret,
             self.diags,
         );
-        let pre = match &fun.pre {
+        let mut pre = match &fun.pre {
             Some(ast) => prop_of_ast(
                 ast,
                 fun.span,
@@ -1803,7 +1845,7 @@ impl<'a> Lowerer<'a> {
             .collect(),
             None => Vec::new(),
         };
-        let post = match &fun.post {
+        let mut post = match &fun.post {
             Some(ast) => prop_of_ast(
                 ast,
                 fun.span,
@@ -1818,6 +1860,9 @@ impl<'a> Lowerer<'a> {
             .collect(),
             None => Vec::new(),
         };
+        let local_names: Vec<String> = fun.params.iter().map(|param| param.name.clone()).collect();
+        normalize_param_refs(&mut pre, &local_names, fun.span, self.diags);
+        normalize_param_refs(&mut post, &local_names, fun.span, self.diags);
         let fun_ty = self.types.intern(Type::Fun {
             params: param_tys,
             ret: ret_ty,
@@ -1938,6 +1983,17 @@ impl<'a> Lowerer<'a> {
                 let null = self.types.prim(Prim::Null);
                 self.hir.add_expr(ExprKind::Null, null, ast.span)
             }
+            ExprKindAst::ParamRef(index) => {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-PARAM-REF-OUTSIDE-CONTRACT",
+                        format!("`${index}` 只能出现在前件/后件中"),
+                    )
+                    .with_span(ast.span),
+                );
+                let null = self.types.prim(Prim::Null);
+                self.hir.add_expr(ExprKind::Null, null, ast.span)
+            }
             ExprKindAst::Var(name) => self.lower_var_expr(name, ast.span),
             ExprKindAst::Call {
                 callee,
@@ -2002,10 +2058,13 @@ impl<'a> Lowerer<'a> {
                 return self.lower_root_value(&sig, None, span);
             }
             let ty = if sig.type_params.is_empty() {
-                self.types.intern(Type::Fun {
-                    params: sig.params.clone(),
-                    ret: sig.ret,
-                })
+                self.contracted_fun_type(
+                    sig.params.clone(),
+                    sig.ret,
+                    &sig.pre,
+                    &sig.post,
+                    &sig.param_names,
+                )
             } else {
                 if !sig.dict_params.is_empty() {
                     self.diags.push(
@@ -2017,10 +2076,13 @@ impl<'a> Lowerer<'a> {
                     );
                     return self.error_expr(span);
                 }
-                let body = self.types.intern(Type::Fun {
-                    params: sig.params.clone(),
-                    ret: sig.ret,
-                });
+                let body = self.contracted_fun_type(
+                    sig.params.clone(),
+                    sig.ret,
+                    &sig.pre,
+                    &sig.post,
+                    &sig.param_names,
+                );
                 let params = sig
                     .type_params
                     .iter()
@@ -2135,7 +2197,17 @@ impl<'a> Lowerer<'a> {
         if sig.is_root {
             return self.lower_root_value(&sig, Some(&subst), span);
         }
-        let ty = self.types.intern(Type::Fun { params, ret });
+        let pre: Vec<Prop> = sig
+            .pre
+            .iter()
+            .map(|prop| self.substitute_prop_types(prop, &subst))
+            .collect();
+        let post: Vec<Prop> = sig
+            .post
+            .iter()
+            .map(|prop| self.substitute_prop_types(prop, &subst))
+            .collect();
+        let ty = self.contracted_fun_type(params, ret, &pre, &post, &sig.param_names);
 
         let expr = self.hir.add_expr(
             ExprKind::FunRef {
@@ -2149,6 +2221,24 @@ impl<'a> Lowerer<'a> {
             self.expr_contracts.insert(expr, contract);
         }
         expr
+    }
+
+    fn contracted_fun_type(
+        &mut self,
+        params: Vec<TypeId>,
+        ret: TypeId,
+        pre: &[Prop],
+        post: &[Prop],
+        names: &[String],
+    ) -> TypeId {
+        let base = self.types.intern(Type::Fun { params, ret });
+        if pre.is_empty() && post.is_empty() {
+            return base;
+        }
+        let pre = positional_contract(pre, names);
+        let post = positional_contract(post, names);
+        let contract = self.types.intern_contract(pre, post);
+        self.types.intern(Type::Contract { base, contract })
     }
 
     fn lower_root_value(
@@ -2891,7 +2981,8 @@ impl<'a> Lowerer<'a> {
                 return self.lower_local_apply(callee, call_ty, arg_ids, args, &subst, span);
             }
 
-            if let Type::Fun { params, .. } = self.types.get(ty).clone() {
+            let (fun_ty, _) = unwrap_contract(self.types, ty);
+            if let Type::Fun { params, .. } = self.types.get(fun_ty).clone() {
                 if !type_args.is_empty() {
                     self.diags.push(
                         Diagnostic::error(
@@ -2962,9 +3053,35 @@ impl<'a> Lowerer<'a> {
                 span,
             )
         } else {
-            self.diags
-                .push(Diagnostic::error("E-NOT-CALLABLE", "该值不是函数").with_span(span));
-            self.error_expr(span)
+            let (fun_ty, contract) = unwrap_contract(self.types, ty);
+            let Type::Fun { params, ret } = self.types.get(fun_ty).clone() else {
+                self.diags
+                    .push(Diagnostic::error("E-NOT-CALLABLE", "该值不是函数").with_span(span));
+                return self.error_expr(span);
+            };
+            let ret = match contract.and_then(|id| self.types.contract_def(id).cloned()) {
+                Some(def) => {
+                    let names: Vec<String> = (1..=params.len())
+                        .map(|index| format!("${index}"))
+                        .collect();
+                    self.apply_contract(
+                        &def.pre, &def.post, &names, None, args, subst, ret, span, callee,
+                    )
+                }
+                None => ret,
+            };
+            self.coerce_args(&mut arg_ids, &params, span);
+            let func = self
+                .hir
+                .add_expr(ExprKind::Var(callee.to_string()), ty, span);
+            self.hir.add_expr(
+                ExprKind::Apply {
+                    func,
+                    args: arg_ids,
+                },
+                ret,
+                span,
+            )
         }
     }
 
@@ -3223,6 +3340,29 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 let ret = self.substitute(ret, subst);
                 self.types.intern(Type::Fun { params, ret })
+            }
+            Type::Contract { base, contract } => {
+                let base = self.substitute(base, subst);
+                let pre = self
+                    .types
+                    .contract_def(contract)
+                    .map(|def| def.pre.clone())
+                    .unwrap_or_default();
+                let post = self
+                    .types
+                    .contract_def(contract)
+                    .map(|def| def.post.clone())
+                    .unwrap_or_default();
+                let pre = pre
+                    .iter()
+                    .map(|prop| self.substitute_prop_types(prop, subst))
+                    .collect();
+                let post = post
+                    .iter()
+                    .map(|prop| self.substitute_prop_types(prop, subst))
+                    .collect();
+                let contract = self.types.intern_contract(pre, post);
+                self.types.intern(Type::Contract { base, contract })
             }
             Type::App { func, args } => {
                 let func = self.substitute(func, subst);
@@ -4139,77 +4279,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn substitute_prop_types(&mut self, prop: &Prop, subst: &BTreeMap<u32, TypeId>) -> Prop {
-        let kind = match &prop.kind {
-            PropKind::Atom(name) => PropKind::Atom(name.clone()),
-            PropKind::True => PropKind::True,
-            PropKind::False => PropKind::False,
-            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
-                op: *op,
-                lhs: lhs.clone(),
-                rhs: rhs.clone(),
-            },
-            PropKind::TypeOf { term, ty } => PropKind::TypeOf {
-                term: term.clone(),
-                ty: substitute_type(self.types, *ty, subst),
-            },
-            PropKind::And(lhs, rhs) => PropKind::And(
-                Box::new(self.substitute_prop_types(lhs, subst)),
-                Box::new(self.substitute_prop_types(rhs, subst)),
-            ),
-            PropKind::Or(lhs, rhs) => PropKind::Or(
-                Box::new(self.substitute_prop_types(lhs, subst)),
-                Box::new(self.substitute_prop_types(rhs, subst)),
-            ),
-            PropKind::Implies(lhs, rhs) => PropKind::Implies(
-                Box::new(self.substitute_prop_types(lhs, subst)),
-                Box::new(self.substitute_prop_types(rhs, subst)),
-            ),
-            PropKind::Iff(lhs, rhs) => PropKind::Iff(
-                Box::new(self.substitute_prop_types(lhs, subst)),
-                Box::new(self.substitute_prop_types(rhs, subst)),
-            ),
-            PropKind::Not(inner) => {
-                PropKind::Not(Box::new(self.substitute_prop_types(inner, subst)))
-            }
-            PropKind::Forall { name, ty, body } => PropKind::Forall {
-                name: name.clone(),
-                ty: substitute_type(self.types, *ty, subst),
-                body: Box::new(self.substitute_prop_types(body, subst)),
-            },
-            PropKind::Exists { name, ty, body } => PropKind::Exists {
-                name: name.clone(),
-                ty: substitute_type(self.types, *ty, subst),
-                body: Box::new(self.substitute_prop_types(body, subst)),
-            },
-            PropKind::ForallProp { name, body } => PropKind::ForallProp {
-                name: name.clone(),
-                body: Box::new(self.substitute_prop_types(body, subst)),
-            },
-            PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
-                name: name.clone(),
-                body: Box::new(self.substitute_prop_types(body, subst)),
-            },
-            PropKind::Companion {
-                name,
-                type_args,
-                args,
-            } => PropKind::Companion {
-                name: name.clone(),
-                type_args: type_args
-                    .iter()
-                    .map(|ty| substitute_type(self.types, *ty, subst))
-                    .collect(),
-                args: args.clone(),
-            },
-            PropKind::Custom { name, args } => PropKind::Custom {
-                name: name.clone(),
-                args: args.clone(),
-            },
-        };
-        Prop {
-            kind,
-            span: prop.span,
-        }
+        substitute_prop_types_in(self.types, prop, subst)
     }
 
     fn common_props(left: &[Prop], right: &[Prop], base: &[Prop]) -> Vec<Prop> {
@@ -6980,7 +7050,7 @@ fn collect_type_names(ast: &TypeAst, out: &mut BTreeSet<String>) {
                 collect_type_names(arg, out);
             }
         }
-        TypeKindAst::Fun { params, ret } => {
+        TypeKindAst::Fun { params, ret, .. } => {
             for param in params {
                 collect_type_names(param, out);
             }
@@ -7254,6 +7324,7 @@ fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
         ExprKindAst::Var(name) => Some(Term::Var(resolve_term_name(name, names))),
         ExprKindAst::Null => Some(Term::Null),
         ExprKindAst::Dollar => Some(Term::SelfValue),
+        ExprKindAst::ParamRef(index) => Some(Term::Var(format!("${index}"))),
         ExprKindAst::Call { callee, args, .. } => {
             let mut lowered = Vec::new();
             for arg in args {
@@ -7520,6 +7591,13 @@ fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
             out.push_str(&type_label(types, symbols, *ret));
             out
         }
+        Type::Contract { base, contract } => {
+            format!(
+                "{} <contract:{}>",
+                type_label(types, symbols, *base),
+                contract
+            )
+        }
         Type::Union(members) => members
             .iter()
             .map(|member| type_label(types, symbols, *member))
@@ -7645,6 +7723,7 @@ fn variance_of_type(
         }
         Type::Prim(_) | Type::Dict(_) => Variance::Neutral,
         Type::Io(inner) => variance_of_type(types, inner, param, visiting),
+        Type::Contract { base, .. } => variance_of_type(types, base, param, visiting),
         Type::Fun { params, ret } => {
             let mut variance = variance_of_type(types, ret, param, visiting);
             for param_ty in params {
@@ -7818,6 +7897,7 @@ fn contains_unbound_param_bound(
         Type::Param(index) => !subst.contains_key(&index) && !bound.contains(&index),
         Type::Prim(_) | Type::Dict(_) => false,
         Type::Io(inner) => contains_unbound_param_bound(types, inner, subst, bound),
+        Type::Contract { base, .. } => contains_unbound_param_bound(types, base, subst, bound),
         Type::Fun { params, ret } => {
             params
                 .iter()
@@ -8060,8 +8140,59 @@ fn is_subtype_with(
             is_subtype_with(types, *ret, actual_subst, *inner, expected_subst)
         }
         (Type::Dict(a), Type::Dict(b)) => a == b,
+        (
+            Type::Contract {
+                base: actual_base,
+                contract: actual_contract,
+            },
+            Type::Contract {
+                base: expected_base,
+                contract: expected_contract,
+            },
+        ) => {
+            is_subtype_with(
+                types,
+                *actual_base,
+                actual_subst,
+                *expected_base,
+                expected_subst,
+            ) && contracts_compatible(types, *actual_contract, *expected_contract)
+        }
+        (
+            Type::Contract {
+                base: actual_base, ..
+            },
+            _,
+        ) => is_subtype_with(types, *actual_base, actual_subst, expected, expected_subst),
+        (_, Type::Contract { .. }) => false,
         _ => false,
     }
+}
+
+fn unwrap_contract(types: &TypeTable, ty: TypeId) -> (TypeId, Option<u32>) {
+    match types.get(ty).clone() {
+        Type::Contract { base, contract } => (base, Some(contract)),
+        _ => (ty, None),
+    }
+}
+
+fn contracts_compatible(types: &TypeTable, actual: u32, expected: u32) -> bool {
+    let (Some(actual), Some(expected)) = (types.contract_def(actual), types.contract_def(expected))
+    else {
+        return false;
+    };
+    actual.pre.len() == expected.pre.len()
+        && actual.post.len() == expected.post.len()
+        && actual
+            .pre
+            .iter()
+            .zip(expected.pre.iter())
+            .all(|(a, e)| Lowerer::prop_eq_ignore_span(a, e))
+        && actual
+            .post
+            .iter()
+            .zip(expected.post.iter())
+            .all(|(a, e)| Lowerer::prop_eq_ignore_span(a, e))
 }
 
 fn alpha_eq(
@@ -8158,6 +8289,19 @@ fn alpha_eq(
                 inner.insert(*expected_index, *actual_index);
             }
             alpha_eq(types, *actual_body, *expected_body, &inner)
+        }
+        (
+            Type::Contract {
+                base: actual_base,
+                contract: actual_contract,
+            },
+            Type::Contract {
+                base: expected_base,
+                contract: expected_contract,
+            },
+        ) => {
+            alpha_eq(types, *actual_base, *expected_base, bound)
+                && contracts_compatible(types, *actual_contract, *expected_contract)
         }
         (Type::Dict(a), Type::Dict(b)) => a == b,
         _ => false,
@@ -8284,6 +8428,7 @@ fn contains_param(types: &TypeTable, ty: TypeId) -> bool {
         Type::Fun { params, ret } => {
             params.iter().any(|param| contains_param(types, *param)) || contains_param(types, *ret)
         }
+        Type::Contract { base, .. } => contains_param(types, *base),
         Type::Prim(_) | Type::Dict(_) => false,
     }
 }
@@ -8311,6 +8456,7 @@ fn contains_param_in(types: &TypeTable, ty: TypeId, params: &BTreeSet<u32>) -> b
             .iter()
             .any(|member| contains_param_in(types, *member, params)),
         Type::Forall { body, .. } => contains_param_in(types, *body, params),
+        Type::Contract { base, .. } => contains_param_in(types, *base, params),
     }
 }
 
@@ -8586,6 +8732,14 @@ fn unify_pattern_bound(
             unify_union_member(types, def, &args, actual, subst, bound)
         }
         (Type::Prim(p), Type::Prim(a)) => p == a,
+        (
+            Type::Contract {
+                base: pattern_base, ..
+            },
+            Type::Contract {
+                base: actual_base, ..
+            },
+        ) => unify_pattern_bound(types, pattern_base, actual_base, subst, bound),
         (Type::Dict(p), Type::Dict(a)) => p == a,
         _ => is_subtype(types, actual, pattern),
     }
@@ -8634,6 +8788,229 @@ fn type_head_def(types: &TypeTable, ty: TypeId) -> Option<DefId> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+fn dollar_param_index(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('$')?;
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse::<u32>().ok()
+}
+
+fn collect_dollar_refs_prop(prop: &Prop, out: &mut BTreeSet<u32>) {
+    match &prop.kind {
+        PropKind::True | PropKind::False | PropKind::Atom(_) => {}
+        PropKind::Rel { lhs, rhs, .. } => {
+            collect_dollar_refs_term(lhs, out);
+            collect_dollar_refs_term(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => collect_dollar_refs_term(term, out),
+        PropKind::And(lhs, rhs)
+        | PropKind::Or(lhs, rhs)
+        | PropKind::Implies(lhs, rhs)
+        | PropKind::Iff(lhs, rhs) => {
+            collect_dollar_refs_prop(lhs, out);
+            collect_dollar_refs_prop(rhs, out);
+        }
+        PropKind::Not(inner) => collect_dollar_refs_prop(inner, out),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            for arg in args {
+                collect_dollar_refs_term(arg, out);
+            }
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => collect_dollar_refs_prop(body, out),
+    }
+}
+
+fn collect_dollar_refs_term(term: &Term, out: &mut BTreeSet<u32>) {
+    match term {
+        Term::Var(name) => {
+            if let Some(index) = dollar_param_index(name) {
+                out.insert(index);
+            }
+        }
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::SelfValue => {}
+        Term::Add(lhs, rhs)
+        | Term::Sub(lhs, rhs)
+        | Term::Mul(lhs, rhs)
+        | Term::Div(lhs, rhs)
+        | Term::Cmp { lhs, rhs, .. } => {
+            collect_dollar_refs_term(lhs, out);
+            collect_dollar_refs_term(rhs, out);
+        }
+        Term::App { func, args } => {
+            collect_dollar_refs_term(func, out);
+            for arg in args {
+                collect_dollar_refs_term(arg, out);
+            }
+        }
+        Term::Field { receiver, .. } => collect_dollar_refs_term(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_dollar_refs_term(cond, out);
+            collect_dollar_refs_term(then_branch, out);
+            collect_dollar_refs_term(else_branch, out);
+        }
+        Term::Lambda { body, .. } => collect_dollar_refs_term(body, out),
+        Term::Match { scrutinee, arms } => {
+            collect_dollar_refs_term(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_dollar_refs_term(guard, out);
+                }
+                collect_dollar_refs_term(&arm.body, out);
+            }
+        }
+    }
+}
+
+/// Rewrites `$n` positional references in a function's declared contract to the
+/// corresponding parameter names so body-level checking sees ordinary names.
+fn normalize_param_refs(
+    props: &mut [Prop],
+    names: &[String],
+    span: subl_ir::Span,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut refs = BTreeSet::new();
+    for prop in props.iter() {
+        collect_dollar_refs_prop(prop, &mut refs);
+    }
+    if refs.is_empty() {
+        return;
+    }
+    let mut renaming = BTreeMap::new();
+    for index in refs {
+        if index == 0 {
+            diags.push(
+                Diagnostic::error("E-PARAM-REF-INDEX", "`$0` 不是合法参数引用，编号从 1 开始")
+                    .with_span(span),
+            );
+        } else if index as usize > names.len() {
+            diags.push(
+                Diagnostic::error(
+                    "E-PARAM-REF-ARITY",
+                    format!("`${index}` 超出参数数量 {}", names.len()),
+                )
+                .with_span(span),
+            );
+        } else {
+            renaming.insert(format!("${index}"), names[index as usize - 1].clone());
+        }
+    }
+    if renaming.is_empty() {
+        return;
+    }
+    for prop in props.iter_mut() {
+        *prop = Lowerer::rename_prop_with(prop, &renaming);
+    }
+}
+
+/// Rewrites parameter names to positional `$n` references so that contracts
+/// stored in function value types compare positionally across declarations.
+fn positional_contract(props: &[Prop], names: &[String]) -> Vec<Prop> {
+    if names.is_empty() {
+        return props.to_vec();
+    }
+    let renaming: BTreeMap<String, String> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), format!("${}", index + 1)))
+        .collect();
+    props
+        .iter()
+        .map(|prop| Lowerer::rename_prop_with(prop, &renaming))
+        .collect()
+}
+
+fn substitute_prop_types_in(
+    types: &mut TypeTable,
+    prop: &Prop,
+    subst: &BTreeMap<u32, TypeId>,
+) -> Prop {
+    let kind = match &prop.kind {
+        PropKind::Atom(name) => PropKind::Atom(name.clone()),
+        PropKind::True => PropKind::True,
+        PropKind::False => PropKind::False,
+        PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+            op: *op,
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+        },
+        PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+            term: term.clone(),
+            ty: substitute_type(types, *ty, subst),
+        },
+        PropKind::And(lhs, rhs) => PropKind::And(
+            Box::new(substitute_prop_types_in(types, lhs, subst)),
+            Box::new(substitute_prop_types_in(types, rhs, subst)),
+        ),
+        PropKind::Or(lhs, rhs) => PropKind::Or(
+            Box::new(substitute_prop_types_in(types, lhs, subst)),
+            Box::new(substitute_prop_types_in(types, rhs, subst)),
+        ),
+        PropKind::Implies(lhs, rhs) => PropKind::Implies(
+            Box::new(substitute_prop_types_in(types, lhs, subst)),
+            Box::new(substitute_prop_types_in(types, rhs, subst)),
+        ),
+        PropKind::Iff(lhs, rhs) => PropKind::Iff(
+            Box::new(substitute_prop_types_in(types, lhs, subst)),
+            Box::new(substitute_prop_types_in(types, rhs, subst)),
+        ),
+        PropKind::Not(inner) => {
+            PropKind::Not(Box::new(substitute_prop_types_in(types, inner, subst)))
+        }
+        PropKind::Forall { name, ty, body } => PropKind::Forall {
+            name: name.clone(),
+            ty: substitute_type(types, *ty, subst),
+            body: Box::new(substitute_prop_types_in(types, body, subst)),
+        },
+        PropKind::Exists { name, ty, body } => PropKind::Exists {
+            name: name.clone(),
+            ty: substitute_type(types, *ty, subst),
+            body: Box::new(substitute_prop_types_in(types, body, subst)),
+        },
+        PropKind::ForallProp { name, body } => PropKind::ForallProp {
+            name: name.clone(),
+            body: Box::new(substitute_prop_types_in(types, body, subst)),
+        },
+        PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+            name: name.clone(),
+            body: Box::new(substitute_prop_types_in(types, body, subst)),
+        },
+        PropKind::Companion {
+            name,
+            type_args,
+            args,
+        } => PropKind::Companion {
+            name: name.clone(),
+            type_args: type_args
+                .iter()
+                .map(|ty| substitute_type(types, *ty, subst))
+                .collect(),
+            args: args.clone(),
+        },
+        PropKind::Custom { name, args } => PropKind::Custom {
+            name: name.clone(),
+            args: args.clone(),
+        },
+    };
+    Prop {
+        kind,
+        span: prop.span,
     }
 }
 
@@ -8690,6 +9067,27 @@ fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, Type
                 .map(|member| substitute_type(types, member, subst))
                 .collect();
             normalize_union(types, members)
+        }
+        Type::Contract { base, contract } => {
+            let base = substitute_type(types, base, subst);
+            let pre = types
+                .contract_def(contract)
+                .map(|def| def.pre.clone())
+                .unwrap_or_default();
+            let post = types
+                .contract_def(contract)
+                .map(|def| def.post.clone())
+                .unwrap_or_default();
+            let pre = pre
+                .iter()
+                .map(|prop| substitute_prop_types_in(types, prop, subst))
+                .collect();
+            let post = post
+                .iter()
+                .map(|prop| substitute_prop_types_in(types, prop, subst))
+                .collect();
+            let contract = types.intern_contract(pre, post);
+            types.intern(Type::Contract { base, contract })
         }
         Type::Prim(_) | Type::Dict(_) => ty,
     }

@@ -118,6 +118,8 @@ pub enum TypeKindAst {
     Fun {
         params: Vec<TypeAst>,
         ret: Box<TypeAst>,
+        pre: Option<Box<PropAst>>,
+        post: Option<Box<PropAst>>,
     },
     Forall {
         params: Vec<TypeParamAst>,
@@ -180,6 +182,7 @@ pub enum ExprKindAst {
     Wildcard,
     Null,
     Dollar,
+    ParamRef(u32),
     Var(String),
     Call {
         callee: String,
@@ -1073,6 +1076,11 @@ impl Parser {
                 }
                 Some(params)
             })?;
+            let pre = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                Some(Box::new(self.parse_angle_prop()?))
+            } else {
+                None
+            };
             if !self.expect(
                 |kind| matches!(kind, TokenKind::FatArrow),
                 "E-PARSE-EXPECTED-FATARROW",
@@ -1081,11 +1089,18 @@ impl Parser {
                 return None;
             }
             let ret = self.parse_type()?;
+            let post = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                Some(Box::new(self.parse_angle_prop()?))
+            } else {
+                None
+            };
             let end_span = self.tokens[self.pos.saturating_sub(1)].span;
             return Some(TypeAst {
                 kind: TypeKindAst::Fun {
                     params,
                     ret: Box::new(ret),
+                    pre,
+                    post,
                 },
                 span: token.span.merge(end_span),
             });
@@ -1495,6 +1510,20 @@ impl Parser {
                 Some(ExprNode {
                     ast: ExprAst {
                         kind: ExprKindAst::Dollar,
+                        span,
+                    },
+                    node,
+                    start,
+                    end: self.pos,
+                })
+            }
+            TokenKind::DollarIndex(index) => {
+                self.pos += 1;
+                let span = token.span;
+                let node = self.add_expr_node(start, self.pos, SyntaxKind::Expr);
+                Some(ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::ParamRef(index),
                         span,
                     },
                     node,
@@ -2592,6 +2621,13 @@ impl Parser {
                 self.pos += 1;
                 Some(ExprAst {
                     kind: ExprKindAst::Dollar,
+                    span: token.span,
+                })
+            }
+            TokenKind::DollarIndex(index) => {
+                self.pos += 1;
+                Some(ExprAst {
+                    kind: ExprKindAst::ParamRef(index),
                     span: token.span,
                 })
             }

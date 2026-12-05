@@ -233,7 +233,23 @@ impl<'a> Lexer<'a> {
             '.' => TokenKind::Dot,
             '#' => TokenKind::Hash,
             '@' => TokenKind::At,
-            '$' => TokenKind::Dollar,
+            '$' => {
+                let mut value: u64 = 0;
+                let mut has_digits = false;
+                while let Some(c) = self.peek_char() {
+                    let Some(digit) = c.to_digit(10) else {
+                        break;
+                    };
+                    has_digits = true;
+                    value = value.saturating_mul(10).saturating_add(digit as u64);
+                    self.bump_char();
+                }
+                if has_digits {
+                    TokenKind::DollarIndex(value as u32)
+                } else {
+                    TokenKind::Dollar
+                }
+            }
             ';' => TokenKind::Semi,
             '_' => TokenKind::Underscore,
             '+' => TokenKind::Plus,

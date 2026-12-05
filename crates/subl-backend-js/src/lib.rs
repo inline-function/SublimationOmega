@@ -1799,7 +1799,7 @@ fn type_test(ir: &IrFile, ty: TypeId) -> String {
             .map(|member| type_test(ir, *member))
             .collect::<Vec<_>>()
             .join(" || "),
-        Type::Io(_) | Type::Fun { .. } => {
+        Type::Io(_) | Type::Fun { .. } | Type::Contract { .. } => {
             "(typeof __v === \"function\" || (__v !== null && typeof __v === \"object\" && typeof __v.run === \"function\"))"
                 .to_string()
         }

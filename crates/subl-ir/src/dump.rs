@@ -871,6 +871,10 @@ fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut St
             out.push_str(") => ");
             write_type(types, symbols, *ret, out);
         }
+        Type::Contract { base, contract } => {
+            write_type(types, symbols, *base, out);
+            let _ = write!(out, " <contract:{contract}>");
+        }
         Type::Forall { params, body } => {
             out.push_str("forall [");
             for (index, (param, kind)) in params.iter().enumerate() {

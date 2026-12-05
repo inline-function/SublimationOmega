@@ -53,6 +53,7 @@ pub enum TokenKind {
     Hash,
     At,
     Dollar,
+    DollarIndex(u32),
     Semi,
     Underscore,
 

@@ -63,6 +63,11 @@ pub enum Type {
     },
     Io(TypeId),
     Param(u32),
+    /// A function type refined by pre/post conditions.
+    Contract {
+        base: TypeId,
+        contract: u32,
+    },
     /// Hidden dictionary parameter for a constrained type parameter.
     Dict(DefId),
 }
@@ -126,12 +131,19 @@ pub struct TraitDef {
 /// Interned type table. The primitive types are always the first entries, in a
 /// fixed order, so `TypeId` output stays deterministic.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ContractDef {
+    pub pre: Vec<Prop>,
+    pub post: Vec<Prop>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct TypeTable {
     pub types: Vec<Type>,
     pub structs: Vec<StructDef>,
     pub unions: Vec<UnionDef>,
     pub aliases: Vec<AliasDef>,
     pub traits: Vec<TraitDef>,
+    pub contracts: Vec<ContractDef>,
 }
 
 impl TypeTable {
@@ -142,6 +154,7 @@ impl TypeTable {
             unions: Vec::new(),
             aliases: Vec::new(),
             traits: Vec::new(),
+            contracts: Vec::new(),
         };
         for prim in [
             Prim::Nat,
@@ -166,6 +179,23 @@ impl TypeTable {
             self.types.push(ty);
             id
         }
+    }
+
+    pub fn intern_contract(&mut self, pre: Vec<Prop>, post: Vec<Prop>) -> u32 {
+        if let Some(index) = self
+            .contracts
+            .iter()
+            .position(|existing| existing.pre == pre && existing.post == post)
+        {
+            return index as u32;
+        }
+        let id = self.contracts.len() as u32;
+        self.contracts.push(ContractDef { pre, post });
+        id
+    }
+
+    pub fn contract_def(&self, id: u32) -> Option<&ContractDef> {
+        self.contracts.get(id as usize)
     }
 
     pub fn prim(&mut self, prim: Prim) -> TypeId {
