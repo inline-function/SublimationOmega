@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
     FarkasSource, FarkasTerm, MatchArm, Prop, PropKind, RelOp, Term, TermPattern, TypeId, TypeTable,
@@ -1137,6 +1137,90 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
     rebuilt
 }
 
+fn term_symbols(term: &Term, out: &mut BTreeSet<String>) {
+    match term {
+        Term::App { func, args } => {
+            if let Term::Var(name) = func.as_ref() {
+                out.insert(name.clone());
+            }
+            term_symbols(func, out);
+            for arg in args {
+                term_symbols(arg, out);
+            }
+        }
+        Term::Add(lhs, rhs)
+        | Term::Sub(lhs, rhs)
+        | Term::Mul(lhs, rhs)
+        | Term::Div(lhs, rhs)
+        | Term::Cmp { lhs, rhs, .. } => {
+            term_symbols(lhs, out);
+            term_symbols(rhs, out);
+        }
+        Term::Field { receiver, .. } => term_symbols(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            term_symbols(cond, out);
+            term_symbols(then_branch, out);
+            term_symbols(else_branch, out);
+        }
+        Term::Lambda { body, .. } => term_symbols(body, out),
+        Term::Match { scrutinee, arms } => {
+            term_symbols(scrutinee, out);
+            for arm in arms {
+                term_symbols(&arm.body, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn prop_symbols(prop: &Prop, out: &mut BTreeSet<String>) {
+    match &prop.kind {
+        PropKind::Rel { lhs, rhs, .. } => {
+            term_symbols(lhs, out);
+            term_symbols(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => term_symbols(term, out),
+        PropKind::And(lhs, rhs)
+        | PropKind::Or(lhs, rhs)
+        | PropKind::Implies(lhs, rhs)
+        | PropKind::Iff(lhs, rhs) => {
+            prop_symbols(lhs, out);
+            prop_symbols(rhs, out);
+        }
+        PropKind::Not(inner) => prop_symbols(inner, out),
+        PropKind::Forall { body, .. } | PropKind::Exists { body, .. } => prop_symbols(body, out),
+        PropKind::ForallProp { body, .. } | PropKind::ExistsProp { body, .. } => {
+            prop_symbols(body, out)
+        }
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            for arg in args {
+                term_symbols(arg, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn equation_head(prop: &Prop) -> Option<String> {
+    match &prop.kind {
+        PropKind::Forall { body, .. } | PropKind::Exists { body, .. } => equation_head(body),
+        PropKind::Implies(_, conclusion) => equation_head(conclusion),
+        PropKind::Rel {
+            op: RelOp::Eq,
+            lhs: Term::App { func, .. },
+            ..
+        } => match func.as_ref() {
+            Term::Var(name) => Some(name.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let goal = normalize_prop(&subst_self(goal, self_term));
     let mut expanded: Vec<Prop> = facts
@@ -1166,7 +1250,17 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let mut current = goal.clone();
     for _ in 0..32 {
         let before = expanded.len();
-        for instance in instantiate_quantified_facts(&expanded, &current) {
+        let mut symbols = BTreeSet::new();
+        prop_symbols(&current, &mut symbols);
+        let relevant: Vec<Prop> = expanded
+            .iter()
+            .filter(|fact| match equation_head(fact) {
+                Some(head) => symbols.contains(&head),
+                None => true,
+            })
+            .cloned()
+            .collect();
+        for instance in instantiate_quantified_facts(&relevant, &current) {
             let instance = normalize_prop(&instance);
             if !expanded.iter().any(|fact| fact.kind == instance.kind) {
                 expanded.push(instance);

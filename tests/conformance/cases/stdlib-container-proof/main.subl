@@ -1,0 +1,8 @@
+fun main(): IO[Null] {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil))
+    ∴ stdlib::listLength(xs) = 2
+    var s: stdlib::NSet = stdlib::NSetCons(1, stdlib::NSetNil)
+    ∴ stdlib::setContains(s, 1) = True
+    ∴ stdlib::setContains(s, 2) = False
+    print(toStr(stdlib::listLength(xs)))
+}

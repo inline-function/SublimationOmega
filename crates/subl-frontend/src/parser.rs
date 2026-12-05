@@ -2439,7 +2439,7 @@ impl Parser {
                 let mut name = name;
                 while self.eat(|kind| matches!(kind, TokenKind::ColonColon)) {
                     let (segment, _, _) = self.parse_ident()?;
-                    name.push_str("::");
+                    name.push('.');
                     name.push_str(&segment);
                 }
                 let mut expr = ExprAst {

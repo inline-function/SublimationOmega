@@ -10,6 +10,60 @@ use subl_ir::{
 
 type TypeParams = BTreeMap<String, (u32, Kind)>;
 
+/// Immutable name-resolution context for lowering source expressions into
+/// structural logic terms. Global definitions are keyed by their dotted
+/// qualified names (for example `stdlib.listLength`).
+struct TermNames<'a> {
+    module: &'a str,
+    sigs: &'a BTreeMap<String, FunSig>,
+    structs: &'a BTreeMap<String, StructInfo>,
+    locals: Option<&'a BTreeMap<String, TypeId>>,
+}
+
+fn scoped_key<T>(map: &BTreeMap<String, T>, module: &str, name: &str) -> Option<String> {
+    if name.contains('.') {
+        return map.contains_key(name).then(|| name.to_string());
+    }
+    let mut scope = module;
+    loop {
+        if !scope.is_empty() {
+            let key = format!("{scope}.{name}");
+            if map.contains_key(&key) {
+                return Some(key);
+            }
+        }
+        match scope.rfind('.') {
+            Some(position) => scope = &scope[..position],
+            None => break,
+        }
+    }
+    map.contains_key(name).then(|| name.to_string())
+}
+
+fn resolve_term_name(raw: &str, names: Option<&TermNames>) -> String {
+    let Some(names) = names else {
+        return raw.to_string();
+    };
+    if raw.contains('.') {
+        return raw.to_string();
+    }
+    if names.locals.is_some_and(|locals| locals.contains_key(raw)) {
+        return raw.to_string();
+    }
+    if let Some(key) = scoped_key(names.sigs, names.module, raw) {
+        return key;
+    }
+    if let Some(key) = scoped_key(names.structs, names.module, raw) {
+        return key;
+    }
+    raw.to_string()
+}
+
+fn resolve_struct_name(raw: &str, names: Option<&TermNames>) -> Option<String> {
+    let names = names?;
+    scoped_key(names.structs, names.module, raw)
+}
+
 fn verify_goal(
     types: &TypeTable,
     certificates: &mut Vec<FarkasCertificate>,
@@ -498,6 +552,7 @@ pub fn lower(
             &axiom.module,
             &BTreeMap::new(),
             &mut diags,
+            None,
         ) {
             global_facts.push(prop);
         }
@@ -534,6 +589,7 @@ pub fn lower(
                         &decl.module,
                         &params_map,
                         &mut diags,
+                        None,
                     )
                 })
                 .into_iter()
@@ -740,6 +796,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
+                    None,
                 )
                 .into_iter()
                 .collect(),
@@ -754,6 +811,7 @@ pub fn lower(
                     &fun.module,
                     &params_map,
                     &mut diags,
+                    None,
                 )
                 .into_iter()
                 .collect(),
@@ -836,8 +894,7 @@ pub fn lower(
     //   fun f(n: Nat) = n + 1
     // yields `∀ n. f(n) = n + 1`. Block bodies and `when` matches do not.
     for fun in &ast.funs {
-        if !fun.module.is_empty()
-            || fun.is_root
+        if fun.is_root
             || fun.is_theorem
             || fun.receiver.is_some()
             || matches!(fun.body.kind, ExprKindAst::Block(_))
@@ -845,10 +902,22 @@ pub fn lower(
         {
             continue;
         }
-        let Some(body) = term_of_ast(&fun.body) else {
+        let Some(sig) = sigs.get(&qualified(&fun.module, &fun.name)) else {
             continue;
         };
-        let Some(sig) = sigs.get(&qualified(&fun.module, &fun.name)) else {
+        let locals: BTreeMap<String, TypeId> = fun
+            .params
+            .iter()
+            .zip(sig.params.iter())
+            .map(|(param, ty)| (param.name.clone(), *ty))
+            .collect();
+        let names = TermNames {
+            module: &fun.module,
+            sigs: &sigs,
+            structs: &structs,
+            locals: Some(&locals),
+        };
+        let Some(body) = term_of_ast_with(&fun.body, Some(&names)) else {
             continue;
         };
         let args: Vec<Term> = fun
@@ -857,7 +926,7 @@ pub fn lower(
             .map(|param| Term::Var(param.name.clone()))
             .collect();
         let head = Term::App {
-            func: Box::new(Term::Var(fun.name.clone())),
+            func: Box::new(Term::Var(qualified(&fun.module, &fun.name))),
             args,
         };
         let mut prop = Prop {
@@ -1762,7 +1831,7 @@ impl<'a> Lowerer<'a> {
 
                 let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
                 for (name, arg) in sig.param_names.iter().zip(args.iter()) {
-                    if let Some(term) = term_of_ast(arg) {
+                    if let Some(term) = self.resolve_term(arg) {
                         param_map.insert(name.clone(), term);
                     }
                 }
@@ -1788,7 +1857,7 @@ impl<'a> Lowerer<'a> {
 
                 let mut companion_args = Vec::new();
                 for arg in args {
-                    if let Some(term) = term_of_ast(arg) {
+                    if let Some(term) = self.resolve_term(arg) {
                         companion_args.push(term);
                     }
                 }
@@ -1906,7 +1975,7 @@ impl<'a> Lowerer<'a> {
 
             let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
             for (field, arg) in info.fields.iter().zip(args.iter()) {
-                if let Some(term) = term_of_ast(arg) {
+                if let Some(term) = self.resolve_term(arg) {
                     param_map.insert(field.name.clone(), term);
                 }
             }
@@ -1918,7 +1987,7 @@ impl<'a> Lowerer<'a> {
                         .fields
                         .iter()
                         .zip(args.iter())
-                        .filter_map(|(_, arg)| term_of_ast(arg))
+                        .filter_map(|(_, arg)| self.resolve_term(arg))
                         .collect(),
                 },
                 span,
@@ -1961,7 +2030,7 @@ impl<'a> Lowerer<'a> {
             for ((field, arg), field_ty) in
                 info.fields.iter().zip(args.iter()).zip(field_tys.iter())
             {
-                let Some(term) = term_of_ast(arg) else {
+                let Some(term) = self.resolve_term(arg) else {
                     continue;
                 };
                 let field_companion = Prop {
@@ -2325,7 +2394,33 @@ impl<'a> Lowerer<'a> {
         id
     }
 
+    fn resolve_term(&self, ast: &ExprAst) -> Option<Term> {
+        let names = TermNames {
+            module: &self.current_module,
+            sigs: self.sigs,
+            structs: self.structs,
+            locals: Some(&self.locals),
+        };
+        term_of_ast_with(ast, Some(&names))
+    }
+
+    fn bool_prop(&self, ast: &ExprAst) -> Prop {
+        let names = TermNames {
+            module: &self.current_module,
+            sigs: self.sigs,
+            structs: self.structs,
+            locals: Some(&self.locals),
+        };
+        Self::prop_of_bool_ast(ast, Some(&names))
+    }
+
     fn prop_from_ast(&mut self, ast: &PropAst, span: subl_ir::Span) -> Prop {
+        let names = TermNames {
+            module: &self.current_module,
+            sigs: self.sigs,
+            structs: self.structs,
+            locals: Some(&self.locals),
+        };
         prop_of_ast(
             ast,
             span,
@@ -2334,6 +2429,7 @@ impl<'a> Lowerer<'a> {
             &self.current_module,
             &self.type_params_map,
             self.diags,
+            Some(&names),
         )
         .unwrap_or(Prop {
             kind: PropKind::True,
@@ -3091,7 +3187,7 @@ impl<'a> Lowerer<'a> {
                 then_branch,
                 else_branch,
             } => {
-                let cond_prop = Self::prop_of_bool_ast(cond);
+                let cond_prop = self.bool_prop(cond);
                 let saved = self.facts.clone();
                 self.facts.push(cond_prop.clone());
                 self.check_post_body(then_branch, goals);
@@ -3113,6 +3209,12 @@ impl<'a> Lowerer<'a> {
                 for (index, stmt) in stmts.iter().enumerate() {
                     match stmt {
                         StmtAst::Axiom { prop, span } => {
+                            let names = TermNames {
+                                module: &self.current_module,
+                                sigs: self.sigs,
+                                structs: self.structs,
+                                locals: Some(&self.locals),
+                            };
                             if let Some(prop) = prop_of_ast(
                                 prop,
                                 *span,
@@ -3121,12 +3223,13 @@ impl<'a> Lowerer<'a> {
                                 &self.current_module,
                                 &self.type_params_map,
                                 self.diags,
+                                Some(&names),
                             ) {
                                 self.facts.push(prop);
                             }
                         }
                         StmtAst::Var(decl) => {
-                            if let Some(term) = term_of_ast(&decl.value) {
+                            if let Some(term) = self.resolve_term(&decl.value) {
                                 self.facts.push(Prop {
                                     kind: PropKind::Rel {
                                         op: RelOp::Eq,
@@ -3164,7 +3267,7 @@ impl<'a> Lowerer<'a> {
                 self.facts = saved;
             }
             _ => {
-                let Some(term) = term_of_ast(body) else {
+                let Some(term) = self.resolve_term(body) else {
                     self.diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "无法把函数体转换为算术项")
                             .with_span(body.span),
@@ -3190,11 +3293,13 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn prop_of_bool_ast(ast: &ExprAst) -> Prop {
+    fn prop_of_bool_ast(ast: &ExprAst, names: Option<&TermNames>) -> Prop {
         match &ast.kind {
             ExprKindAst::BinOp { op, lhs, rhs } => {
                 if let Some(rel) = rel_op(*op) {
-                    if let (Some(lhs), Some(rhs)) = (term_of_ast(lhs), term_of_ast(rhs)) {
+                    if let (Some(lhs), Some(rhs)) =
+                        (term_of_ast_with(lhs, names), term_of_ast_with(rhs, names))
+                    {
                         return Prop {
                             kind: PropKind::Rel { op: rel, lhs, rhs },
                             span: ast.span,
@@ -3203,8 +3308,8 @@ impl<'a> Lowerer<'a> {
                 }
 
                 if matches!(op, BinOp::And | BinOp::Or) {
-                    let lhs = Self::prop_of_bool_ast(lhs);
-                    let rhs = Self::prop_of_bool_ast(rhs);
+                    let lhs = Self::prop_of_bool_ast(lhs, names);
+                    let rhs = Self::prop_of_bool_ast(rhs, names);
                     let kind = if matches!(op, BinOp::And) {
                         PropKind::And(Box::new(lhs), Box::new(rhs))
                     } else {
@@ -3280,7 +3385,7 @@ impl<'a> Lowerer<'a> {
             cond.span,
             "`if` 条件必须是 `Bool`",
         );
-        let cond_prop = Self::prop_of_bool_ast(cond);
+        let cond_prop = self.bool_prop(cond);
 
         let saved = self.facts.clone();
         self.facts.push(cond_prop.clone());
@@ -4176,7 +4281,7 @@ impl<'a> Lowerer<'a> {
                         break;
                     }
                     let id = self.lower_var_decl(decl);
-                    if let Some(term) = term_of_ast(&decl.value) {
+                    if let Some(term) = self.resolve_term(&decl.value) {
                         self.facts.push(Prop {
                             kind: PropKind::Rel {
                                 op: RelOp::Eq,
@@ -4214,6 +4319,12 @@ impl<'a> Lowerer<'a> {
                     prop,
                     span: prop_span,
                 } => {
+                    let names = TermNames {
+                        module: &self.current_module,
+                        sigs: self.sigs,
+                        structs: self.structs,
+                        locals: Some(&self.locals),
+                    };
                     if let Some(prop) = prop_of_ast(
                         prop,
                         *prop_span,
@@ -4222,6 +4333,7 @@ impl<'a> Lowerer<'a> {
                         &self.current_module,
                         &self.type_params_map,
                         self.diags,
+                        Some(&names),
                     ) {
                         let id = self.intern_prop(prop.clone());
                         self.facts.push(prop);
@@ -4667,7 +4779,7 @@ impl<'a> Lowerer<'a> {
         scrutinee_ty: TypeId,
         span: subl_ir::Span,
     ) -> Option<Prop> {
-        let term = term_of_ast(scrutinee)?;
+        let term = self.resolve_term(scrutinee)?;
         match pattern {
             PatternAst::Nat(value) => Some(Prop {
                 kind: PropKind::Rel {
@@ -4783,7 +4895,7 @@ impl<'a> Lowerer<'a> {
                     guard.span,
                     "分支守卫必须是 `Bool`",
                 );
-                let guard_prop = Self::prop_of_bool_ast(guard);
+                let guard_prop = self.bool_prop(guard);
                 branch_prop = Some(match branch_prop {
                     Some(pattern_prop) => Prop {
                         kind: PropKind::And(Box::new(pattern_prop), Box::new(guard_prop)),
@@ -5379,11 +5491,17 @@ fn alpha_match_pattern(
     }
 }
 
-fn term_pattern_of_ast(pattern: &PatternAst) -> Option<TermPattern> {
+fn term_pattern_of_ast(pattern: &PatternAst, names: Option<&TermNames>) -> Option<TermPattern> {
     match pattern {
         PatternAst::Wild => Some(TermPattern::Wild),
         PatternAst::Name(name) if name == "_" => Some(TermPattern::Wild),
         PatternAst::Name(name) => {
+            if let Some(key) = resolve_struct_name(name, names) {
+                return Some(TermPattern::Ctor {
+                    name: key,
+                    bindings: Vec::new(),
+                });
+            }
             let first = name.chars().next()?;
             if first.is_uppercase() {
                 Some(TermPattern::Ctor {
@@ -5395,11 +5513,9 @@ fn term_pattern_of_ast(pattern: &PatternAst) -> Option<TermPattern> {
             }
         }
         PatternAst::Is { name, bindings } => {
-            if bindings.is_empty() {
-                return None;
-            }
+            let key = resolve_struct_name(name, names)?;
             Some(TermPattern::Ctor {
-                name: name.clone(),
+                name: key,
                 bindings: bindings.clone(),
             })
         }
@@ -5409,7 +5525,7 @@ fn term_pattern_of_ast(pattern: &PatternAst) -> Option<TermPattern> {
     }
 }
 
-fn term_of_ast(ast: &ExprAst) -> Option<Term> {
+fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
     match &ast.kind {
         ExprKindAst::Nat(value) => Some(Term::Nat(*value)),
         ExprKindAst::Str(value) => Some(Term::Str(value.clone())),
@@ -5418,22 +5534,22 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
             let (numerator, denominator) = rat_literal(value)?;
             Some(Term::Rat(numerator, denominator))
         }
-        ExprKindAst::Var(name) => Some(Term::Var(name.clone())),
+        ExprKindAst::Var(name) => Some(Term::Var(resolve_term_name(name, names))),
         ExprKindAst::Null => Some(Term::Null),
         ExprKindAst::Dollar => Some(Term::SelfValue),
         ExprKindAst::Call { callee, args, .. } => {
             let mut lowered = Vec::new();
             for arg in args {
-                lowered.push(term_of_ast(arg)?);
+                lowered.push(term_of_ast_with(arg, names)?);
             }
             Some(Term::App {
-                func: Box::new(Term::Var(callee.clone())),
+                func: Box::new(Term::Var(resolve_term_name(callee, names))),
                 args: lowered,
             })
         }
-        ExprKindAst::FunRef { callee, .. } => Some(Term::Var(callee.clone())),
+        ExprKindAst::FunRef { callee, .. } => Some(Term::Var(resolve_term_name(callee, names))),
         ExprKindAst::Field { receiver, name } => Some(Term::Field {
-            receiver: Box::new(term_of_ast(receiver)?),
+            receiver: Box::new(term_of_ast_with(receiver, names)?),
             name: name.clone(),
         }),
         ExprKindAst::MethodCall {
@@ -5441,9 +5557,9 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
             method,
             args,
         } => {
-            let mut lowered = vec![term_of_ast(receiver)?];
+            let mut lowered = vec![term_of_ast_with(receiver, names)?];
             for arg in args {
-                lowered.push(term_of_ast(arg)?);
+                lowered.push(term_of_ast_with(arg, names)?);
             }
             Some(Term::App {
                 func: Box::new(Term::Var(method.clone())),
@@ -5456,22 +5572,22 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
             else_branch,
         } => {
             let else_branch = match else_branch {
-                Some(branch) => term_of_ast(branch)?,
+                Some(branch) => term_of_ast_with(branch, names)?,
                 None => Term::Null,
             };
             Some(Term::If {
-                cond: Box::new(term_of_ast(cond)?),
-                then_branch: Box::new(term_of_ast(then_branch)?),
+                cond: Box::new(term_of_ast_with(cond, names)?),
+                then_branch: Box::new(term_of_ast_with(then_branch, names)?),
                 else_branch: Box::new(else_branch),
             })
         }
         ExprKindAst::Lambda { params, body, .. } => Some(Term::Lambda {
             params: params.iter().map(|param| param.name.clone()).collect(),
-            body: Box::new(term_of_ast(body)?),
+            body: Box::new(term_of_ast_with(body, names)?),
         }),
         ExprKindAst::BinOp { op, lhs, rhs } => {
-            let lhs = term_of_ast(lhs)?;
-            let rhs = term_of_ast(rhs)?;
+            let lhs = term_of_ast_with(lhs, names)?;
+            let rhs = term_of_ast_with(rhs, names)?;
             if let Some(rel) = rel_op(*op) {
                 return Some(Term::Cmp {
                     op: rel,
@@ -5488,14 +5604,14 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
             })
         }
         ExprKindAst::When { scrutinee, arms } => {
-            let scrutinee = term_of_ast(scrutinee)?;
+            let scrutinee = term_of_ast_with(scrutinee, names)?;
             let mut lowered = Vec::new();
             for arm in arms {
                 if arm.guard.is_some() {
                     return None;
                 }
-                let pattern = term_pattern_of_ast(&arm.pattern)?;
-                let body = term_of_ast(&arm.body)?;
+                let pattern = term_pattern_of_ast(&arm.pattern, names)?;
+                let body = term_of_ast_with(&arm.body, names)?;
                 lowered.push(MatchArm { pattern, body });
             }
             Some(Term::Match {
@@ -5507,6 +5623,7 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prop_of_ast(
     ast: &PropAst,
     span: subl_ir::Span,
@@ -5515,19 +5632,20 @@ fn prop_of_ast(
     module: &str,
     params: &TypeParams,
     diags: &mut Vec<Diagnostic>,
+    names: Option<&TermNames>,
 ) -> Option<Prop> {
     let kind = match ast {
         PropAst::Atom(name) => PropKind::Atom(name.clone()),
         PropAst::True => PropKind::True,
         PropAst::False => PropKind::False,
         PropAst::Rel { op, lhs, rhs } => {
-            let lhs = term_of_ast(lhs).or_else(|| {
+            let lhs = term_of_ast_with(lhs, names).or_else(|| {
                 diags.push(
                     Diagnostic::error("E-CANNOT-PROVE", "命题左侧不是算术表达式").with_span(span),
                 );
                 None
             })?;
-            let rhs = term_of_ast(rhs).or_else(|| {
+            let rhs = term_of_ast_with(rhs, names).or_else(|| {
                 diags.push(
                     Diagnostic::error("E-CANNOT-PROVE", "命题右侧不是算术表达式").with_span(span),
                 );
@@ -5536,7 +5654,7 @@ fn prop_of_ast(
             PropKind::Rel { op: *op, lhs, rhs }
         }
         PropAst::TypeOf { expr, ty } => {
-            let term = term_of_ast(expr).or_else(|| {
+            let term = term_of_ast_with(expr, names).or_else(|| {
                 diags.push(
                     Diagnostic::error("E-CANNOT-PROVE", "类型归属的左侧不是项").with_span(span),
                 );
@@ -5548,7 +5666,7 @@ fn prop_of_ast(
         PropAst::Custom { name, args } => {
             let mut terms = Vec::new();
             for arg in args {
-                let Some(term) = term_of_ast(arg) else {
+                let Some(term) = term_of_ast_with(arg, names) else {
                     diags.push(
                         Diagnostic::error("E-CANNOT-PROVE", "自定义命题实参不是项").with_span(span),
                     );
@@ -5563,38 +5681,38 @@ fn prop_of_ast(
         }
         PropAst::And(lhs, rhs) => PropKind::And(
             Box::new(prop_of_ast(
-                lhs, span, types, type_names, module, params, diags,
+                lhs, span, types, type_names, module, params, diags, names,
             )?),
             Box::new(prop_of_ast(
-                rhs, span, types, type_names, module, params, diags,
+                rhs, span, types, type_names, module, params, diags, names,
             )?),
         ),
         PropAst::Or(lhs, rhs) => PropKind::Or(
             Box::new(prop_of_ast(
-                lhs, span, types, type_names, module, params, diags,
+                lhs, span, types, type_names, module, params, diags, names,
             )?),
             Box::new(prop_of_ast(
-                rhs, span, types, type_names, module, params, diags,
+                rhs, span, types, type_names, module, params, diags, names,
             )?),
         ),
         PropAst::Implies(lhs, rhs) => PropKind::Implies(
             Box::new(prop_of_ast(
-                lhs, span, types, type_names, module, params, diags,
+                lhs, span, types, type_names, module, params, diags, names,
             )?),
             Box::new(prop_of_ast(
-                rhs, span, types, type_names, module, params, diags,
+                rhs, span, types, type_names, module, params, diags, names,
             )?),
         ),
         PropAst::Iff(lhs, rhs) => PropKind::Iff(
             Box::new(prop_of_ast(
-                lhs, span, types, type_names, module, params, diags,
+                lhs, span, types, type_names, module, params, diags, names,
             )?),
             Box::new(prop_of_ast(
-                rhs, span, types, type_names, module, params, diags,
+                rhs, span, types, type_names, module, params, diags, names,
             )?),
         ),
         PropAst::Not(inner) => PropKind::Not(Box::new(prop_of_ast(
-            inner, span, types, type_names, module, params, diags,
+            inner, span, types, type_names, module, params, diags, names,
         )?)),
         PropAst::Forall { name, ty, body } => {
             let ty = resolve_type_in(types, type_names, module, params, ty, diags);
@@ -5602,20 +5720,20 @@ fn prop_of_ast(
                 name: name.clone(),
                 ty,
                 body: Box::new(prop_of_ast(
-                    body, span, types, type_names, module, params, diags,
+                    body, span, types, type_names, module, params, diags, names,
                 )?),
             }
         }
         PropAst::ForallProp { name, body } => PropKind::ForallProp {
             name: name.clone(),
             body: Box::new(prop_of_ast(
-                body, span, types, type_names, module, params, diags,
+                body, span, types, type_names, module, params, diags, names,
             )?),
         },
         PropAst::ExistsProp { name, body } => PropKind::ExistsProp {
             name: name.clone(),
             body: Box::new(prop_of_ast(
-                body, span, types, type_names, module, params, diags,
+                body, span, types, type_names, module, params, diags, names,
             )?),
         },
         PropAst::Exists { name, ty, body } => {
@@ -5624,7 +5742,7 @@ fn prop_of_ast(
                 name: name.clone(),
                 ty,
                 body: Box::new(prop_of_ast(
-                    body, span, types, type_names, module, params, diags,
+                    body, span, types, type_names, module, params, diags, names,
                 )?),
             }
         }

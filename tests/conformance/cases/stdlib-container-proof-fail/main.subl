@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil))
+    ∴ stdlib::listLength(xs) = 3
+    print("x")
+}
