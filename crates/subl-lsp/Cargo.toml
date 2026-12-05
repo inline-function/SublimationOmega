@@ -1,0 +1,28 @@
+[package]
+name = "subl-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Sublimation Omega language server (stdio JSON-RPC)"
+
+[lib]
+name = "subl_lsp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "subl-lsp"
+path = "src/main.rs"
+
+[dependencies]
+subl-frontend = { path = "../subl-frontend" }
+subl-ir = { path = "../subl-ir" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+lsp-types.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
