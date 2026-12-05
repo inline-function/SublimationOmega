@@ -3,25 +3,25 @@
 
 @theorem
 fun addComm(a: Nat, b: Nat): Null<a + b = b + a> {
-    axiom True
+    #ring[a + b = b + a]
 }
 
 @theorem
 fun addAssoc(a: Nat, b: Nat, c: Nat): Null<a + b + c = a + (b + c)> {
-    axiom True
+    #ring[a + b + c = a + (b + c)]
 }
 
 @theorem
 fun addZero(a: Nat): Null<a + 0 = a> {
-    axiom True
+    #ring[a + 0 = a]
 }
 
 @theorem
 fun mulOne(a: Nat): Null<a * 1 = a> {
-    axiom True
+    #ring[a * 1 = a]
 }
 
 @theorem
 fun mulZero(a: Nat): Null<a * 0 = 0> {
-    axiom True
+    #ring[a * 0 = 0]
 }

@@ -249,4 +249,4 @@ map  : IO[T].((T) => U) => IO[U]
 | M0 管道打通 | 进行中：`hello.subl → .sir → .mjs → node` |
 | M1–M8 | 已落地：见 PROGRESS.md 的勾选项 |
 
-实现细节见 [PROGRESS.md](PROGRESS.md)；上下文系统见 [CONTEXT.md](CONTEXT.md)；定理库与策略见 [THEOREMS.md](THEOREMS.md)。
+实现细节见 [PROGRESS.md](PROGRESS.md)；上下文系统见 [CONTEXT.md](CONTEXT.md)；定理库与策略见 [THEOREMS.md](THEOREMS.md)；编译性能见 [PERF.md](PERF.md)。

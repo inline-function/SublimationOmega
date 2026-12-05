@@ -94,8 +94,8 @@ use crate::parser::{
     PropAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
 };
 use crate::prove::{
-    farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with, subst_self,
-    subst_term, subst_term_with,
+    farkas_certificates, linarith_prove, prove_with_types, ring_prove, simp_prove, subst_prop_with,
+    subst_self, subst_term, subst_term_with,
 };
 
 #[derive(Clone)]
@@ -7910,6 +7910,7 @@ impl<'a> Lowerer<'a> {
                     let prop = self.prop_from_ast(prop, *strategy_span);
                     let proven = match name.as_str() {
                         "simp" => simp_prove(&prop),
+                        "ring" => ring_prove(&prop),
                         "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
                         "auto" | "peano" => verify_goal(
                             self.types,

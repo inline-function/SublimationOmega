@@ -180,7 +180,7 @@
 - [x] 结构化伴生命题 `PropKind::Companion` 与蕴含事实上的 modus ponens 推导
 - [x] 定理后件自由变量实例化（形式绑定名 → 定理后件重命名）
 - [x] 结构体构造上文：`struct A(n: Nat)<n > 0>` 验证与上下文注入
-- [x] 策略语句 `#simp[命题]` / `#linarith[命题]` / `#auto[命题]` / `#peano[命题]`（薄封装，复用自动证明器与 Nat 归纳）
+- [x] 策略语句 `#simp[命题]` / `#ring[命题]` / `#linarith[命题]` / `#auto[命题]` / `#peano[命题]`（薄封装，复用自动证明器与 Nat 归纳）
 - [x] 策略失败 `E-STRATEGY-FAIL` 与未知策略 `E-STRATEGY-UNKNOWN`
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
@@ -261,6 +261,10 @@
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
 - [x] 联合与字典运行时：标称联合分派、`is Trait` witness 检查、子 trait → 父 trait 上转与字典转发
 - [x] conformance 套件（持续扩充，当前覆盖全部已实现语义）
+- [x] conformance 有界并行执行（独立用例并行编译/发射/运行）
+- [x] 编译阶段计时开关 `SUBL_TIMING` / `SUBL_TIMING_PROOF`
+- [x] stdlib `map` 成员关系公理量词化，避免每次编译触发大范围证明搜索
+- [x] `#ring` 快速半环归一化策略
 
 ## M6–M8
 

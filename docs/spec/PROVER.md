@@ -19,7 +19,7 @@
 | Nat 归纳（线性目标） | `∀ n : Nat. 2 * n >= n`、`n < n + 1`、`n + 0 = n` | ✅ |
 | ADT 结构归纳 | `∀ xs ys. listLength(append(xs, ys)) = listLength(xs) + listLength(ys)` | ✅ |
 | 符号容器定义展开 | `∀ a b c. nlistSum(nlist3(a, b, c)) = a + b + c` | ✅ |
-| 策略语句 | `#simp[...]`、`#linarith[...]`、`#auto[...]` | ✅ |
+| 策略语句 | `#simp[...]`、`#ring[...]`、`#linarith[...]`、`#auto[...]`、`#peano[...]` | ✅ |
 | 量词蕴含实例化 | `∀ x : Real. ¬Rational<x> → Irrational<x>` + `¬Rational<r>` ⊢ `Irrational<r>` | ✅ |
 | 非构造性存在证明 | 无理数的无理数次方为有理数（`examples/proofs/irrational-power/`） | ✅ |
 

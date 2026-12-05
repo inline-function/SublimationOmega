@@ -2600,6 +2600,61 @@ pub fn simp_prove(prop: &Prop) -> bool {
     prop_holds(prop, &BTreeMap::new()).unwrap_or(false)
 }
 
+/// Fast normalization-based check for semiring identities such as
+/// `a + b = b + a` and `a * 1 = a`. It deliberately does not invoke the full
+/// fact-based prover, so it stays cheap inside large stdlib contexts.
+pub fn ring_prove(prop: &Prop) -> bool {
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &prop.kind
+    else {
+        return false;
+    };
+    ring_normalize(lhs) == ring_normalize(rhs)
+}
+
+fn ring_normalize(term: &Term) -> Term {
+    match term {
+        Term::Add(lhs, rhs) => normalize_add(&Term::Add(
+            Box::new(ring_normalize(lhs)),
+            Box::new(ring_normalize(rhs)),
+        )),
+        Term::Sub(lhs, rhs) => {
+            let lhs = ring_normalize(lhs);
+            let rhs = ring_normalize(rhs);
+            match (&lhs, &rhs) {
+                (value, Term::Nat(0)) => value.clone(),
+                (Term::Nat(left), Term::Nat(right)) if left >= right => {
+                    Term::Nat(left - right)
+                }
+                _ => Term::Sub(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+        Term::Mul(lhs, rhs) => {
+            let lhs = ring_normalize(lhs);
+            let rhs = ring_normalize(rhs);
+            match (&lhs, &rhs) {
+                (Term::Nat(0), _) | (_, Term::Nat(0)) => Term::Nat(0),
+                (Term::Nat(1), value) | (value, Term::Nat(1)) => value.clone(),
+                (Term::Nat(left), Term::Nat(right)) => Term::Nat(left * right),
+                _ => Term::Mul(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+        Term::Div(lhs, rhs) => {
+            let lhs = ring_normalize(lhs);
+            let rhs = ring_normalize(rhs);
+            match (&lhs, &rhs) {
+                (Term::Nat(0), Term::Nat(value)) if *value != 0 => Term::Nat(0),
+                (Term::Nat(left), Term::Nat(right)) if *right != 0 => Term::Nat(left / right),
+                _ => Term::Div(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+        _ => term.clone(),
+    }
+}
+
 pub fn linarith_prove(
     facts: &[Prop],
     goal: &Prop,
