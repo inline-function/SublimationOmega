@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    var f = { => 1 }
+    print(toStr(f()))
+}

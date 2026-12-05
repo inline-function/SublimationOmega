@@ -7894,6 +7894,31 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
                     let ty = self.substitute(field.ty, &subst);
+                    if let BindPatternAst::Name {
+                        ty: Some(annotation),
+                        ..
+                    } = binding
+                    {
+                        let expected = resolve_type_in(
+                            self.types,
+                            self.type_names,
+                            &self.current_module,
+                            &self.type_params_map,
+                            annotation,
+                            self.diags,
+                        );
+                        if !is_subtype(self.types, ty, expected)
+                            && !is_subtype(self.types, expected, ty)
+                        {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-TYPE-MISMATCH",
+                                    "模式绑定类型与字段类型不一致",
+                                )
+                                .with_span(span),
+                            );
+                        }
+                    }
                     let source = bind_pattern_name(binding);
                     if source != "_" {
                         if !seen_bindings.insert(source.to_string()) {
@@ -7990,6 +8015,31 @@ impl<'a> Lowerer<'a> {
                 let mut seen = BTreeSet::new();
                 for (index, part) in parts.iter().enumerate() {
                     let ty = items.get(index).copied().unwrap_or(self.null_ty);
+                    if let BindPatternAst::Name {
+                        ty: Some(annotation),
+                        ..
+                    } = part
+                    {
+                        let expected = resolve_type_in(
+                            self.types,
+                            self.type_names,
+                            &self.current_module,
+                            &self.type_params_map,
+                            annotation,
+                            self.diags,
+                        );
+                        if !is_subtype(self.types, ty, expected)
+                            && !is_subtype(self.types, expected, ty)
+                        {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-TYPE-MISMATCH",
+                                    "模式绑定类型与元组组件类型不一致",
+                                )
+                                .with_span(span),
+                            );
+                        }
+                    }
                     let source = bind_pattern_name(part);
                     if source != "_" {
                         if !seen.insert(source.to_string()) {
