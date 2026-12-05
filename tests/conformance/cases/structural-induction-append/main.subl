@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    ∴ ∀ xs : stdlib::List[Nat]. ∀ ys : stdlib::List[Nat]. stdlib::listLength(stdlib::listAppend(xs, ys)) = stdlib::listLength(xs) + stdlib::listLength(ys) ;
+    print("ok")
+}

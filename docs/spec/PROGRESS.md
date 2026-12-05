@@ -62,6 +62,11 @@
 - [x] stdlib 模块函数自然等式：`stdlib.listLength` / `stdlib.setContains` 等可展开
 - [x] 等式实例化按目标符号过滤，避免全局等式库造成的组合爆炸
 - [x] 真实 stdlib 容器证明用例：`stdlib::listLength` / `stdlib::setContains`
+- [x] ADT 结构归纳：按联合构造子分情况，递归字段注入归纳假设
+- [x] 归纳支持符号化容器目标：`∀ xs ys. listLength(append(xs, ys)) = listLength(xs) + listLength(ys)`
+- [x] 等式实例化改为按左端模式匹配，避免笛卡尔实例化
+- [x] 仅当 `Match`/`If` 的判别项可归约时才展开定义，防止符号变量无限展开
+- [x] 加法项规范化（常量合并、结合/交换排序、`0 + x = x`）
 - [x] 自定义命题直接用 `p<a, ...>` 书写（无声明关键字），作为不透明原子命题，事实由 `axiom` 提供
 - [x] 二元自定义命题中缀写法 `a ∈ b`
 - [x] 尖括号命题分组 `<p>` 与 `: <p>`（无返回类型时返回 `Null` 的后件）

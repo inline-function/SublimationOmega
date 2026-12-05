@@ -1,10 +1,42 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
-    FarkasSource, FarkasTerm, MatchArm, Prop, PropKind, RelOp, Term, TermPattern, TypeId, TypeTable,
+    FarkasSource, FarkasTerm, MatchArm, Prop, PropKind, RelOp, Term, TermPattern, Type, TypeId,
+    TypeTable,
 };
 
 use crate::lower::is_subtype;
+
+thread_local! {
+    static NORMALIZE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REWRITE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct DepthGuard(&'static std::thread::LocalKey<std::cell::Cell<usize>>);
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0
+            .with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+fn depth_enter(
+    key: &'static std::thread::LocalKey<std::cell::Cell<usize>>,
+    limit: usize,
+) -> Option<DepthGuard> {
+    let depth = key.with(|depth| {
+        let next = depth.get() + 1;
+        depth.set(next);
+        next
+    });
+    if depth > limit {
+        key.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        None
+    } else {
+        Some(DepthGuard(key))
+    }
+}
 
 /// Small proof engine: propositional reasoning, linear arithmetic over
 /// integers (multiple variables), and quantifier/induction tactics. It
@@ -179,6 +211,18 @@ fn prove_depth(
             if *ty == nat_ty {
                 return prove_by_induction(facts, name, body, self_term, nat_ty, types, depth + 1);
             }
+            if let Some(table) = types {
+                return prove_by_adt_induction(
+                    table,
+                    facts,
+                    name,
+                    *ty,
+                    body,
+                    self_term,
+                    nat_ty,
+                    depth + 1,
+                );
+            }
             false
         }
         PropKind::Exists { name, body, .. } => {
@@ -238,6 +282,80 @@ fn prove_by_induction(
     let mut extended = facts.to_vec();
     extended.push(hypothesis);
     prove_depth(&extended, &goal, self_term, nat_ty, types, depth + 1)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prove_by_adt_induction(
+    table: &TypeTable,
+    facts: &[Prop],
+    name: &str,
+    ty: TypeId,
+    body: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    let Type::Named { def, .. } = table.get(ty) else {
+        return false;
+    };
+    let Some(union) = table.union_def(*def) else {
+        return false;
+    };
+    if union.members.is_empty() {
+        return true;
+    }
+
+    for (constructor_index, member) in union.members.iter().enumerate() {
+        let Some(constructor_def) = type_head_def_of(table, *member) else {
+            return false;
+        };
+        let Some(constructor) = table.struct_def(constructor_def) else {
+            return false;
+        };
+
+        let mut case_facts = facts.to_vec();
+        let mut args = Vec::new();
+        for (field_index, field) in constructor.fields.iter().enumerate() {
+            let variable = format!("__ind_{name}_{constructor_index}_{field_index}");
+            let term = Term::Var(variable);
+            if type_head_def_of(table, field.ty) == Some(*def) {
+                case_facts.push(subst_named(body, name, &term));
+            }
+            args.push(term);
+        }
+
+        let constructor_term = if args.is_empty() {
+            Term::Var(constructor.name.clone())
+        } else {
+            Term::App {
+                func: Box::new(Term::Var(constructor.name.clone())),
+                args,
+            }
+        };
+        let instance = subst_named(body, name, &constructor_term);
+        if !prove_depth(
+            &case_facts,
+            &instance,
+            self_term,
+            nat_ty,
+            Some(table),
+            depth + 1,
+        ) {
+            return false;
+        }
+    }
+    true
+}
+
+fn type_head_def_of(table: &TypeTable, ty: TypeId) -> Option<subl_ir::DefId> {
+    match table.get(ty) {
+        Type::Named { def, .. } => Some(*def),
+        Type::App { func, .. } => match table.get(*func) {
+            Type::Named { def, .. } => Some(*def),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn fresh_variable(base: &str, facts: &[Prop], body: &Prop) -> String {
@@ -857,11 +975,14 @@ fn normalize_cmp(op: RelOp, lhs: &Term, rhs: &Term) -> Term {
 }
 
 fn normalize_term(term: &Term) -> Term {
+    let Some(_guard) = depth_enter(&NORMALIZE_DEPTH, 64) else {
+        return term.clone();
+    };
     match term {
         Term::Add(lhs, rhs) => {
             let lhs = normalize_term(lhs);
             let rhs = normalize_term(rhs);
-            fold_nat_binop(&lhs, &rhs, BinFold::Add)
+            normalize_add(&Term::Add(Box::new(lhs), Box::new(rhs)))
         }
         Term::Sub(lhs, rhs) => {
             let lhs = normalize_term(lhs);
@@ -932,16 +1053,45 @@ fn normalize_term(term: &Term) -> Term {
 }
 
 enum BinFold {
-    Add,
     Sub,
     Mul,
     Div,
 }
 
+fn flatten_add(term: &Term, out: &mut Vec<Term>) {
+    if let Term::Add(lhs, rhs) = term {
+        flatten_add(lhs, out);
+        flatten_add(rhs, out);
+    } else {
+        out.push(term.clone());
+    }
+}
+
+fn normalize_add(term: &Term) -> Term {
+    let mut parts = Vec::new();
+    flatten_add(term, &mut parts);
+    let mut constant: u64 = 0;
+    let mut symbolic = Vec::new();
+    for part in parts {
+        match part {
+            Term::Nat(value) => constant = constant.saturating_add(value),
+            other => symbolic.push(other),
+        }
+    }
+    symbolic.sort();
+    let mut result = (constant != 0).then_some(Term::Nat(constant));
+    for part in symbolic.into_iter().rev() {
+        result = Some(match result {
+            Some(acc) => Term::Add(Box::new(part), Box::new(acc)),
+            None => part,
+        });
+    }
+    result.unwrap_or(Term::Nat(0))
+}
+
 fn fold_nat_binop(lhs: &Term, rhs: &Term, fold: BinFold) -> Term {
     if let (Term::Nat(left), Term::Nat(right)) = (lhs, rhs) {
         let folded = match fold {
-            BinFold::Add => left.checked_add(*right),
             BinFold::Sub => left.checked_sub(*right),
             BinFold::Mul => left.checked_mul(*right),
             BinFold::Div => {
@@ -957,7 +1107,6 @@ fn fold_nat_binop(lhs: &Term, rhs: &Term, fold: BinFold) -> Term {
         }
     }
     match fold {
-        BinFold::Add => Term::Add(Box::new(lhs.clone()), Box::new(rhs.clone())),
         BinFold::Sub => Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())),
         BinFold::Mul => Term::Mul(Box::new(lhs.clone()), Box::new(rhs.clone())),
         BinFold::Div => Term::Div(Box::new(lhs.clone()), Box::new(rhs.clone())),
@@ -1051,6 +1200,9 @@ fn collect_equalities(facts: &[Prop]) -> Vec<(Term, Term)> {
 }
 
 fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
+    let Some(_guard) = depth_enter(&REWRITE_DEPTH, 64) else {
+        return term.clone();
+    };
     if *fuel == 0 {
         return term.clone();
     }
@@ -1058,7 +1210,7 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
         Term::Add(lhs, rhs) => {
             let lhs = rewrite_term(lhs, eqs, fuel);
             let rhs = rewrite_term(rhs, eqs, fuel);
-            fold_nat_binop(&lhs, &rhs, BinFold::Add)
+            normalize_add(&Term::Add(Box::new(lhs), Box::new(rhs)))
         }
         Term::Sub(lhs, rhs) => {
             let lhs = rewrite_term(lhs, eqs, fuel);
@@ -1137,6 +1289,7 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
     rebuilt
 }
 
+#[allow(dead_code)]
 fn term_symbols(term: &Term, out: &mut BTreeSet<String>) {
     match term {
         Term::App { func, args } => {
@@ -1177,6 +1330,7 @@ fn term_symbols(term: &Term, out: &mut BTreeSet<String>) {
     }
 }
 
+#[allow(dead_code)]
 fn prop_symbols(prop: &Prop, out: &mut BTreeSet<String>) {
     match &prop.kind {
         PropKind::Rel { lhs, rhs, .. } => {
@@ -1221,6 +1375,192 @@ fn equation_head(prop: &Prop) -> Option<String> {
     }
 }
 
+fn collect_forall_binders(prop: &Prop) -> (Vec<String>, &Prop) {
+    let mut binders = Vec::new();
+    let mut current = prop;
+    while let PropKind::Forall { name, body, .. } = &current.kind {
+        binders.push(name.clone());
+        current = body;
+    }
+    (binders, current)
+}
+
+fn match_term_pattern(
+    pattern: &Term,
+    actual: &Term,
+    binders: &BTreeSet<String>,
+    bindings: &mut BTreeMap<String, Term>,
+) -> bool {
+    match (pattern, actual) {
+        (Term::Var(name), _) if binders.contains(name) => match bindings.get(name) {
+            Some(existing) => existing == actual,
+            None => {
+                bindings.insert(name.clone(), actual.clone());
+                true
+            }
+        },
+        (Term::Var(left), Term::Var(right)) => left == right,
+        (Term::Nat(left), Term::Nat(right)) => left == right,
+        (Term::Rat(left_n, left_d), Term::Rat(right_n, right_d)) => {
+            left_n == right_n && left_d == right_d
+        }
+        (Term::Str(left), Term::Str(right)) => left == right,
+        (Term::Bool(left), Term::Bool(right)) => left == right,
+        (Term::Null, Term::Null) => true,
+        (Term::SelfValue, Term::SelfValue) => true,
+        (Term::Add(left_a, left_b), Term::Add(right_a, right_b))
+        | (Term::Sub(left_a, left_b), Term::Sub(right_a, right_b))
+        | (Term::Mul(left_a, left_b), Term::Mul(right_a, right_b))
+        | (Term::Div(left_a, left_b), Term::Div(right_a, right_b)) => {
+            match_term_pattern(left_a, right_a, binders, bindings)
+                && match_term_pattern(left_b, right_b, binders, bindings)
+        }
+        (
+            Term::Cmp {
+                op: left_op,
+                lhs: left_lhs,
+                rhs: left_rhs,
+            },
+            Term::Cmp {
+                op: right_op,
+                lhs: right_lhs,
+                rhs: right_rhs,
+            },
+        ) => {
+            left_op == right_op
+                && match_term_pattern(left_lhs, right_lhs, binders, bindings)
+                && match_term_pattern(left_rhs, right_rhs, binders, bindings)
+        }
+        (
+            Term::Field {
+                receiver: left_receiver,
+                name: left_name,
+            },
+            Term::Field {
+                receiver: right_receiver,
+                name: right_name,
+            },
+        ) => {
+            left_name == right_name
+                && match_term_pattern(left_receiver, right_receiver, binders, bindings)
+        }
+        (
+            Term::If {
+                cond: left_cond,
+                then_branch: left_then,
+                else_branch: left_else,
+            },
+            Term::If {
+                cond: right_cond,
+                then_branch: right_then,
+                else_branch: right_else,
+            },
+        ) => {
+            match_term_pattern(left_cond, right_cond, binders, bindings)
+                && match_term_pattern(left_then, right_then, binders, bindings)
+                && match_term_pattern(left_else, right_else, binders, bindings)
+        }
+        (
+            Term::App {
+                func: left_func,
+                args: left_args,
+            },
+            Term::App {
+                func: right_func,
+                args: right_args,
+            },
+        ) => {
+            left_args.len() == right_args.len()
+                && match_term_pattern(left_func, right_func, binders, bindings)
+                && left_args
+                    .iter()
+                    .zip(right_args.iter())
+                    .all(|(left, right)| match_term_pattern(left, right, binders, bindings))
+        }
+        (Term::Match { .. }, Term::Match { .. }) | (Term::Lambda { .. }, Term::Lambda { .. }) => {
+            pattern == actual
+        }
+        _ => false,
+    }
+}
+
+fn is_constructor_term(term: &Term) -> bool {
+    let name = match term {
+        Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) => return true,
+        Term::Var(name) => name,
+        Term::App { func, .. } => match func.as_ref() {
+            Term::Var(name) => name,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    name.rsplit('.')
+        .next()
+        .and_then(|segment| segment.chars().next())
+        .is_some_and(|first| first.is_uppercase())
+}
+
+fn is_ground_value(term: &Term) -> bool {
+    match term {
+        Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) => true,
+        Term::Var(name) => name
+            .rsplit('.')
+            .next()
+            .and_then(|segment| segment.chars().next())
+            .is_some_and(|first| first.is_uppercase()),
+        _ => false,
+    }
+}
+
+fn is_reducible_condition(term: &Term) -> bool {
+    match term {
+        Term::Bool(_) => true,
+        Term::Cmp { lhs, rhs, .. } => is_ground_value(lhs) && is_ground_value(rhs),
+        _ => false,
+    }
+}
+
+fn equation_body_reducible(inner: &Prop, bindings: &BTreeMap<String, Term>) -> bool {
+    let PropKind::Rel {
+        op: RelOp::Eq, rhs, ..
+    } = &inner.kind
+    else {
+        return true;
+    };
+    match rhs {
+        Term::Match { scrutinee, .. } => is_constructor_term(&subst_term_with(scrutinee, bindings)),
+        Term::If { cond, .. } => is_reducible_condition(&subst_term_with(cond, bindings)),
+        _ => true,
+    }
+}
+
+fn equation_instances(fact: &Prop, goal: &Prop) -> Vec<Prop> {
+    let (binders, inner) = collect_forall_binders(fact);
+    if binders.is_empty() {
+        return Vec::new();
+    }
+    let PropKind::Rel {
+        op: RelOp::Eq, lhs, ..
+    } = &inner.kind
+    else {
+        return Vec::new();
+    };
+    let binder_set: BTreeSet<String> = binders.iter().cloned().collect();
+    let mut terms = Vec::new();
+    collect_terms(goal, &mut terms);
+    let mut out = Vec::new();
+    for term in terms {
+        let mut bindings = BTreeMap::new();
+        if match_term_pattern(lhs, &term, &binder_set, &mut bindings)
+            && binders.iter().all(|binder| bindings.contains_key(binder))
+            && equation_body_reducible(inner, &bindings)
+        {
+            out.push(subst_prop_with(inner, &bindings));
+        }
+    }
+    out
+}
+
 fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let goal = normalize_prop(&subst_self(goal, self_term));
     let mut expanded: Vec<Prop> = facts
@@ -1250,17 +1590,18 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     let mut current = goal.clone();
     for _ in 0..32 {
         let before = expanded.len();
-        let mut symbols = BTreeSet::new();
-        prop_symbols(&current, &mut symbols);
-        let relevant: Vec<Prop> = expanded
-            .iter()
-            .filter(|fact| match equation_head(fact) {
-                Some(head) => symbols.contains(&head),
-                None => true,
-            })
-            .cloned()
-            .collect();
-        for instance in instantiate_quantified_facts(&relevant, &current) {
+        let mut instances = Vec::new();
+        for fact in &expanded {
+            if equation_head(fact).is_some() {
+                instances.extend(equation_instances(fact, &current));
+            } else {
+                instances.extend(instantiate_quantified_facts(
+                    std::slice::from_ref(fact),
+                    &current,
+                ));
+            }
+        }
+        for instance in instances {
             let instance = normalize_prop(&instance);
             if !expanded.iter().any(|fact| fact.kind == instance.kind) {
                 expanded.push(instance);
