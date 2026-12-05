@@ -1,0 +1,9 @@
+struct Box(value: Nat)
+
+fun main(): IO[Null] = do {
+    fun Box.twice()<self : Box>: Nat<self : Box> = self.value + self.value
+    var b = Box(2)
+    var y = b.twice()
+    ∴ b : Box
+    print(toStr(y))
+}

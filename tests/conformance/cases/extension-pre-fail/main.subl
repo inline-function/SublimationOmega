@@ -1,0 +1,9 @@
+struct Box(value: Nat)
+
+fun Box.add(n: Nat)<self : Box ∧ n > 0>: Nat = n + 1
+
+fun main(): IO[Null] = do {
+    var b = Box(1)
+    var y = b.add(0)
+    print(toStr(y))
+}

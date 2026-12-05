@@ -1,0 +1,17 @@
+struct Box(value: Nat)
+
+fun Box.pin(n: Nat): Nat<n ∈ pinned> {
+    axiom n ∈ pinned
+    n
+}
+
+fun demo(k: Nat): Nat {
+    var b = Box(0)
+    var y = b.pin(k)
+    ∴ k ∈ pinned
+    y
+}
+
+fun main(): IO[Null] = do {
+    print(toStr(demo(7)))
+}

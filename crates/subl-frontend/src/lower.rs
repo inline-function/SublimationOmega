@@ -158,6 +158,10 @@ struct ExtSig {
     /// Explicit parameters; the receiver is not included.
     params: Vec<TypeId>,
     ret: TypeId,
+    /// `self` followed by the explicit parameter names.
+    param_names: Vec<String>,
+    pre: Vec<Prop>,
+    post: Vec<Prop>,
 }
 
 enum LookupResult {
@@ -646,12 +650,6 @@ pub fn lower(
         );
 
         if let Some(receiver_ast) = &fun.receiver {
-            if fun.pre.is_some() || fun.post.is_some() {
-                diags.push(
-                    Diagnostic::error("E-EXT-PROOF-UNSUPPORTED", "暂不支持扩展函数的前件/后件")
-                        .with_span(fun.span),
-                );
-            }
             let receiver = resolve_type_in(
                 &mut types,
                 &type_names,
@@ -660,6 +658,36 @@ pub fn lower(
                 receiver_ast,
                 &mut diags,
             );
+            let pre = match &fun.pre {
+                Some(ast) => prop_of_ast(
+                    ast,
+                    fun.span,
+                    &mut types,
+                    &type_names,
+                    &fun.module,
+                    &params_map,
+                    &mut diags,
+                    None,
+                )
+                .into_iter()
+                .collect(),
+                None => Vec::new(),
+            };
+            let post = match &fun.post {
+                Some(ast) => prop_of_ast(
+                    ast,
+                    fun.span,
+                    &mut types,
+                    &type_names,
+                    &fun.module,
+                    &params_map,
+                    &mut diags,
+                    None,
+                )
+                .into_iter()
+                .collect(),
+                None => Vec::new(),
+            };
             let label = type_label(&types, &symbols, receiver);
             let module_prefix = if fun.module.is_empty() {
                 String::new()
@@ -694,6 +722,11 @@ pub fn lower(
                     .collect(),
                 params,
                 ret,
+                param_names: std::iter::once("self".to_string())
+                    .chain(fun.params.iter().map(|param| param.name.clone()))
+                    .collect(),
+                pre,
+                post,
             };
             global_exts.push(ext.clone());
             pending_exts.push((index, ext));
@@ -1363,7 +1396,27 @@ impl<'a> Lowerer<'a> {
                 .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
                 .collect(),
         );
-        let saved_facts = std::mem::replace(&mut self.facts, self.global_facts.to_vec());
+        let saved_facts = std::mem::replace(&mut self.facts, {
+            let mut initial = self.global_facts.to_vec();
+            initial.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var("self".to_string()),
+                    ty: ext.receiver,
+                },
+                span: fun.span,
+            });
+            for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
+                initial.push(Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(param.name.clone()),
+                        ty: *ty,
+                    },
+                    span: fun.span,
+                });
+            }
+            initial.extend(ext.pre.clone());
+            initial
+        });
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         self.locals.clear();
@@ -1372,9 +1425,24 @@ impl<'a> Lowerer<'a> {
             self.locals.insert(param.name.clone(), *ty);
         }
 
+        self.check_post_body(&fun.body, &ext.post);
+
         let body = self.expr(&fun.body);
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, ext.ret, fun.body.span);
+
+        let pre_ids: Vec<PropId> = ext
+            .pre
+            .iter()
+            .cloned()
+            .map(|prop| self.intern_prop(prop))
+            .collect();
+        let post_ids: Vec<PropId> = ext
+            .post
+            .iter()
+            .cloned()
+            .map(|prop| self.intern_prop(prop))
+            .collect();
 
         let mut params = vec![Param {
             name: "self".to_string(),
@@ -1404,8 +1472,8 @@ impl<'a> Lowerer<'a> {
             span: fun.span,
             kind: FunKind::Normal,
             type_params: ext.type_params.clone(),
-            pre: Vec::new(),
-            post: Vec::new(),
+            pre: pre_ids,
+            post: post_ids,
         }));
 
         self.locals = saved;
@@ -1452,6 +1520,36 @@ impl<'a> Lowerer<'a> {
             &fun.ret,
             self.diags,
         );
+        let pre = match &fun.pre {
+            Some(ast) => prop_of_ast(
+                ast,
+                fun.span,
+                self.types,
+                self.type_names,
+                &fun.module,
+                &params_map,
+                self.diags,
+                None,
+            )
+            .into_iter()
+            .collect(),
+            None => Vec::new(),
+        };
+        let post = match &fun.post {
+            Some(ast) => prop_of_ast(
+                ast,
+                fun.span,
+                self.types,
+                self.type_names,
+                &fun.module,
+                &params_map,
+                self.diags,
+                None,
+            )
+            .into_iter()
+            .collect(),
+            None => Vec::new(),
+        };
 
         let label = type_label(self.types, self.symbols, receiver);
         let base = format!(
@@ -1483,6 +1581,11 @@ impl<'a> Lowerer<'a> {
                 .collect(),
             params,
             ret,
+            param_names: std::iter::once("self".to_string())
+                .chain(fun.params.iter().map(|param| param.name.clone()))
+                .collect(),
+            pre,
+            post,
         }
     }
 
@@ -3861,6 +3964,72 @@ impl<'a> Lowerer<'a> {
             .map(|ty| self.substitute(*ty, &subst))
             .collect();
         let ret = self.substitute(ext.ret, &subst);
+
+        let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
+        if let Some(term) = self.resolve_term(receiver) {
+            param_map.insert("self".to_string(), term);
+        }
+        for (name, arg) in ext.param_names.iter().skip(1).zip(args.iter()) {
+            if let Some(term) = self.resolve_term(arg) {
+                param_map.insert(name.clone(), term);
+            }
+        }
+        for pre in &ext.pre {
+            let pre = self.substitute_prop_types(pre, &subst);
+            let goal = subst_prop_with(&pre, &param_map);
+            if !verify_goal(
+                self.types,
+                self.certificates,
+                &self.facts,
+                &goal,
+                None,
+                self.nat_ty,
+            ) {
+                self.diags.push(
+                    Diagnostic::error("E-CANNOT-PROVE", "无法证明扩展函数的前件").with_span(span),
+                );
+            }
+        }
+        let ret = self.refine_return(ret, &ext.post);
+
+        let mut companion_args = Vec::new();
+        if let Some(term) = self.resolve_term(receiver) {
+            companion_args.push(term);
+        }
+        for arg in args {
+            if let Some(term) = self.resolve_term(arg) {
+                companion_args.push(term);
+            }
+        }
+        let label = type_label(self.types, self.symbols, ext.receiver);
+        let companion = Prop {
+            kind: PropKind::Companion {
+                name: format!("{label}.{method}"),
+                type_args: ext
+                    .type_params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| {
+                        subst
+                            .get(&(index as u32))
+                            .copied()
+                            .unwrap_or_else(|| self.types.intern(Type::Param(index as u32)))
+                    })
+                    .collect(),
+                args: companion_args,
+            },
+            span,
+        };
+        self.facts.push(companion.clone());
+        for post in &ext.post {
+            let post = self.substitute_prop_types(post, &subst);
+            let post = subst_prop_with(&post, &param_map);
+            self.facts.push(Prop {
+                kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
+                span,
+            });
+        }
+
         self.coerce_args(&mut arg_ids, &params, span);
         self.hir.add_expr(
             ExprKind::MethodCall {

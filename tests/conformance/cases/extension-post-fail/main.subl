@@ -1,0 +1,9 @@
+struct Box(value: Nat)
+
+fun Box.bad(n: Nat)<n > 0>: Nat<n + 1 > n + 2> = n
+
+fun main(): IO[Null] = do {
+    var b = Box(1)
+    var y = b.bad(1)
+    print(toStr(y))
+}

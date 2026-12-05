@@ -1,0 +1,14 @@
+struct Box(value: Nat)
+
+fun Box.add(n: Nat)<self : Box ∧ n > 0>: Nat<n + 1 > 0> = n + 1
+
+fun demo(k: Nat)<k > 0>: Nat {
+    var b = Box(1)
+    var y = b.add(k)
+    ∴ k + 1 > 0
+    y
+}
+
+fun main(): IO[Null] = do {
+    print(toStr(demo(2)))
+}
