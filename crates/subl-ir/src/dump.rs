@@ -539,6 +539,10 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
             .unwrap();
             dump_expr(ir, *value, indent + 2, out);
         }
+        ExprKind::TraitDict { value } => {
+            writeln!(out, "{pad}trait-dict : {ty}").unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
         ExprKind::DictLit {
             trait_def,
             extensions,

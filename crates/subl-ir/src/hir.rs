@@ -170,6 +170,10 @@ pub enum ExprKind {
         trait_def: DefId,
         extensions: Vec<DefId>,
     },
+    /// Extract the runtime dictionary from a first-class trait value.
+    TraitDict {
+        value: ExprId,
+    },
     DictLit {
         trait_def: DefId,
         extensions: Vec<DefId>,

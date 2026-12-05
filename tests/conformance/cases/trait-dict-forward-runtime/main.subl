@@ -1,0 +1,16 @@
+trait Parent { fun p(): Str }
+trait Child: Parent { fun c(): Str }
+
+struct S(value: Nat)
+fun S.p(): Str = "p"
+fun S.c(): Str = "c"
+
+fun renderParent[T: Parent](x: T): Str = x.p()
+fun forwardChild[C: Child](x: C): Str = renderParent(x)
+
+fun main(): IO[Null] = do {
+    var c: Child = S(0)
+    print(forwardChild(c))
+    print(renderParent(c))
+    print(c.c())
+}

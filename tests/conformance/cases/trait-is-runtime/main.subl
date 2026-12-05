@@ -1,0 +1,15 @@
+trait Show { fun show(): Str }
+
+struct User(name: Str)
+fun User.show(): Str = self.name
+
+fun describe(x: Any): Str = when(x) {
+    is Show -> "show"
+    else -> "no"
+}
+
+fun main(): IO[Null] = do {
+    var s: Show = User("a")
+    print(describe(s))
+    print(describe(User("b")))
+}

@@ -304,6 +304,9 @@ impl<'a> Checker<'a> {
             ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
                 self.walk(value, smaller, target, params);
             }
+            ExprKind::TraitDict { value } => {
+                self.walk(value, smaller, target, params);
+            }
             ExprKind::Bind { action, rest, .. } => {
                 self.walk(action, smaller, target, params);
                 self.walk(rest, smaller, target, params);
@@ -586,6 +589,9 @@ fn collect_edges(
             collect_edges(rest, hir, def_index, local_index, out);
         }
         ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
+            collect_edges(value, hir, def_index, local_index, out);
+        }
+        ExprKind::TraitDict { value } => {
             collect_edges(value, hir, def_index, local_index, out);
         }
         ExprKind::Bind { action, rest, .. } => {

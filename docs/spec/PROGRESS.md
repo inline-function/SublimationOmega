@@ -151,7 +151,7 @@
 - [x] 负例诊断 `E-CANNOT-INFER`
 - [x] 源码级移除 HKT/rank-N/impredicative：`E-HKT-UNSUPPORTED` / `E-RANK-N-UNSUPPORTED`
 - [x] 每个文件每类不支持特性只报一次
-- [ ] 联合归一化
+- [x] 联合归一化（详见 M2 的归一化条目）
 - [x] 变构：由字段/成员推导协变、逆变、不变，`Box[Nat] <: Box[Int]`、`Consumer[Int] <: Consumer[Nat]`
 - [ ] 类型检查与穷尽性（trait 部分）
 
@@ -235,8 +235,8 @@
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
-- [ ] 联合与字典运行时
-- [ ] conformance 套件
+- [x] 联合与字典运行时：标称联合分派、`is Trait` witness 检查、子 trait → 父 trait 上转与字典转发
+- [x] conformance 套件（持续扩充，当前覆盖全部已实现语义）
 
 ## M6–M8
 

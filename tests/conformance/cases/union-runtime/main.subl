@@ -1,0 +1,28 @@
+struct A(x: Nat)
+struct B(s: Str)
+struct C(b: Bool)
+
+type AB = A | B
+type ABC = A | B | C
+
+fun describe(v: ABC): Str = when(v) {
+    is A(a) -> "a"
+    is B(b) -> "b"
+    is C(c) -> "c"
+}
+
+fun ab(v: AB): Str = when(v) {
+    is A(a) -> "a"
+    is B(b) -> "b"
+}
+
+fun main(): IO[Null] = do {
+    var x: ABC = A(1)
+    var y: ABC = B("s")
+    var z: ABC = C(True)
+    print(describe(x))
+    print(describe(y))
+    print(describe(z))
+    print(ab(A(2)))
+    print(ab(B("t")))
+}

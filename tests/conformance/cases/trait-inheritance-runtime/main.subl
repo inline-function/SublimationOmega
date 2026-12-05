@@ -1,0 +1,22 @@
+trait Parent { fun p(): Str }
+trait Child: Parent { fun c(): Str }
+
+struct S(value: Nat)
+fun S.p(): Str = "p"
+fun S.c(): Str = "c"
+
+fun parentValue(x: Parent): Str = x.p()
+
+fun isParent(x: Any): Str = when(x) {
+    is Parent -> "parent"
+    else -> "no"
+}
+
+fun main(): IO[Null] = do {
+    var c: Child = S(0)
+    var p: Parent = c
+    print(p.p())
+    print(c.c())
+    print(parentValue(c))
+    print(isParent(c))
+}

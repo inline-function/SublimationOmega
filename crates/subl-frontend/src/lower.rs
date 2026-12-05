@@ -2402,10 +2402,28 @@ impl<'a> Lowerer<'a> {
                 }
                 let mut dict_arg_ids = Vec::new();
                 for dict in &sig.dict_params {
+                    let concrete = subst.get(&dict.type_param).copied();
+                    let trait_value = concrete.and_then(|concrete| {
+                        self.types.trait_of_type(concrete)?;
+                        sig.params
+                            .iter()
+                            .zip(arg_ids.iter())
+                            .find_map(|(param, arg)| {
+                                let param_ty = self.substitute(*param, &subst);
+                                if self.types.trait_of_type(param_ty).is_some()
+                                    && is_subtype(self.types, param_ty, concrete)
+                                {
+                                    Some(*arg)
+                                } else {
+                                    None
+                                }
+                            })
+                    });
                     dict_arg_ids.push(self.build_dict_arg(
                         dict,
                         &mut subst,
                         sig.type_params.len(),
+                        trait_value,
                         span,
                     ));
                 }
@@ -3247,6 +3265,7 @@ impl<'a> Lowerer<'a> {
         dict: &DictParamInfo,
         subst: &mut BTreeMap<u32, TypeId>,
         type_param_count: usize,
+        trait_value: Option<ExprId>,
         span: subl_ir::Span,
     ) -> ExprId {
         let Some(concrete) = subst.get(&dict.type_param).copied() else {
@@ -3267,9 +3286,28 @@ impl<'a> Lowerer<'a> {
             .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
             .collect();
 
+        if let Some(value) = trait_value {
+            if let Some(trait_id) = self.types.trait_of_type(concrete).map(|def| def.id) {
+                if trait_is_subtrait(self.types, trait_id, dict.trait_id) {
+                    return self
+                        .hir
+                        .add_expr(ExprKind::TraitDict { value }, dict_ty, span);
+                }
+            }
+        }
+
         if let Type::Param(index) = self.types.get(concrete).clone() {
             if let Some(constraint) = self.type_constraints.get(&index).cloned() {
-                if constraint.trait_id == dict.trait_id {
+                if constraint.trait_id == dict.trait_id
+                    || trait_is_subtrait(self.types, constraint.trait_id, dict.trait_id)
+                {
+                    if constraint.trait_id != dict.trait_id {
+                        return self.hir.add_expr(
+                            ExprKind::Var(constraint.dict_name),
+                            dict_ty,
+                            span,
+                        );
+                    }
                     // Open arguments like `Container[T]` are inferred from the
                     // caller's constraint on the same type parameter.
                     for (param_index, desired_expr) in &dict.trait_args {
@@ -5385,8 +5423,8 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(trait_def) = self.types.trait_of_type(expected).cloned() {
-            if let Some(actual_trait) = self.types.trait_of_type(actual) {
-                if actual_trait.id == trait_def.id {
+            if let Some(actual_trait) = self.types.trait_of_type(actual).map(|def| def.id) {
+                if actual_trait == trait_def.id {
                     if is_subtype(self.types, actual, expected) {
                         return value;
                     }
@@ -5394,6 +5432,9 @@ impl<'a> Lowerer<'a> {
                         Diagnostic::error("E-TYPE-MISMATCH", "trait 类型实参不匹配")
                             .with_span(span),
                     );
+                    return value;
+                }
+                if trait_is_subtrait(self.types, actual_trait, trait_def.id) {
                     return value;
                 }
                 self.diags
@@ -7728,6 +7769,18 @@ fn normalize_union(types: &mut TypeTable, members: Vec<TypeId>) -> TypeId {
         [single] => *single,
         _ => types.intern(Type::Union(kept)),
     }
+}
+
+fn trait_is_subtrait(types: &TypeTable, child: DefId, parent: DefId) -> bool {
+    if child == parent {
+        return true;
+    }
+    let Some(def) = types.trait_def(child) else {
+        return false;
+    };
+    def.parents
+        .iter()
+        .any(|candidate| trait_is_subtrait(types, *candidate, parent))
 }
 
 pub(crate) fn is_subtype(types: &TypeTable, actual: TypeId, expected: TypeId) -> bool {

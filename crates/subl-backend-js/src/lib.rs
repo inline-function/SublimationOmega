@@ -1643,6 +1643,9 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 .join(", ");
             format!("{{ __trait: {trait_name:?}, __value: {value}, __dict: {{ {entries} }} }}")
         }
+        ExprKind::TraitDict { value } => {
+            format!("({}).__dict", emit_expr(ir, *value)?)
+        }
         ExprKind::DictLit {
             trait_def,
             extensions,
@@ -1768,6 +1771,24 @@ fn type_test(ir: &IrFile, ty: TypeId) -> String {
                     .map(|member| type_test(ir, *member))
                     .collect::<Vec<_>>()
                     .join(" || ")
+            } else if ir.types.trait_def(*def).is_some() {
+                let members = trait_members(ir, *def);
+                let checks = members
+                    .iter()
+                    .map(|member| {
+                        format!(
+                            "typeof __v.__dict.{} === \"function\"",
+                            sanitize(&member.name)
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let prefix =
+                    "(__v !== null && typeof __v === \"object\" && __v.__dict !== undefined";
+                if checks.is_empty() {
+                    format!("{prefix})")
+                } else {
+                    format!("{prefix} && {})", checks.join(" && "))
+                }
             } else {
                 let tag = &ir.symbols.get(*def).mangled;
                 format!("(__v !== null && __v.__tag === {tag:?})")
