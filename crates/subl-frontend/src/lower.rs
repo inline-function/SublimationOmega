@@ -2768,6 +2768,47 @@ impl<'a> Lowerer<'a> {
         None
     }
 
+    /// Contract attached to a function value referenced by `name`, used when
+    /// aliasing a function into a local variable.
+    fn value_contract(&mut self, name: &str) -> Option<LocalContract> {
+        if let Some(contract) = self.local_contract(name) {
+            return Some(contract);
+        }
+        if self.locals.contains_key(name) {
+            return None;
+        }
+        let sig = self.resolve_sig(name)?;
+        if sig.is_root || sig.is_theorem {
+            return None;
+        }
+        let fun_ty = self.types.intern(Type::Fun {
+            params: sig.params.clone(),
+            ret: sig.ret,
+        });
+        let binding_ty = if sig.type_params.is_empty() {
+            fun_ty
+        } else {
+            let params = sig
+                .type_params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| (index as u32, param.kind))
+                .collect();
+            self.types.intern(Type::Forall {
+                params,
+                body: fun_ty,
+            })
+        };
+        Some(LocalContract {
+            param_names: sig.param_names,
+            pre: sig.pre,
+            post: sig.post,
+            fun_ty,
+            binding_ty,
+            ret_ty: sig.ret,
+        })
+    }
+
     fn build_substitution(
         &mut self,
         sig: &FunSig,
@@ -5108,6 +5149,13 @@ impl<'a> Lowerer<'a> {
 
         if decl.name != "_" {
             self.locals.insert(decl.name.clone(), ty);
+            if let ExprKindAst::Var(source) = &decl.value.kind {
+                if let Some(contract) = self.value_contract(source) {
+                    if let Some(scope) = self.local_contracts.last_mut() {
+                        scope.insert(decl.name.clone(), contract);
+                    }
+                }
+            }
         }
         self.hir.add_expr(
             ExprKind::VarDecl {

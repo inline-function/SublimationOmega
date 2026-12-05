@@ -1,0 +1,5 @@
+fun main(): IO[Null] = do {
+    fun add(n: Nat)<n > 0>: Nat = n + 1
+    var g = add
+    print(toStr(g(0)))
+}
