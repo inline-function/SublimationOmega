@@ -83,3 +83,63 @@ fun listSort[T](xs: List[T], before: (T, T) => Bool): List[T] = when(xs) {
     Nil -> Nil
     is Cons(h, t) -> listInsert(listSort(t, before), h, before)
 }
+
+fun listIsEmpty[T](xs: List[T]): Bool = when(xs) {
+    Nil -> True
+    is Cons(_, _) -> False
+}
+
+fun listHead[T](xs: List[T]): Result[T, Str] = when(xs) {
+    Nil -> Err("empty list")
+    is Cons(h, t) -> Ok(h)
+}
+
+fun listTail[T](xs: List[T]): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(_, t) -> t
+}
+
+fun listLast[T](xs: List[T]): Result[T, Str] = when(xs) {
+    Nil -> Err("empty list")
+    is Cons(h, t) -> if (listIsEmpty(t)) Ok(h) else listLast(t)
+}
+
+fun listConcat[T](xs: List[List[T]]): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> listAppend(h, listConcat(t))
+}
+
+fun listFlatMap[T, U](xs: List[T], f: (T) => List[U]): List[U] =
+    listConcat(listMap(xs, f))
+
+fun listAny[T](xs: List[T], pred: (T) => Bool): Bool = when(xs) {
+    Nil -> False
+    is Cons(h, t) -> if (pred(h)) True else listAny(t, pred)
+}
+
+fun listAll[T](xs: List[T], pred: (T) => Bool): Bool = when(xs) {
+    Nil -> True
+    is Cons(h, t) -> if (pred(h)) listAll(t, pred) else False
+}
+
+fun listElem[T](xs: List[T], target: T, eq: (T, T) => Bool): Bool =
+    listAny(xs, { (x: T) => eq(x, target) })
+
+fun listSum(xs: List[Nat]): Nat =
+    listFold(xs, 0, { (acc: Nat, x: Nat) => acc + x })
+
+fun listRepeat[T](value: T, count: Nat): List[T] =
+    if (count == 0) Nil else Cons(value, listRepeat(value, count - 1))
+
+fun listZip[A, B](a: List[A], b: List[B]): List[Pair[A, B]] = when(a) {
+    Nil -> Nil
+    is Cons(h, t) -> when(b) {
+        Nil -> Nil
+        is Cons(h2, t2) -> Cons(Pair(h, h2), listZip(t, t2))
+    }
+}
+
+fun listUpdateAt[T](xs: List[T], index: Nat, value: T): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> if (index == 0) Cons(value, t) else Cons(h, listUpdateAt(t, index - 1, value))
+}

@@ -224,7 +224,7 @@
 - [x] HKT 类型构造子与 `trait T[F[_]]` 已从源码层移除（报 `E-HKT-UNSUPPORTED`）
 - [x] 隐式上转：函数实参、赋值、返回值、`if`/`when` 分支与 `var x <- action` 绑定按子类型/联合成员/trait witness 自动上转
 - [x] `@root` 信任边界（仅受信 `stdlib` 模块）
-- [ ] 完整 stdlib
+- [x] 完整 stdlib v1：core / math / list / optional / result / string / set / map / traits / axioms 固定 API 与 conformance
 
 ## M5 stdlib / 后端
 
@@ -237,7 +237,7 @@
 - [x] `@root` 宿主原语作为一等值：泛型根原语包装为多态函数值，显式 `f[T]` 生成单态包装
 - [x] `@root` 函数可带 trait 约束：调用点验证约束是否满足（原生原语不需字典），不满足报 `E-TRAIT-NOT-SATISFIED`
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
-- [ ] 更完整的 stdlib（更多容器与公理）
+- [x] 更完整的 stdlib：泛型 List / Option / Result / Set / Map 容器，Eq/Ord trait，数学与字符串辅助函数
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
 - [x] 联合与字典运行时：标称联合分派、`is Trait` witness 检查、子 trait → 父 trait 上转与字典转发
 - [x] conformance 套件（持续扩充，当前覆盖全部已实现语义）

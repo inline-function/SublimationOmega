@@ -1,0 +1,27 @@
+fun printList(xs: stdlib::List[Nat]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("end")
+    is stdlib::Cons(h, t) :> {
+        do {
+            print(toStr(h))
+            printList(t)
+        }
+    }
+}
+
+fun eqNat(a: Nat, b: Nat): Bool = a == b
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil)))
+    print(toStr(stdlib::resultGetOr(stdlib::listHead(xs), 0)))
+    print(toStr(stdlib::resultGetOr(stdlib::listLast(xs), 0)))
+    printList(stdlib::listConcat(stdlib::Cons(xs, stdlib::Cons(stdlib::Cons(4, stdlib::Nil), stdlib::Nil))))
+    printList(stdlib::listFlatMap(xs, { (x: Nat) => stdlib::Cons(x, stdlib::Cons(x * 10, stdlib::Nil)) }))
+    print(if (stdlib::listAny(xs, { (x: Nat) => x > 2 })) "any" else "none")
+    print(if (stdlib::listAll(xs, { (x: Nat) => x > 0 })) "all" else "some")
+    print(if (stdlib::listElem(xs, 2, eqNat)) "elem" else "missing")
+    print(toStr(stdlib::listSum(xs)))
+    printList(stdlib::listRepeat(7, 2))
+    printList(stdlib::listUpdateAt(xs, 1, 9))
+    var pairs = stdlib::listZip(xs, stdlib::Cons(10, stdlib::Cons(20, stdlib::Nil)))
+    print(toStr(stdlib::listLength(pairs)))
+}

@@ -18,3 +18,54 @@ fun mapSize(m: NMap): Nat = when(m) {
     NMapNil -> 0
     is NMapCons(hk, hv, t) -> 1 + mapSize(t)
 }
+
+struct MapNil
+struct MapCons[K, V](key: K, value: V, tail: Map[K, V])
+type Map[K, V] = MapNil | MapCons[K, V]
+
+fun mapNew[K, V](): Map[K, V] = MapNil
+
+fun mapInsert[K, V](m: Map[K, V], k: K, v: V, eq: (K, K) => Bool): Map[K, V] = when(m) {
+    MapNil -> MapCons(k, v, MapNil)
+    is MapCons(hk, hv, t) -> if (eq(hk, k)) MapCons(hk, v, t) else MapCons(hk, hv, mapInsert(t, k, v, eq))
+}
+
+fun mapHas[K, V](m: Map[K, V], k: K, eq: (K, K) => Bool): Bool = when(m) {
+    MapNil -> False
+    is MapCons(hk, hv, t) -> if (eq(hk, k)) True else mapHas(t, k, eq)
+}
+
+fun mapLookup[K, V](m: Map[K, V], k: K, d: V, eq: (K, K) => Bool): V = when(m) {
+    MapNil -> d
+    is MapCons(hk, hv, t) -> if (eq(hk, k)) hv else mapLookup(t, k, d, eq)
+}
+
+fun mapCount[K, V](m: Map[K, V]): Nat = when(m) {
+    MapNil -> 0
+    is MapCons(hk, hv, t) -> 1 + mapCount(t)
+}
+
+fun mapDelete[K, V](m: Map[K, V], k: K, eq: (K, K) => Bool): Map[K, V] = when(m) {
+    MapNil -> MapNil
+    is MapCons(hk, hv, t) -> if (eq(hk, k)) t else MapCons(hk, hv, mapDelete(t, k, eq))
+}
+
+fun mapKeys[K, V](m: Map[K, V]): List[K] = when(m) {
+    MapNil -> Nil
+    is MapCons(hk, hv, t) -> Cons(hk, mapKeys(t))
+}
+
+fun mapValues[K, V](m: Map[K, V]): List[V] = when(m) {
+    MapNil -> Nil
+    is MapCons(hk, hv, t) -> Cons(hv, mapValues(t))
+}
+
+fun mapToList[K, V](m: Map[K, V]): List[Pair[K, V]] = when(m) {
+    MapNil -> Nil
+    is MapCons(hk, hv, t) -> Cons(Pair(hk, hv), mapToList(t))
+}
+
+fun mapFromList[K, V](xs: List[Pair[K, V]], eq: (K, K) => Bool): Map[K, V] = when(xs) {
+    Nil -> MapNil
+    is Cons(h, t) -> mapInsert(mapFromList(t, eq), h.first, h.second, eq)
+}

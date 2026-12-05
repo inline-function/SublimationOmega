@@ -1,0 +1,12 @@
+fun main(): IO[Null] = do {
+    print(if (stdlib::isEven(4)) "even" else "odd")
+    print(if (stdlib::isOdd(5)) "odd" else "even")
+    print(toStr(stdlib::gcd(12, 18)))
+    print(toStr(stdlib::gcd(0, 5)))
+    print(toStr(stdlib::clampNat(15, 0, 10)))
+    print(toStr(stdlib::square(4)))
+    print(toStr(stdlib::cube(3)))
+    print(toStr(stdlib::triangle(4)))
+    print(toStr(stdlib::natAbsDiff(3, 10)))
+    print(toStr(stdlib::modNat(17, 5)))
+}

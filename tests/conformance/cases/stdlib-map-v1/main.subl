@@ -1,0 +1,20 @@
+fun eqNat(a: Nat, b: Nat): Bool = a == b
+
+fun main(): IO[Null] = do {
+    var m = stdlib::mapInsert(stdlib::mapNew[Nat, Nat](), 1, 10, eqNat)
+    var m2 = stdlib::mapInsert(m, 2, 20, eqNat)
+    print(toStr(stdlib::mapLookup(m2, 2, 99, eqNat)))
+    print(toStr(stdlib::mapCount(m2)))
+    print(if (stdlib::mapHas(m2, 1, eqNat)) "yes" else "no")
+    var m3 = stdlib::mapDelete(m2, 1, eqNat)
+    print(toStr(stdlib::mapCount(m3)))
+    print(toStr(stdlib::mapLookup(m3, 1, 99, eqNat)))
+    print(toStr(stdlib::listSum(stdlib::mapKeys(m3))))
+    print(toStr(stdlib::listSum(stdlib::mapValues(m3))))
+    var m4 = stdlib::mapFromList(
+        stdlib::Cons(stdlib::Pair(1, 10), stdlib::Cons(stdlib::Pair(2, 20), stdlib::Nil)),
+        eqNat
+    )
+    print(toStr(stdlib::mapCount(m4)))
+    print(toStr(stdlib::listLength(stdlib::mapToList(m4))))
+}

@@ -182,6 +182,14 @@ map  : IO[T].((T) => U) => IO[U]
 - 网络超时：`openTcpTimeout` / `openTlsTimeout` / `acceptTcpTimeout`，超时错误为 `"timeout"`
 - stdlib `List[T]`：`listLength` / `listAppend` / `listMap` / `listFilter` / `listReverse` / `listRange` / `listFold`
 - `List[T]` 索引/切片/排序：`listGet`（越界返回 `Err`）/ `listTake` / `listDrop` / `listSlice` / `listSort`
+- `List[T]` 组合与查询：`listHead` / `listLast` / `listTail` / `listConcat` / `listFlatMap` / `listAny` / `listAll` / `listElem` / `listSum` / `listRepeat` / `listZip` / `listUpdateAt`
+- `Option[T]`：`some` / `none` / `optionGetOr` / `optionIsSome` / `optionIsNone` / `optionMap` / `optionAndThen` / `optionToList`
+- `Result[T, E]`：`resultGetOr` / `resultIsOk` / `resultIsErr` / `resultMap` / `resultMapErr` / `resultAndThen`
+- 泛型集合 `Set[T]`：`setNew` / `setInsert` / `setHas` / `setCount` / `setDelete` / `setToList` / `setFromList` / `setMerge` / `setIntersect` / `setDifference`；相等性由 `(T, T) => Bool` 传入
+- 泛型映射 `Map[K, V]`：`mapNew` / `mapInsert` / `mapLookup` / `mapHas` / `mapCount` / `mapDelete` / `mapKeys` / `mapValues` / `mapToList` / `mapFromList`
+- `math`：`isEven` / `isOdd` / `modNat` / `gcd` / `natAbsDiff` / `clampNat` / `square` / `cube` / `triangle`
+- `string`：`strRepeat` / `strConcatAll` / `strJoin` / `strIsEmpty` / `strSurround`
+- `traits`：`Show` / `Eq[T]` / `Ord[T]`
 - 结构化并发：`race2[A]` / `raceAll[A]` 返回首个成功并取消其余；`ioFinally[A]` 保证清理动作执行
 - `ioScope[A]` 建立子任务作用域：作用域结束或被取消时，层级取消所有已注册子动作
 - `main(): IO[Null]`；宿主执行 `main` 返回的 thunk

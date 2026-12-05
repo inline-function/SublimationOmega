@@ -1,0 +1,12 @@
+fun main(): IO[Null] = do {
+    var o: stdlib::Option[Nat] = stdlib::some(5)
+    print(toStr(stdlib::optionGetOr(o, 0)))
+    print(if (stdlib::optionIsSome(o)) "some" else "none")
+    var n: stdlib::Option[Nat] = stdlib::none[Nat]()
+    print(toStr(stdlib::optionGetOr(n, 0)))
+    print(if (stdlib::optionIsNone(n)) "none" else "some")
+    var m = stdlib::optionMap(o, { (x: Nat) => x * 2 })
+    print(toStr(stdlib::optionGetOr(m, 0)))
+    var l = stdlib::optionToList(o)
+    print(toStr(stdlib::listLength(l)))
+}

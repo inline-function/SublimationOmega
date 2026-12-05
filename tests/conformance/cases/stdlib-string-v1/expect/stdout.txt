@@ -1,0 +1,5 @@
+ababab
+ab
+a-b-c
+empty
+[x]

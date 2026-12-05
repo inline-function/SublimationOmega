@@ -1,0 +1,13 @@
+fun eqNat(a: Nat, b: Nat): Bool = a == b
+
+fun main(): IO[Null] = do {
+    var s1 = stdlib::setFromList(stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil))), eqNat)
+    var s2 = stdlib::setFromList(stdlib::Cons(3, stdlib::Cons(4, stdlib::Nil)), eqNat)
+    print(toStr(stdlib::setCount(s1)))
+    print(if (stdlib::setHas(s1, 2, eqNat)) "yes" else "no")
+    print(toStr(stdlib::setCount(stdlib::setMerge(s1, s2, eqNat))))
+    print(toStr(stdlib::setCount(stdlib::setIntersect(s1, s2, eqNat))))
+    print(toStr(stdlib::setCount(stdlib::setDifference(s1, s2, eqNat))))
+    print(toStr(stdlib::setCount(stdlib::setDelete(s1, 2, eqNat))))
+    print(toStr(stdlib::listSum(stdlib::setToList(s1))))
+}

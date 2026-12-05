@@ -1,3 +1,24 @@
 fun greet(name: Str): Str = strConcat("Hello, ", strConcat(name, "!"))
 
 fun shout(name: Str): Str = strUpper(greet(name))
+
+fun strIsEmpty(s: Str): Bool = strLength(s) == 0
+
+fun strRepeat(s: Str, count: Nat): Str =
+    if (count == 0) "" else strConcat(s, strRepeat(s, count - 1))
+
+fun strConcatAll(xs: List[Str]): Str = when(xs) {
+    Nil -> ""
+    is Cons(h, t) -> strConcat(h, strConcatAll(t))
+}
+
+fun strJoin(xs: List[Str], sep: Str): Str = when(xs) {
+    Nil -> ""
+    is Cons(h, t) -> when(t) {
+        Nil -> h
+        is Cons(_, _) -> strConcat(h, strConcat(sep, strJoin(t, sep)))
+    }
+}
+
+fun strSurround(left: Str, middle: Str, right: Str): Str =
+    strConcat(left, strConcat(middle, right))

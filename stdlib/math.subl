@@ -3,3 +3,27 @@ fun sumTo(n: Nat): Nat = if (n == 0) 0 else n + sumTo(n - 1)
 fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
 
 fun fib(n: Nat): Nat = if (n < 2) n else fib(n - 1) + fib(n - 2)
+
+fun isEven(n: Nat): Bool = if (n == 0) True else isOdd(n - 1)
+
+fun isOdd(n: Nat): Bool = if (n == 0) False else isEven(n - 1)
+
+fun modNat(a: Nat, b: Nat): Nat = if (b == 0) a else a - (a / b) * b
+
+fun gcdFrom(a: Nat, b: Nat, d: Nat): Nat =
+    if (d == 0) maxNat(a, b)
+    else if (modNat(a, d) == 0)
+        (if (modNat(b, d) == 0) d else gcdFrom(a, b, d - 1))
+    else gcdFrom(a, b, d - 1)
+
+fun gcd(a: Nat, b: Nat): Nat = gcdFrom(a, b, minNat(a, b))
+
+fun natAbsDiff(a: Nat, b: Nat): Nat = if (a > b) a - b else b - a
+
+fun clampNat(n: Nat, lo: Nat, hi: Nat): Nat = maxNat(lo, minNat(n, hi))
+
+fun square(n: Nat): Nat = n * n
+
+fun cube(n: Nat): Nat = n * n * n
+
+fun triangle(n: Nat): Nat = (n * (n + 1)) / 2

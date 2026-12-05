@@ -1,0 +1,19 @@
+struct Pt(x: Nat, y: Nat)
+
+fun Pt.eq(other: Pt): Bool = self.x == other.x && self.y == other.y
+
+fun Pt.compare(other: Pt): Int =
+    if (self.x < other.x) (0 - 1)
+    else if (self.x > other.x) 1
+    else if (self.y < other.y) (0 - 1)
+    else if (self.y > other.y) 1
+    else 0
+
+fun main(): IO[Null] = do {
+    var e: stdlib::Eq[Pt] = Pt(1, 2)
+    print(if (e.eq(Pt(1, 2))) "eq" else "ne")
+    print(if (e.eq(Pt(3, 4))) "eq" else "ne")
+    var o: stdlib::Ord[Pt] = Pt(1, 2)
+    print(toStr(o.compare(Pt(1, 1))))
+    print(toStr(o.compare(Pt(1, 3))))
+}

@@ -1,0 +1,7 @@
+fun main(): IO[Null] = do {
+    print(stdlib::strRepeat("ab", 3))
+    print(stdlib::strConcatAll(stdlib::Cons("a", stdlib::Cons("b", stdlib::Nil))))
+    print(stdlib::strJoin(stdlib::Cons("a", stdlib::Cons("b", stdlib::Cons("c", stdlib::Nil))), "-"))
+    print(if (stdlib::strIsEmpty("")) "empty" else "no")
+    print(stdlib::strSurround("[", "x", "]"))
+}

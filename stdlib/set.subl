@@ -21,3 +21,52 @@ fun setUnion(a: NSet, b: NSet): NSet = when(b) {
     NSetNil -> a
     is NSetCons(h, t) -> setUnion(setAdd(a, h), t)
 }
+
+struct SetNil
+struct SetCons[T](elem: T, tail: Set[T])
+type Set[T] = SetNil | SetCons[T]
+
+fun setNew[T](): Set[T] = SetNil
+
+fun setHas[T](s: Set[T], x: T, eq: (T, T) => Bool): Bool = when(s) {
+    SetNil -> False
+    is SetCons(h, t) -> if (eq(h, x)) True else setHas(t, x, eq)
+}
+
+fun setInsert[T](s: Set[T], x: T, eq: (T, T) => Bool): Set[T] =
+    if (setHas(s, x, eq)) s else SetCons(x, s)
+
+fun setCount[T](s: Set[T]): Nat = when(s) {
+    SetNil -> 0
+    is SetCons(h, t) -> 1 + setCount(t)
+}
+
+fun setDelete[T](s: Set[T], x: T, eq: (T, T) => Bool): Set[T] = when(s) {
+    SetNil -> SetNil
+    is SetCons(h, t) -> if (eq(h, x)) t else SetCons(h, setDelete(t, x, eq))
+}
+
+fun setToList[T](s: Set[T]): List[T] = when(s) {
+    SetNil -> Nil
+    is SetCons(h, t) -> Cons(h, setToList(t))
+}
+
+fun setFromList[T](xs: List[T], eq: (T, T) => Bool): Set[T] = when(xs) {
+    Nil -> SetNil
+    is Cons(h, t) -> setInsert(setFromList(t, eq), h, eq)
+}
+
+fun setMerge[T](a: Set[T], b: Set[T], eq: (T, T) => Bool): Set[T] = when(b) {
+    SetNil -> a
+    is SetCons(h, t) -> setMerge(setInsert(a, h, eq), t, eq)
+}
+
+fun setIntersect[T](a: Set[T], b: Set[T], eq: (T, T) => Bool): Set[T] = when(a) {
+    SetNil -> SetNil
+    is SetCons(h, t) -> if (setHas(b, h, eq)) SetCons(h, setIntersect(t, b, eq)) else setIntersect(t, b, eq)
+}
+
+fun setDifference[T](a: Set[T], b: Set[T], eq: (T, T) => Bool): Set[T] = when(a) {
+    SetNil -> SetNil
+    is SetCons(h, t) -> if (setHas(b, h, eq)) setDifference(t, b, eq) else SetCons(h, setDifference(t, b, eq))
+}

@@ -7822,8 +7822,11 @@ fn variance_of_def_param(
     visiting: &mut BTreeSet<(DefId, u32)>,
 ) -> Variance {
     if !visiting.insert((def, param)) {
-        // Recursive type constructors are treated conservatively.
-        return Variance::Invariant;
+        // A recursive occurrence does not add variance information. Treat it as
+        // neutral so recursive containers (`List[T]`, `Map[K,V]`) keep the
+        // variance derived from their non-recursive positions instead of being
+        // forced to invariant.
+        return Variance::Neutral;
     }
     let variance = if let Some(struct_def) = types.struct_def(def) {
         let mut variance = Variance::Neutral;
@@ -8062,20 +8065,14 @@ fn contains_unbound_param_bound(
 }
 
 fn resolve_subst_type(types: &TypeTable, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
-    let mut current = ty;
-    for _ in 0..8 {
-        let Type::Param(index) = types.get(current) else {
-            break;
-        };
-        let Some(next) = subst.get(index).copied() else {
-            break;
-        };
-        if next == current {
-            break;
-        }
-        current = next;
+    // A substitution map is applied in a single step. Chasing chains here would
+    // conflate the union's parameter indices with the parameters of the type
+    // that they are mapped to (e.g. `{0: T1, 1: Str}` must map `T0` to `T1`
+    // and stop, not continue `T1 -> Str`).
+    match types.get(ty) {
+        Type::Param(index) => subst.get(index).copied().unwrap_or(ty),
+        _ => ty,
     }
-    current
 }
 
 fn union_substitution(
@@ -9286,6 +9283,7 @@ fn mangle(name: &str) -> String {
 #[cfg(test)]
 mod union_tests {
     use super::*;
+    use subl_ir::UnionDef;
 
     #[test]
     fn absorbs_numeric_subtypes() {
@@ -9327,5 +9325,85 @@ mod union_tests {
         let mut types = TypeTable::new();
         let nothing = types.prim(Prim::Nothing);
         assert_eq!(normalize_union(&mut types, Vec::new()), nothing);
+    }
+
+    #[test]
+    fn generic_union_member_accepts_later_param() {
+        let mut types = TypeTable::new();
+        let str_ty = types.prim(Prim::Str);
+        let ok = DefId(0);
+        let err = DefId(1);
+        let result = DefId(2);
+        let param0 = types.intern(Type::Param(0));
+        let param1 = types.intern(Type::Param(1));
+        let ok_member = types.intern(Type::Named {
+            def: ok,
+            args: vec![param0],
+        });
+        let err_member = types.intern(Type::Named {
+            def: err,
+            args: vec![param1],
+        });
+        types.structs.push(StructDef {
+            id: ok,
+            name: "Ok".to_string(),
+            fields: vec![FieldDef {
+                name: "value".to_string(),
+                ty: param0,
+            }],
+            singleton: false,
+            type_params: vec!["T".to_string()],
+        });
+        types.structs.push(StructDef {
+            id: err,
+            name: "Err".to_string(),
+            fields: vec![FieldDef {
+                name: "error".to_string(),
+                ty: param1,
+            }],
+            singleton: false,
+            type_params: vec!["E".to_string()],
+        });
+        types.unions.push(UnionDef {
+            id: result,
+            name: "Result".to_string(),
+            type_params: vec![
+                TypeParamDef {
+                    name: "T".to_string(),
+                    kind: Kind::Type,
+                    constraint: None,
+                },
+                TypeParamDef {
+                    name: "E".to_string(),
+                    kind: Kind::Type,
+                    constraint: None,
+                },
+            ],
+            members: vec![ok_member, err_member],
+        });
+        let actual = types.intern(Type::Named {
+            def: ok,
+            args: vec![param1],
+        });
+        let expected = types.intern(Type::Named {
+            def: result,
+            args: vec![param1, str_ty],
+        });
+        let expected_subst = union_substitution(&types, &[param1, str_ty], &BTreeMap::new());
+        assert!(is_subtype_with(
+            &types,
+            param1,
+            &BTreeMap::new(),
+            param0,
+            &expected_subst
+        ));
+        assert!(is_subtype_with(
+            &types,
+            actual,
+            &BTreeMap::new(),
+            ok_member,
+            &expected_subst
+        ));
+        assert!(is_subtype(&types, actual, expected));
     }
 }

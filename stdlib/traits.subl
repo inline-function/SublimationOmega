@@ -1,3 +1,11 @@
 trait Show {
     fun show(): Str
 }
+
+trait Eq[T] {
+    fun eq(other: T): Bool
+}
+
+trait Ord[T] {
+    fun compare(other: T): Int
+}

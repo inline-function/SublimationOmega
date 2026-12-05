@@ -8,3 +8,41 @@ fun optOrElse(o: NatOpt, d: Nat): Nat = when(o) {
     OptNone -> d
     is OptSome(v) -> v
 }
+
+struct NoValue
+struct SomeValue[T](value: T)
+type Option[T] = NoValue | SomeValue[T]
+
+fun some[T](value: T): Option[T] = SomeValue(value)
+
+fun none[T](): Option[T] = NoValue
+
+fun optionGetOr[T](o: Option[T], d: T): T = when(o) {
+    NoValue -> d
+    is SomeValue(v) -> v
+}
+
+fun optionIsSome[T](o: Option[T]): Bool = when(o) {
+    NoValue -> False
+    is SomeValue(_) -> True
+}
+
+fun optionIsNone[T](o: Option[T]): Bool = when(o) {
+    NoValue -> True
+    is SomeValue(_) -> False
+}
+
+fun optionMap[T, U](o: Option[T], f: (T) => U): Option[U] = when(o) {
+    NoValue -> NoValue
+    is SomeValue(v) -> SomeValue(f(v))
+}
+
+fun optionAndThen[T, U](o: Option[T], f: (T) => Option[U]): Option[U] = when(o) {
+    NoValue -> NoValue
+    is SomeValue(v) -> f(v)
+}
+
+fun optionToList[T](o: Option[T]): List[T] = when(o) {
+    NoValue -> Nil
+    is SomeValue(v) -> Cons(v, Nil)
+}

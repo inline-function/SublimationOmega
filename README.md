@@ -41,7 +41,7 @@ M1/M2/M3/M4 进行中：函数参数、`if`、算术、`struct`/`type` 联合、
 `trait` 与局部 witness 派发、泛型函数与 `[T: Show]` 字典传递、
 lambda、`with/apply/run`、块内普通局部函数（捕获、结构递归检查、前件/后件、互递归 size-change 与别名契约传播）、契约随函数值穿过返回值/字段/直接转发参数、显式 `do { ... }` IO 串行与块末尾表达式语义、`axiom`/`∵∴`、前后件与
 `$` 后件收窄、结构递归停机检查、`.settings` 模块挂载、限定名调用、
-受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
+受信 `stdlib` 的 `@root` 与后端注册表、完整 stdlib v1（泛型 List/Option/Result/Set/Map、Eq/Ord、math/string）、泛型 struct、
 trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、
 多态函数值显式单态实例化、`@root` 宿主原语一等值、泛型 trait 类型实参替换、带类型实参的 trait 约束、泛型父 trait 契约映射、开放类型参数约束推断、联合与 trait 字典运行时、契约参数引用 `$n` 与契约函数类型、trait 成员级
 类型参数、泛型扩展函数、以及
