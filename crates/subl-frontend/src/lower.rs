@@ -6771,15 +6771,16 @@ impl<'a> Lowerer<'a> {
                 }
             }
 
-            let narrowed_def = match &arm.pattern {
-                PatternAst::Name(name) => self.resolve_struct(name).map(|info| info.def),
-                PatternAst::Is { name, .. } => self.resolve_struct(name).map(|info| info.def),
+            let narrowed_ty = match &pattern {
+                Pattern::Ctor(def) | Pattern::Is { def, .. } => {
+                    self.narrowed_member_type(scrutinee_ty, *def)
+                }
+                Pattern::IsType(ty) => Some(*ty),
                 _ => None,
             };
-            if let (ExprKindAst::Var(variable), Some(def)) = (&scrutinee.kind, narrowed_def) {
-                if let Some(narrowed_ty) = self.narrowed_member_type(scrutinee_ty, def) {
-                    self.locals.insert(variable.clone(), narrowed_ty);
-                }
+            if let (ExprKindAst::Var(variable), Some(narrowed_ty)) = (&scrutinee.kind, narrowed_ty)
+            {
+                self.locals.insert(variable.clone(), narrowed_ty);
             }
 
             let body = self.expr_expected(&arm.body, expected);

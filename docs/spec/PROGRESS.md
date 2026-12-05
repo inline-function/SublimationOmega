@@ -157,7 +157,7 @@
 - [x] 每个文件每类不支持特性只报一次
 - [x] 联合归一化（详见 M2 的归一化条目）
 - [x] 变构：由字段/成员推导协变、逆变、不变，`Box[Nat] <: Box[Int]`、`Consumer[Int] <: Consumer[Nat]`
-- [ ] 类型检查与穷尽性（trait 部分）
+- [x] 类型检查与穷尽性（trait 部分）：`is Trait` 分支内 scrutinee 收窄到 trait 类型，可调用 trait 成员；trait 联合成员的 `when` 穷尽性按类型分支统计
 
 ## M3 证明 / refinement / 停机
 

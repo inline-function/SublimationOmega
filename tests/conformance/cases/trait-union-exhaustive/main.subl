@@ -1,0 +1,20 @@
+trait Show { fun show(): Str }
+trait Num { fun num(): Nat }
+
+struct Both(name: Str)
+fun Both.show(): Str = self.name
+fun Both.num(): Nat = 7
+
+type Thing = Show | Num
+
+fun describe(x: Thing): Str = when(x) {
+    is Show -> x.show()
+    is Num -> toStr(x.num())
+}
+
+fun main(): IO[Null] = do {
+    var s: Show = Both("a")
+    print(describe(s))
+    var n: Num = Both("b")
+    print(describe(n))
+}
