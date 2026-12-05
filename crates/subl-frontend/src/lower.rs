@@ -4806,11 +4806,7 @@ impl<'a> Lowerer<'a> {
         match expected {
             Some(expected_ty) => {
                 let actual = self.type_of(value);
-                if is_subtype(self.types, actual, expected_ty) {
-                    self.coerce(value, actual, expected_ty, span)
-                } else {
-                    value
-                }
+                self.coerce(value, actual, expected_ty, span)
             }
             None => value,
         }
@@ -5162,7 +5158,7 @@ impl<'a> Lowerer<'a> {
                     .with_span(decl.span),
             );
         }
-        let action = self.expr(&decl.value);
+        let mut action = self.expr(&decl.value);
         let action_ty = self.type_of(action);
         let inner = match self.types.get(action_ty).clone() {
             Type::Io(inner) => inner,
@@ -5185,11 +5181,54 @@ impl<'a> Lowerer<'a> {
                     annotation,
                     self.diags,
                 );
-                if !is_subtype(self.types, inner, expected) {
+                let mut coercible = inner == expected || is_subtype(self.types, inner, expected);
+                if !coercible {
+                    if let Some(trait_def) = self.types.trait_of_type(expected).cloned() {
+                        let trait_args: BTreeMap<u32, TypeId> =
+                            match self.types.get(expected).clone() {
+                                Type::Named { def, args } if def == trait_def.id => args
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, arg)| (index as u32, *arg))
+                                    .collect(),
+                                _ => BTreeMap::new(),
+                            };
+                        if self
+                            .trait_extensions(inner, &trait_def, &trait_args, decl.span)
+                            .is_some()
+                        {
+                            coercible = true;
+                        }
+                    }
+                }
+                if !coercible {
                     self.diags.push(
                         Diagnostic::error("E-TYPE-MISMATCH", "`<-` 绑定类型不匹配")
                             .with_span(decl.span),
                     );
+                } else if inner != expected {
+                    let temp = format!("__bind_{}_{}", decl.name, decl.span.start);
+                    let temp_var = self
+                        .hir
+                        .add_expr(ExprKind::Var(temp.clone()), inner, decl.span);
+                    let coerced = self.coerce(temp_var, inner, expected, decl.span);
+                    if coerced != temp_var {
+                        let io_expected = self.types.io(expected);
+                        let pure = self.hir.add_expr(
+                            ExprKind::Pure { value: coerced },
+                            io_expected,
+                            decl.span,
+                        );
+                        action = self.hir.add_expr(
+                            ExprKind::Bind {
+                                action,
+                                param: temp,
+                                rest: pure,
+                            },
+                            io_expected,
+                            decl.span,
+                        );
+                    }
                 }
                 expected
             }

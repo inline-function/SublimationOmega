@@ -1,0 +1,35 @@
+trait Show { fun show(): Str }
+
+struct Dog(name: Str)
+struct Cat(name: Str)
+type Pet = Dog | Cat
+
+fun Dog.show(): Str = self.name
+fun Cat.show(): Str = self.name
+
+fun takePet(p: Pet): Str = "pet"
+fun takeShow(s: Show): Str = s.show()
+fun makePet(): Pet = Dog("d")
+fun makeShow(): Show = Cat("c")
+fun pick(p: Pet): Show = when(p) {
+    is Dog(_) -> p
+    is Cat(_) -> p
+}
+
+fun main(): IO[Null] = do {
+    var p: Pet = Dog("a")
+    var s: Show = Dog("b")
+    var n: Int = 1
+    var q: Show <- stdlib::ioPure(Dog("e"))
+    var s2: Show = if (True) Dog("i") else Cat("j")
+
+    print(takePet(Cat("x")))
+    print(takeShow(Dog("y")))
+    print(takePet(makePet()))
+    print(takeShow(makeShow()))
+    print(s.show())
+    print(q.show())
+    print(s2.show())
+    print(pick(Dog("w")).show())
+    print(toStr(n))
+}

@@ -214,7 +214,7 @@
 - [x] 非泛型调用携带类型实参报 `E-ARITY`（内建与局部函数）
 - [x] trait witness 与实现扩展契约的兼容性检查（成员前件 ⇒ 扩展前件，扩展后件 ⇒ 成员后件），失败报 `E-WITNESS-CONTRACT`
 - [x] HKT 类型构造子与 `trait T[F[_]]` 已从源码层移除（报 `E-HKT-UNSUPPORTED`）
-- [ ] 隐式上转
+- [x] 隐式上转：函数实参、赋值、返回值、`if`/`when` 分支与 `var x <- action` 绑定按子类型/联合成员/trait witness 自动上转
 - [x] `@root` 信任边界（仅受信 `stdlib` 模块）
 - [ ] 完整 stdlib
 

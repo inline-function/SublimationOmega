@@ -1,0 +1,8 @@
+struct Dog(name: Str)
+struct Cat(name: Str)
+
+fun takeDog(d: Dog): Str = d.name
+
+fun main(): IO[Null] = do {
+    print(takeDog(Cat("x")))
+}

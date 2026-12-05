@@ -1,0 +1,7 @@
+struct Dog(name: Str)
+struct Cat(name: Str)
+
+fun main(): IO[Null] = do {
+    var d: Dog <- stdlib::ioPure(Cat("x"))
+    print("bad")
+}
