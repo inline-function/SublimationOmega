@@ -118,6 +118,7 @@ struct DictParamInfo {
     name: String,
     trait_id: DefId,
     type_param: u32,
+    trait_args: BTreeMap<u32, TypeId>,
 }
 
 #[derive(Clone)]
@@ -131,6 +132,7 @@ struct TheoremInfo {
 struct ConstraintInfo {
     trait_id: DefId,
     dict_name: String,
+    trait_args: BTreeMap<u32, TypeId>,
 }
 
 #[derive(Clone)]
@@ -811,46 +813,91 @@ pub fn lower(
             let mut dict_params = Vec::new();
             for (param_index, type_param) in fun.type_params.iter().enumerate() {
                 let constraint = match &type_param.constraint {
-                    Some(name) => match lookup_type(&type_names, &fun.module, name) {
-                        Some(ty) => match types.trait_of_type(ty) {
-                            Some(def) => Some(def.id),
+                    Some(ast) => {
+                        let trait_id = match lookup_type(&type_names, &fun.module, &ast.name) {
+                            Some(ty) => match types.trait_of_type(ty) {
+                                Some(def) => Some(def.id),
+                                None => {
+                                    diags.push(
+                                        Diagnostic::error(
+                                            "E-TRAIT-UNKNOWN",
+                                            format!("类型参数约束 `{}` 不是 trait", ast.name),
+                                        )
+                                        .with_span(fun.span),
+                                    );
+                                    None
+                                }
+                            },
                             None => {
                                 diags.push(
                                     Diagnostic::error(
                                         "E-TRAIT-UNKNOWN",
-                                        format!("类型参数约束 `{name}` 不是 trait"),
+                                        format!("未知 trait `{}`", ast.name),
                                     )
                                     .with_span(fun.span),
                                 );
                                 None
                             }
-                        },
-                        None => {
-                            diags.push(
-                                Diagnostic::error(
-                                    "E-TRAIT-UNKNOWN",
-                                    format!("未知 trait `{name}`"),
-                                )
-                                .with_span(fun.span),
-                            );
-                            None
-                        }
-                    },
+                        };
+                        trait_id.map(|trait_id| {
+                            let args: Vec<TypeId> = ast
+                                .args
+                                .iter()
+                                .map(|arg| {
+                                    resolve_type_in(
+                                        &mut types,
+                                        &type_names,
+                                        &fun.module,
+                                        &params_map,
+                                        arg,
+                                        &mut diags,
+                                    )
+                                })
+                                .collect();
+                            if let Some(def) = types.trait_def(trait_id) {
+                                if def
+                                    .type_params
+                                    .iter()
+                                    .all(|param| param.kind != Kind::Constructor)
+                                    && def.type_params.len() != args.len()
+                                {
+                                    diags.push(
+                                        Diagnostic::error(
+                                            "E-GENERIC-ARITY",
+                                            format!(
+                                                "约束 `{}` 期望 {} 个类型实参，实际 {} 个",
+                                                ast.name,
+                                                def.type_params.len(),
+                                                args.len()
+                                            ),
+                                        )
+                                        .with_span(fun.span),
+                                    );
+                                }
+                            }
+                            (trait_id, args)
+                        })
+                    }
                     None => None,
                 };
 
                 type_params.push(TypeParamDef {
                     name: type_param.name.clone(),
                     kind: type_param.kind,
-                    constraint,
+                    constraint: constraint.as_ref().map(|(trait_id, _)| *trait_id),
                 });
 
-                if let Some(trait_id) = constraint {
+                if let Some((trait_id, trait_args)) = constraint {
                     let trait_name = symbols.get(trait_id).mangled.clone();
                     dict_params.push(DictParamInfo {
                         name: format!("dict_{}_{}", trait_name, type_param.name),
                         trait_id,
                         type_param: param_index as u32,
+                        trait_args: trait_args
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| (index as u32, *ty))
+                            .collect(),
                     });
                 }
             }
@@ -1393,6 +1440,7 @@ impl<'a> Lowerer<'a> {
                 ConstraintInfo {
                     trait_id: dict.trait_id,
                     dict_name: dict.name.clone(),
+                    trait_args: dict.trait_args.clone(),
                 },
             );
         }
@@ -2957,9 +3005,38 @@ impl<'a> Lowerer<'a> {
         if let Type::Param(index) = self.types.get(concrete).clone() {
             if let Some(constraint) = self.type_constraints.get(&index).cloned() {
                 if constraint.trait_id == dict.trait_id {
-                    return self
-                        .hir
-                        .add_expr(ExprKind::Var(constraint.dict_name), dict_ty, span);
+                    let required: BTreeMap<u32, TypeId> = dict
+                        .trait_args
+                        .iter()
+                        .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
+                        .collect();
+                    let available: BTreeMap<u32, TypeId> = constraint
+                        .trait_args
+                        .iter()
+                        .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
+                        .collect();
+                    let same = required.len() == available.len()
+                        && required.iter().all(|(index, required)| {
+                            available.get(index).is_some_and(|available| {
+                                is_subtype(self.types, *required, *available)
+                                    && is_subtype(self.types, *available, *required)
+                            })
+                        });
+                    if same {
+                        return self.hir.add_expr(
+                            ExprKind::Var(constraint.dict_name),
+                            dict_ty,
+                            span,
+                        );
+                    }
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-TRAIT-NOT-SATISFIED",
+                            "类型参数的 trait 约束类型实参不匹配",
+                        )
+                        .with_span(span),
+                    );
+                    return self.error_expr(span);
                 }
             }
             self.diags.push(
@@ -2972,8 +3049,13 @@ impl<'a> Lowerer<'a> {
         let Some(trait_def) = self.types.trait_def(dict.trait_id).cloned() else {
             return self.error_expr(span);
         };
+        let trait_args: BTreeMap<u32, TypeId> = dict
+            .trait_args
+            .iter()
+            .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
+            .collect();
 
-        match self.trait_extensions(concrete, &trait_def, &BTreeMap::new(), span) {
+        match self.trait_extensions(concrete, &trait_def, &trait_args, span) {
             Some(extensions) => self.hir.add_expr(
                 ExprKind::DictLit {
                     trait_def: dict.trait_id,
@@ -4354,18 +4436,25 @@ impl<'a> Lowerer<'a> {
                 );
                 return self.error_expr(span);
             };
+            let trait_args = constraint.trait_args.clone();
+            let params: Vec<TypeId> = member
+                .params
+                .iter()
+                .map(|ty| self.substitute(*ty, &trait_args))
+                .collect();
+            let ret = self.substitute(member.ret, &trait_args);
             let ret = self.apply_contract(
                 &member.pre,
                 &member.post,
                 &member.param_names,
                 Some(receiver),
                 args,
-                &BTreeMap::new(),
-                member.ret,
+                &trait_args,
+                ret,
                 span,
                 &format!("{}::{}", trait_def.name, method),
             );
-            self.coerce_args(&mut arg_ids, &member.params, span);
+            self.coerce_args(&mut arg_ids, &params, span);
             let mut call_args = vec![receiver_id];
             call_args.extend(arg_ids);
             return self.hir.add_expr(
@@ -4644,6 +4733,53 @@ impl<'a> Lowerer<'a> {
 
         let mut ext_subst: BTreeMap<u32, TypeId> = BTreeMap::new();
         unify_pattern(self.types, ext.receiver, actual, &mut ext_subst);
+
+        let member_params: Vec<TypeId> = member
+            .params
+            .iter()
+            .map(|ty| self.substitute(*ty, trait_args))
+            .collect();
+        let member_ret = self.substitute(member.ret, trait_args);
+        let ext_params: Vec<TypeId> = ext
+            .params
+            .iter()
+            .map(|ty| self.substitute(*ty, &ext_subst))
+            .collect();
+        let ext_ret = self.substitute(ext.ret, &ext_subst);
+        let member_open = member_params
+            .iter()
+            .chain(std::iter::once(&member_ret))
+            .any(|ty| contains_unbound_param(self.types, *ty, &BTreeMap::new()));
+        let ext_open = ext_params
+            .iter()
+            .chain(std::iter::once(&ext_ret))
+            .any(|ty| contains_unbound_param(self.types, *ty, &BTreeMap::new()));
+        if !member_open && !ext_open {
+            let mut signature_ok = ext_params.len() == member_params.len();
+            if signature_ok {
+                for (member_ty, ext_ty) in member_params.iter().zip(ext_params.iter()) {
+                    if !is_subtype(self.types, *member_ty, *ext_ty) {
+                        signature_ok = false;
+                    }
+                }
+            }
+            if signature_ok && !is_subtype(self.types, ext_ret, member_ret) {
+                signature_ok = false;
+            }
+            if !signature_ok {
+                let ext_name = self.symbols.get(ext.def).name.clone();
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-WITNESS-CONTRACT",
+                        format!(
+                            "扩展函数 `{ext_name}` 的签名不满足 `{}::{}`",
+                            trait_def.name, member.name
+                        ),
+                    )
+                    .with_span(span),
+                );
+            }
+        }
 
         // Trait call sites only guarantee the member's names; rename the
         // extension's `self`/parameters positionally onto them.

@@ -1,0 +1,15 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Box(value: Nat)
+
+fun Box.get(): Nat = self.value
+
+fun needNat[T: Container[Nat]](x: T): Nat = x.get()
+
+fun useStr[U: Container[Str]](x: U): Nat = needNat(x)
+
+fun main(): IO[Null] = do {
+    print("ok")
+}

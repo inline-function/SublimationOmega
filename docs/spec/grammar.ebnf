@@ -20,7 +20,7 @@ field          = ident ":" type [ "=" expr ] ;
 typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
 
 typeParams     = "[" typeParam { "," typeParam } "]" ;
-typeParam      = ident [ ":" type ] ;
+typeParam      = ident [ ":" qualifiedIdent [ typeArgs ] ] ;
                  (* lowercase ident = proposition parameter [p]
                     Type constructors (`F[_]`) are rejected with E-HKT-UNSUPPORTED. *)
 

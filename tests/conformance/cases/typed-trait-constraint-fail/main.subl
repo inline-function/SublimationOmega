@@ -1,0 +1,14 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Box(value: Nat)
+
+fun Box.get(): Nat = self.value
+
+fun readStr[T: Container[Str]](x: T): Str = x.get()
+
+fun main(): IO[Null] = do {
+    var b = Box(7)
+    print(readStr(b))
+}

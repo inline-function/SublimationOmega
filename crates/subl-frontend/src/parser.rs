@@ -91,7 +91,12 @@ pub struct FunAst {
 pub struct TypeParamAst {
     pub name: String,
     pub kind: Kind,
-    pub constraint: Option<String>,
+    pub constraint: Option<ConstraintAst>,
+}
+
+pub struct ConstraintAst {
+    pub name: String,
+    pub args: Vec<TypeAst>,
 }
 
 pub struct ParamAst {
@@ -1216,7 +1221,15 @@ impl Parser {
                 };
                 let constraint = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
                     let (trait_name, _) = self.parse_qualified_name()?;
-                    Some(trait_name)
+                    let args = if self.eat(|kind| matches!(kind, TokenKind::LBracket)) {
+                        self.in_nesting(|parser| parser.parse_type_args())?
+                    } else {
+                        Vec::new()
+                    };
+                    Some(ConstraintAst {
+                        name: trait_name,
+                        args,
+                    })
                 } else {
                     None
                 };
