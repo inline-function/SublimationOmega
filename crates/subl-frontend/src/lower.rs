@@ -4534,7 +4534,7 @@ impl<'a> Lowerer<'a> {
                             field_map.insert(field.name.clone(), Term::Var(binding.clone()));
                         }
                     }
-                    let type_args = self.type_args_of(scrutinee_ty);
+                    let type_args = self.pattern_member_args(scrutinee_ty, info.def);
                     let type_subst: BTreeMap<u32, TypeId> = type_args
                         .iter()
                         .enumerate()

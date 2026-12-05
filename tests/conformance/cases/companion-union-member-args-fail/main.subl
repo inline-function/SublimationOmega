@@ -1,0 +1,14 @@
+struct Left[A, B](a: A, b: B)
+struct Right[B](b: B)
+
+type Mix[A, B] = Left[A, B] | Right[B]
+
+fun get(m: Mix[Nat, Str]): Nat = when(m) {
+    is Right(b) :> {
+        ∴ b : Nat
+        0
+    }
+    is Left(a, b) -> 0
+}
+
+fun main(): IO[Null] = print(toStr(get(Right("hi"))))
