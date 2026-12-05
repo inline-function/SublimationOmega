@@ -1,0 +1,10 @@
+fun main(): IO[Null] = do {
+    fun pin(n: Nat)<n > 0>: Nat<n ∈ pinned> {
+        axiom n ∈ pinned
+        n
+    }
+    var k = 2
+    var v = pin(k)
+    ∴ k ∈ pinned
+    print(toStr(v))
+}

@@ -164,6 +164,13 @@ struct ExtSig {
     post: Vec<Prop>,
 }
 
+#[derive(Clone)]
+struct LocalContract {
+    param_names: Vec<String>,
+    pre: Vec<Prop>,
+    post: Vec<Prop>,
+}
+
 enum LookupResult {
     Found(DefId),
     Missing,
@@ -1039,6 +1046,7 @@ pub fn lower(
             type_names: &type_names,
             global_exts: &global_exts,
             ext_scopes: Vec::new(),
+            local_contracts: Vec::new(),
             do_depth: 0,
             checked_witnesses: BTreeSet::new(),
             diags: &mut diags,
@@ -1293,6 +1301,7 @@ struct Lowerer<'a> {
     type_names: &'a BTreeMap<String, TypeId>,
     global_exts: &'a [ExtSig],
     ext_scopes: Vec<Vec<ExtSig>>,
+    local_contracts: Vec<BTreeMap<String, LocalContract>>,
     do_depth: usize,
     checked_witnesses: BTreeSet<(DefId, DefId)>,
     diags: &'a mut Vec<Diagnostic>,
@@ -1343,6 +1352,7 @@ impl<'a> Lowerer<'a> {
         });
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
+        let saved_contracts = std::mem::take(&mut self.local_contracts);
 
         let regular: Vec<Param> = fun
             .params
@@ -1420,6 +1430,7 @@ impl<'a> Lowerer<'a> {
         self.facts = saved_facts;
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
+        self.local_contracts = saved_contracts;
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
@@ -1456,6 +1467,7 @@ impl<'a> Lowerer<'a> {
         });
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
+        let saved_contracts = std::mem::take(&mut self.local_contracts);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
         for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
@@ -1519,6 +1531,7 @@ impl<'a> Lowerer<'a> {
         self.facts = saved_facts;
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
+        self.local_contracts = saved_contracts;
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
@@ -1627,13 +1640,6 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_local_function(&mut self, fun: &FunAst) -> ExprId {
-        if fun.pre.is_some() || fun.post.is_some() {
-            self.diags.push(
-                Diagnostic::error("E-LOCAL-FUN-PROOF-UNSUPPORTED", "局部函数暂不支持前件/后件")
-                    .with_span(fun.span),
-            );
-        }
-
         let base = self
             .type_params_map
             .values()
@@ -1670,6 +1676,45 @@ impl<'a> Lowerer<'a> {
             &fun.ret,
             self.diags,
         );
+        let pre = match &fun.pre {
+            Some(ast) => prop_of_ast(
+                ast,
+                fun.span,
+                self.types,
+                self.type_names,
+                &self.current_module,
+                &local_map,
+                self.diags,
+                None,
+            )
+            .into_iter()
+            .collect(),
+            None => Vec::new(),
+        };
+        let post = match &fun.post {
+            Some(ast) => prop_of_ast(
+                ast,
+                fun.span,
+                self.types,
+                self.type_names,
+                &self.current_module,
+                &local_map,
+                self.diags,
+                None,
+            )
+            .into_iter()
+            .collect(),
+            None => Vec::new(),
+        };
+        let contract = LocalContract {
+            param_names: fun.params.iter().map(|param| param.name.clone()).collect(),
+            pre,
+            post,
+        };
+        if let Some(scope) = self.local_contracts.last_mut() {
+            scope.insert(fun.name.clone(), contract.clone());
+        }
+
         let fun_ty = self.types.intern(Type::Fun {
             params: param_tys,
             ret: ret_ty,
@@ -1693,6 +1738,7 @@ impl<'a> Lowerer<'a> {
             fun.span,
             Some(fun_ty),
             Some(ret_ty),
+            Some(&contract),
         );
         let value_ty = self.type_of(value);
         self.locals.insert(fun.name.clone(), value_ty);
@@ -1791,7 +1837,7 @@ impl<'a> Lowerer<'a> {
                 type_params,
                 params,
                 body,
-            } => self.lower_lambda(type_params, params, body, ast.span, expected, None),
+            } => self.lower_lambda(type_params, params, body, ast.span, expected, None, None),
             ExprKindAst::With {
                 receiver,
                 body,
@@ -2481,7 +2527,7 @@ impl<'a> Lowerer<'a> {
             {
                 if type_args.is_empty() {
                     let arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
-                    let call_ty = match self.types.get(body).clone() {
+                    let (call_ty, subst) = match self.types.get(body).clone() {
                         Type::Fun {
                             params: body_params,
                             ..
@@ -2500,7 +2546,8 @@ impl<'a> Lowerer<'a> {
                                     .with_span(span),
                                 );
                             }
-                            self.substitute(body, &subst)
+                            let call_ty = self.substitute(body, &subst);
+                            (call_ty, subst)
                         }
                         _ => {
                             self.diags.push(
@@ -2510,10 +2557,10 @@ impl<'a> Lowerer<'a> {
                                 )
                                 .with_span(span),
                             );
-                            ty
+                            (ty, BTreeMap::new())
                         }
                     };
-                    return self.lower_local_apply(callee, call_ty, arg_ids, span);
+                    return self.lower_local_apply(callee, call_ty, arg_ids, args, &subst, span);
                 }
 
                 if type_args.len() != bound.len() {
@@ -2553,7 +2600,7 @@ impl<'a> Lowerer<'a> {
                         self.expr_expected(arg, expected_params.get(index).copied())
                     })
                     .collect();
-                return self.lower_local_apply(callee, call_ty, arg_ids, span);
+                return self.lower_local_apply(callee, call_ty, arg_ids, args, &subst, span);
             }
 
             if let Type::Fun { params, .. } = self.types.get(ty).clone() {
@@ -2562,7 +2609,7 @@ impl<'a> Lowerer<'a> {
                     .enumerate()
                     .map(|(index, arg)| self.expr_expected(arg, params.get(index).copied()))
                     .collect();
-                return self.lower_local_apply(callee, ty, arg_ids, span);
+                return self.lower_local_apply(callee, ty, arg_ids, args, &BTreeMap::new(), span);
             }
         }
 
@@ -2580,14 +2627,31 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_local_apply(
         &mut self,
         callee: &str,
         ty: TypeId,
         mut arg_ids: Vec<ExprId>,
+        args: &[ExprAst],
+        subst: &BTreeMap<u32, TypeId>,
         span: subl_ir::Span,
     ) -> ExprId {
         if let Type::Fun { params, ret } = self.types.get(ty).clone() {
+            let ret = match self.local_contract(callee) {
+                Some(contract) => self.apply_contract(
+                    &contract.pre,
+                    &contract.post,
+                    &contract.param_names,
+                    None,
+                    args,
+                    subst,
+                    ret,
+                    span,
+                    callee,
+                ),
+                None => ret,
+            };
             self.coerce_args(&mut arg_ids, &params, span);
             let func = self
                 .hir
@@ -2605,6 +2669,15 @@ impl<'a> Lowerer<'a> {
                 .push(Diagnostic::error("E-NOT-CALLABLE", "该值不是函数").with_span(span));
             self.error_expr(span)
         }
+    }
+
+    fn local_contract(&self, name: &str) -> Option<LocalContract> {
+        for scope in self.local_contracts.iter().rev() {
+            if let Some(contract) = scope.get(name) {
+                return Some(contract.clone());
+            }
+        }
+        None
     }
 
     fn build_substitution(
@@ -3884,7 +3957,7 @@ impl<'a> Lowerer<'a> {
         pre: &[Prop],
         post: &[Prop],
         param_names: &[String],
-        receiver: &ExprAst,
+        receiver: Option<&ExprAst>,
         args: &[ExprAst],
         subst: &BTreeMap<u32, TypeId>,
         ret: TypeId,
@@ -3896,12 +3969,18 @@ impl<'a> Lowerer<'a> {
         }
 
         let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
-        if let Some(name) = param_names.first() {
-            if let Some(term) = self.resolve_term(receiver) {
-                param_map.insert(name.clone(), term);
+        let skip = match receiver {
+            Some(receiver) => {
+                if let Some(name) = param_names.first() {
+                    if let Some(term) = self.resolve_term(receiver) {
+                        param_map.insert(name.clone(), term);
+                    }
+                }
+                1
             }
-        }
-        for (name, arg) in param_names.iter().skip(1).zip(args.iter()) {
+            None => 0,
+        };
+        for (name, arg) in param_names.iter().skip(skip).zip(args.iter()) {
             if let Some(term) = self.resolve_term(arg) {
                 param_map.insert(name.clone(), term);
             }
@@ -3928,8 +4007,10 @@ impl<'a> Lowerer<'a> {
         let ret = self.refine_return(ret, post);
 
         let mut companion_args = Vec::new();
-        if let Some(term) = self.resolve_term(receiver) {
-            companion_args.push(term);
+        if let Some(receiver) = receiver {
+            if let Some(term) = self.resolve_term(receiver) {
+                companion_args.push(term);
+            }
         }
         for arg in args {
             if let Some(term) = self.resolve_term(arg) {
@@ -4189,7 +4270,7 @@ impl<'a> Lowerer<'a> {
                         &member.pre,
                         &member.post,
                         &member.param_names,
-                        receiver,
+                        Some(receiver),
                         args,
                         &subst,
                         ret,
@@ -4237,7 +4318,7 @@ impl<'a> Lowerer<'a> {
                 &member.pre,
                 &member.post,
                 &member.param_names,
-                receiver,
+                Some(receiver),
                 args,
                 &BTreeMap::new(),
                 member.ret,
@@ -4273,7 +4354,7 @@ impl<'a> Lowerer<'a> {
                 &member.pre,
                 &member.post,
                 &member.param_names,
-                receiver,
+                Some(receiver),
                 args,
                 &BTreeMap::new(),
                 member.ret,
@@ -4343,7 +4424,7 @@ impl<'a> Lowerer<'a> {
             &ext.pre,
             &ext.post,
             &ext.param_names,
-            receiver,
+            Some(receiver),
             args,
             &subst,
             ret,
@@ -4822,6 +4903,7 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_lambda(
         &mut self,
         type_params: &[crate::parser::TypeParamAst],
@@ -4830,6 +4912,7 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
         expected: Option<TypeId>,
         declared_ret: Option<TypeId>,
+        contract: Option<&LocalContract>,
     ) -> ExprId {
         let base = self
             .type_params_map
@@ -4902,6 +4985,20 @@ impl<'a> Lowerer<'a> {
         for param in &lowered {
             self.locals.insert(param.name.clone(), param.ty);
         }
+        let saved_facts = self.facts.clone();
+        if let Some(contract) = contract {
+            for param in &lowered {
+                self.facts.push(Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(param.name.clone()),
+                        ty: param.ty,
+                    },
+                    span,
+                });
+            }
+            self.facts.extend(contract.pre.clone());
+            self.check_post_body(body, &contract.post);
+        }
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let body_id = self.expr(body);
         self.do_depth = saved_do_depth;
@@ -4911,6 +5008,7 @@ impl<'a> Lowerer<'a> {
             None => body_id,
         };
         let ret = declared_ret.unwrap_or(body_ty);
+        self.facts = saved_facts;
         self.locals = saved;
 
         let fun_ty = self.types.intern(Type::Fun {
@@ -5044,6 +5142,7 @@ impl<'a> Lowerer<'a> {
         let saved = self.locals.clone();
         let saved_facts = self.facts.clone();
         self.ext_scopes.push(Vec::new());
+        self.local_contracts.push(BTreeMap::new());
 
         let mut lowered = Vec::new();
         let mut value = None;
@@ -5491,6 +5590,7 @@ impl<'a> Lowerer<'a> {
         };
 
         self.ext_scopes.pop();
+        self.local_contracts.pop();
         self.last_facts = self.facts.clone();
         self.locals = saved;
         self.facts = saved_facts;

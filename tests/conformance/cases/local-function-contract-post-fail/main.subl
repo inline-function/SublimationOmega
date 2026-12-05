@@ -1,0 +1,8 @@
+fun bad(k: Nat)<k > 0>: Nat {
+    fun broken(n: Nat)<n > 0>: Nat<n + 1 > n + 2> = n
+    broken(k)
+}
+
+fun main(): IO[Null] = do {
+    print(toStr(bad(1)))
+}
