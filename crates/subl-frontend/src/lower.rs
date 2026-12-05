@@ -2783,6 +2783,10 @@ impl<'a> Lowerer<'a> {
                         }
                         MatchArm {
                             pattern: arm.pattern.clone(),
+                            guard: arm
+                                .guard
+                                .as_ref()
+                                .map(|guard| Self::rename_term_with(guard, &inner)),
                             body: Self::rename_term_with(&arm.body, &inner),
                         }
                     })
@@ -3059,7 +3063,14 @@ impl<'a> Lowerer<'a> {
                             if !alpha_match_pattern(&left.pattern, &right.pattern, &mut inner) {
                                 return false;
                             }
-                            Self::term_alpha_eq(&left.body, &right.body, &inner)
+                            let guard_eq = match (&left.guard, &right.guard) {
+                                (None, None) => true,
+                                (Some(left_guard), Some(right_guard)) => {
+                                    Self::term_alpha_eq(left_guard, right_guard, &inner)
+                                }
+                                _ => false,
+                            };
+                            guard_eq && Self::term_alpha_eq(&left.body, &right.body, &inner)
                         })
             }
             _ => false,
@@ -5612,6 +5623,25 @@ fn term_pattern_of_ast(pattern: &PatternAst, names: Option<&TermNames>) -> Optio
     }
 }
 
+fn term_of_proof_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<Term> {
+    let mut value = None;
+    for (index, stmt) in stmts.iter().enumerate() {
+        match stmt {
+            StmtAst::Expr(expr) if index + 1 == stmts.len() => {
+                value = Some(term_of_ast_with(expr, names)?);
+            }
+            StmtAst::Axiom { .. }
+            | StmtAst::Prove { .. }
+            | StmtAst::Assert { .. }
+            | StmtAst::IfProof { .. }
+            | StmtAst::WhenProof { .. }
+            | StmtAst::Strategy { .. } => {}
+            _ => return None,
+        }
+    }
+    Some(value.unwrap_or(Term::Null))
+}
+
 fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
     match &ast.kind {
         ExprKindAst::Nat(value) => Some(Term::Nat(*value)),
@@ -5694,12 +5724,20 @@ fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
             let scrutinee = term_of_ast_with(scrutinee, names)?;
             let mut lowered = Vec::new();
             for arm in arms {
-                if arm.guard.is_some() {
-                    return None;
-                }
                 let pattern = term_pattern_of_ast(&arm.pattern, names)?;
-                let body = term_of_ast_with(&arm.body, names)?;
-                lowered.push(MatchArm { pattern, body });
+                let guard = match &arm.guard {
+                    Some(guard) => Some(term_of_ast_with(guard, names)?),
+                    None => None,
+                };
+                let body = match &arm.body.kind {
+                    ExprKindAst::Block(stmts) => term_of_proof_block(stmts, names)?,
+                    _ => term_of_ast_with(&arm.body, names)?,
+                };
+                lowered.push(MatchArm {
+                    pattern,
+                    guard,
+                    body,
+                });
             }
             Some(Term::Match {
                 scrutinee: Box::new(scrutinee),

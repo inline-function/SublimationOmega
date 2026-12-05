@@ -467,6 +467,9 @@ fn collect_term(term: &Term, out: &mut Vec<Term>) {
         Term::Match { scrutinee, arms } => {
             collect_term(scrutinee, out);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_term(guard, out);
+                }
                 collect_term(&arm.body, out);
             }
         }
@@ -634,16 +637,25 @@ fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
             scrutinee: Box::new(subst_named_term(scrutinee, name, replacement)),
             arms: arms
                 .iter()
-                .map(|arm| MatchArm {
-                    pattern: arm.pattern.clone(),
-                    body: if term_pattern_bindings(&arm.pattern)
+                .map(|arm| {
+                    let shadowed = term_pattern_bindings(&arm.pattern)
                         .iter()
-                        .any(|b| b == name)
-                    {
-                        arm.body.clone()
-                    } else {
-                        subst_named_term(&arm.body, name, replacement)
-                    },
+                        .any(|binding| binding == name);
+                    MatchArm {
+                        pattern: arm.pattern.clone(),
+                        guard: arm.guard.as_ref().map(|guard| {
+                            if shadowed {
+                                guard.clone()
+                            } else {
+                                subst_named_term(guard, name, replacement)
+                            }
+                        }),
+                        body: if shadowed {
+                            arm.body.clone()
+                        } else {
+                            subst_named_term(&arm.body, name, replacement)
+                        },
+                    }
                 })
                 .collect(),
         },
@@ -929,10 +941,35 @@ fn match_pattern_term(pattern: &TermPattern, value: &Term) -> Option<BTreeMap<St
     }
 }
 
+enum ArmOutcome {
+    Match(BTreeMap<String, Term>),
+    Skip,
+    Stuck,
+}
+
+fn match_arm(arm: &MatchArm, scrutinee: &Term) -> ArmOutcome {
+    let Some(bindings) = match_pattern_term(&arm.pattern, scrutinee) else {
+        return ArmOutcome::Skip;
+    };
+    let Some(guard) = &arm.guard else {
+        return ArmOutcome::Match(bindings);
+    };
+    let guard = normalize_term(&subst_term_with(guard, &bindings));
+    match guard {
+        Term::Bool(true) => ArmOutcome::Match(bindings),
+        Term::Bool(false) => ArmOutcome::Skip,
+        _ => ArmOutcome::Stuck,
+    }
+}
+
 fn reduce_match(scrutinee: &Term, arms: &[MatchArm]) -> Option<Term> {
     for arm in arms {
-        if let Some(bindings) = match_pattern_term(&arm.pattern, scrutinee) {
-            return Some(subst_term_with(&arm.body, &bindings));
+        match match_arm(arm, scrutinee) {
+            ArmOutcome::Match(bindings) => {
+                return Some(subst_term_with(&arm.body, &bindings));
+            }
+            ArmOutcome::Skip => {}
+            ArmOutcome::Stuck => return None,
         }
     }
     None
@@ -1043,6 +1080,7 @@ fn normalize_term(term: &Term) -> Term {
                     .iter()
                     .map(|arm| MatchArm {
                         pattern: arm.pattern.clone(),
+                        guard: arm.guard.as_ref().map(normalize_term),
                         body: normalize_term(&arm.body),
                     })
                     .collect(),
@@ -1267,6 +1305,10 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
                 .iter()
                 .map(|arm| MatchArm {
                     pattern: arm.pattern.clone(),
+                    guard: arm
+                        .guard
+                        .as_ref()
+                        .map(|guard| rewrite_term(guard, eqs, fuel)),
                     body: rewrite_term(&arm.body, eqs, fuel),
                 })
                 .collect();
@@ -1323,6 +1365,9 @@ fn term_symbols(term: &Term, out: &mut BTreeSet<String>) {
         Term::Match { scrutinee, arms } => {
             term_symbols(scrutinee, out);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    term_symbols(guard, out);
+                }
                 term_symbols(&arm.body, out);
             }
         }
@@ -2993,6 +3038,7 @@ pub fn subst_term(term: &Term, self_term: &Term) -> Term {
                 .iter()
                 .map(|arm| MatchArm {
                     pattern: arm.pattern.clone(),
+                    guard: arm.guard.as_ref().map(|guard| subst_term(guard, self_term)),
                     body: subst_term(&arm.body, self_term),
                 })
                 .collect(),
@@ -3068,6 +3114,10 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
                     }
                     MatchArm {
                         pattern: arm.pattern.clone(),
+                        guard: arm
+                            .guard
+                            .as_ref()
+                            .map(|guard| subst_term_with(guard, &inner)),
                         body: subst_term_with(&arm.body, &inner),
                     }
                 })

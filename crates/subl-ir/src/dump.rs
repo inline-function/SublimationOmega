@@ -711,9 +711,15 @@ pub fn term_text(term: &Term) -> String {
             let arms = arms
                 .iter()
                 .map(|arm| {
+                    let guard = arm
+                        .guard
+                        .as_ref()
+                        .map(|guard| format!(" if {}", term_text(guard)))
+                        .unwrap_or_default();
                     format!(
-                        "{} => {}",
+                        "{}{} => {}",
                         term_pattern_text(&arm.pattern),
+                        guard,
                         term_text(&arm.body)
                     )
                 })

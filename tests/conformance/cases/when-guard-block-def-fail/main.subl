@@ -1,0 +1,17 @@
+struct Pos(x: Nat)
+struct Neg(x: Nat)
+type Sign = Pos | Neg
+
+fun describe(s: Sign): Str = when(s) {
+    is Pos(x) if x > 0 :> {
+        ∴ x > 0
+        "positive"
+    }
+    is Pos(x) -> "zero"
+    is Neg(x) -> "negative"
+}
+
+fun main(): IO[Null] {
+    ∴ describe(Pos(0)) = "positive"
+    print("x")
+}

@@ -163,6 +163,7 @@ pub enum TermPattern {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MatchArm {
     pub pattern: TermPattern,
+    pub guard: Option<Term>,
     pub body: Term,
 }
 
