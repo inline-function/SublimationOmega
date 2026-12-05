@@ -1813,11 +1813,7 @@ impl<'a> Lowerer<'a> {
 
         if let Some(sig) = self.resolve_sig(name) {
             if sig.is_root {
-                self.diags.push(
-                    Diagnostic::error("E-FUNREF-UNSUPPORTED", "暂不支持把 `@root` 当作值")
-                        .with_span(span),
-                );
-                return self.error_expr(span);
+                return self.lower_root_value(&sig, None, span);
             }
             let ty = if sig.type_params.is_empty() {
                 self.types.intern(Type::Fun {
@@ -1898,14 +1894,10 @@ impl<'a> Lowerer<'a> {
             return self.error_expr(span);
         };
 
-        if sig.is_root {
-            self.diags.push(
-                Diagnostic::error("E-FUNREF-UNSUPPORTED", "暂不支持把 `@root` 当作值")
-                    .with_span(span),
-            );
-            return self.error_expr(span);
+        if sig.is_root && type_args.is_empty() {
+            return self.lower_root_value(&sig, None, span);
         }
-        if !sig.dict_params.is_empty() {
+        if !sig.is_root && !sig.dict_params.is_empty() {
             self.diags.push(
                 Diagnostic::error("E-FUNREF-CONSTRAINED", "暂不支持带 trait 约束的泛型函数值")
                     .with_span(span),
@@ -1950,12 +1942,84 @@ impl<'a> Lowerer<'a> {
             .map(|ty| self.substitute(*ty, &subst))
             .collect();
         let ret = self.substitute(sig.ret, &subst);
+        if sig.is_root {
+            return self.lower_root_value(&sig, Some(&subst), span);
+        }
         let ty = self.types.intern(Type::Fun { params, ret });
 
         self.hir.add_expr(
             ExprKind::FunRef {
                 def: sig.id,
                 type_args: resolved,
+            },
+            ty,
+            span,
+        )
+    }
+
+    fn lower_root_value(
+        &mut self,
+        sig: &FunSig,
+        subst: Option<&BTreeMap<u32, TypeId>>,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let params: Vec<TypeId> = sig
+            .params
+            .iter()
+            .map(|ty| match subst {
+                Some(subst) => self.substitute(*ty, subst),
+                None => *ty,
+            })
+            .collect();
+        let ret = match subst {
+            Some(subst) => self.substitute(sig.ret, subst),
+            None => sig.ret,
+        };
+
+        let lambda_params: Vec<Param> = sig
+            .param_names
+            .iter()
+            .zip(params.iter())
+            .map(|(name, ty)| Param {
+                name: name.clone(),
+                ty: *ty,
+            })
+            .collect();
+        let args: Vec<ExprId> = lambda_params
+            .iter()
+            .map(|param| {
+                self.hir
+                    .add_expr(ExprKind::Var(param.name.clone()), param.ty, span)
+            })
+            .collect();
+        let body = self.hir.add_expr(
+            ExprKind::Call {
+                callee: Callee::Root(sig.root_key.clone()),
+                args,
+            },
+            ret,
+            span,
+        );
+        let fun_ty = self.types.intern(Type::Fun { params, ret });
+        let ty = if subst.is_none() && !sig.type_params.is_empty() {
+            let params = sig
+                .type_params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| (index as u32, param.kind))
+                .collect();
+            self.types.intern(Type::Forall {
+                params,
+                body: fun_ty,
+            })
+        } else {
+            fun_ty
+        };
+
+        self.hir.add_expr(
+            ExprKind::Lambda {
+                params: lambda_params,
+                body,
             },
             ty,
             span,

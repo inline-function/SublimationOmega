@@ -1,0 +1,6 @@
+fun applyOnce(f: (Nat) => IO[Nat]): IO[Nat] = f(7)
+
+fun main(): IO[Null] = do {
+    var v <- applyOnce(stdlib::ioPure)
+    print(toStr(v))
+}

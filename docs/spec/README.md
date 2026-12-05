@@ -142,6 +142,7 @@ map  : IO[T].((T) => U) => IO[U]
 
 - `print`、`readLine`、`readFile`、`writeFile`、`now`、`rand` 都是 `@root`，返回 `IO[...]`
 - `@root` 宿主原语可按裸名调用（如 `readLine()`），也可写模块限定名（如 `stdlib::readLine()`）
+- `@root` 原语可作为函数值传递：泛型根原语自动包装为多态函数值，`ioPure[Nat]` 生成单态包装
 - `var x <- action` 绑定 IO 结果；`do { ... }` 把块内的 IO 动作按顺序串行
 - 普通块的值为末尾表达式；末尾之前的裸 IO 动作被丢弃并警告 `W-UNUSED-IO`
 - 推荐的入口写法：`fun main(): IO[Null] = do { ... }`

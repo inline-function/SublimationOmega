@@ -1,0 +1,7 @@
+fun main(): IO[Null] = do {
+    var reader = readLine
+    var a <- reader()
+    var b <- reader()
+    print(a)
+    print(b)
+}

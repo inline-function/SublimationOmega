@@ -222,6 +222,7 @@
 - [x] 更多 `@root` 原语：字符串/数学/JSON/IO/时间/随机
 - [x] 真实 `readLine` / `readFile` / `writeFile` 根原语
 - [x] `@root` 原语可按裸名或模块限定名调用（`readLine()` / `stdlib::readLine()`）
+- [x] `@root` 宿主原语作为一等值：泛型根原语包装为多态函数值，显式 `f[T]` 生成单态包装
 - [x] IO bind/do 与消费 IO 结果的 conformance 用例
 - [ ] 更完整的 stdlib（更多容器与公理）
 - [x] Rat 运行时：精确分数对象、四则运算、比较与 `toStr`
