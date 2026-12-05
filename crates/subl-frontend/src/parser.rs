@@ -2129,16 +2129,12 @@ impl Parser {
 
     fn parse_custom_prop_inner(&mut self) -> Option<PropAst> {
         self.skip_trivia();
-        let token = self.tokens.get(self.pos)?.clone();
-        let name = match &token.kind {
-            TokenKind::Ident(name) => name.clone(),
-            _ => return None,
-        };
-        let next = self.tokens.get(self.pos + 1)?;
-        if !matches!(next.kind, TokenKind::Lt) || next.span.start != token.span.end {
+        let (name, name_span) = self.parse_qualified_name()?;
+        let next = self.tokens.get(self.pos)?;
+        if !matches!(next.kind, TokenKind::Lt) || next.span.start != name_span.end {
             return None;
         }
-        self.pos += 2;
+        self.pos += 1;
         let mut args = Vec::new();
         self.skip_trivia();
         if !self.at(|kind| matches!(kind, TokenKind::Gt)) {

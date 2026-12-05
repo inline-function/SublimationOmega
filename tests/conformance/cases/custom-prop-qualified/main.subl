@@ -1,0 +1,5 @@
+fun main(): IO[Null] {
+    ∴ a::p<1>
+    ∴ b::p<2>
+    print("ok")
+}

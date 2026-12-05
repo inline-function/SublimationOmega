@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    ∴ a::p<2>
+    print("x")
+}
