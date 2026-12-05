@@ -39,7 +39,7 @@ M0（管道打通）已完成：`hello.subl → .sir → .mjs → node`。
 M1/M2/M3/M4 进行中：函数参数、`if`、算术、`struct`/`type` 联合、构造子、
 `when`/`is` 穷尽性匹配、`var` 与多语句块、字段访问、扩展函数、
 `trait` 与局部 witness 派发、泛型函数与 `[T: Show]` 字典传递、
-lambda、`with/apply/run`、块内普通局部函数（捕获、结构递归检查与前件/后件）、显式 `do { ... }` IO 串行与块末尾表达式语义、`axiom`/`∵∴`、前后件与
+lambda、`with/apply/run`、块内普通局部函数（捕获、结构递归检查、前件/后件与互递归 size-change）、显式 `do { ... }` IO 串行与块末尾表达式语义、`axiom`/`∵∴`、前后件与
 `$` 后件收窄、结构递归停机检查、`.settings` 模块挂载、限定名调用、
 受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
 trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、

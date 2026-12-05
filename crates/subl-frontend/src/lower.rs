@@ -169,6 +169,9 @@ struct LocalContract {
     param_names: Vec<String>,
     pre: Vec<Prop>,
     post: Vec<Prop>,
+    fun_ty: TypeId,
+    binding_ty: TypeId,
+    ret_ty: TypeId,
 }
 
 enum LookupResult {
@@ -1639,7 +1642,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn lower_local_function(&mut self, fun: &FunAst) -> ExprId {
+    fn hoist_local_function(&mut self, fun: &FunAst) {
         let base = self
             .type_params_map
             .values()
@@ -1706,15 +1709,6 @@ impl<'a> Lowerer<'a> {
             .collect(),
             None => Vec::new(),
         };
-        let contract = LocalContract {
-            param_names: fun.params.iter().map(|param| param.name.clone()).collect(),
-            pre,
-            post,
-        };
-        if let Some(scope) = self.local_contracts.last_mut() {
-            scope.insert(fun.name.clone(), contract.clone());
-        }
-
         let fun_ty = self.types.intern(Type::Fun {
             params: param_tys,
             ret: ret_ty,
@@ -1727,18 +1721,51 @@ impl<'a> Lowerer<'a> {
                 body: fun_ty,
             })
         };
-
-        // Make the name visible while lowering the body so direct recursion
-        // resolves to this local binding.
+        let contract = LocalContract {
+            param_names: fun.params.iter().map(|param| param.name.clone()).collect(),
+            pre,
+            post,
+            fun_ty,
+            binding_ty,
+            ret_ty,
+        };
+        // Local functions are visible throughout their block, so mutually
+        // recursive siblings can reference each other.
         self.locals.insert(fun.name.clone(), binding_ty);
+        if let Some(scope) = self.local_contracts.last_mut() {
+            scope.insert(fun.name.clone(), contract);
+        }
+    }
+
+    fn lower_local_function(&mut self, fun: &FunAst) -> ExprId {
+        let info = match self
+            .local_contracts
+            .last()
+            .and_then(|scope| scope.get(&fun.name).cloned())
+        {
+            Some(info) => info,
+            None => {
+                self.hoist_local_function(fun);
+                let Some(info) = self
+                    .local_contracts
+                    .last()
+                    .and_then(|scope| scope.get(&fun.name).cloned())
+                else {
+                    return self.error_expr(fun.span);
+                };
+                info
+            }
+        };
+
+        self.locals.insert(fun.name.clone(), info.binding_ty);
         let value = self.lower_lambda(
             &fun.type_params,
             &fun.params,
             &fun.body,
             fun.span,
-            Some(fun_ty),
-            Some(ret_ty),
-            Some(&contract),
+            Some(info.fun_ty),
+            Some(info.ret_ty),
+            Some(&info),
         );
         let value_ty = self.type_of(value);
         self.locals.insert(fun.name.clone(), value_ty);
@@ -5143,6 +5170,19 @@ impl<'a> Lowerer<'a> {
         let saved_facts = self.facts.clone();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
+
+        // Local functions are hoisted so siblings can be mutually recursive.
+        // A `<-` binding starts a nested rest block; functions after it are
+        // hoisted by that block instead.
+        for stmt in stmts {
+            match stmt {
+                StmtAst::Var(decl) if decl.bind => break,
+                StmtAst::Fun(fun) if fun.receiver.is_none() => {
+                    self.hoist_local_function(fun);
+                }
+                _ => {}
+            }
+        }
 
         let mut lowered = Vec::new();
         let mut value = None;

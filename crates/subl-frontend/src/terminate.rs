@@ -29,7 +29,7 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
 
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); defs.len()];
     for (index, fun) in defs.iter().enumerate() {
-        collect_edges(fun.body, hir, &def_index, &mut adj[index]);
+        collect_edges(fun.body, hir, &def_index, None, &mut adj[index]);
     }
 
     let sccs = tarjan(&adj);
@@ -64,7 +64,7 @@ struct Checker<'a> {
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Def(DefId),
-    Local(&'a str),
+    Local(&'a BTreeSet<String>),
 }
 
 impl<'a> Checker<'a> {
@@ -137,15 +137,17 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Apply { func, args } => {
-                if let Target::Local(name) = target {
+                if let Target::Local(names) = target {
                     if let ExprKind::Var(callee) = &self.hir.expr(func).kind {
-                        if callee == name && !has_decreasing_arg(&args, smaller, self.hir) {
+                        if names.contains(callee) && !has_decreasing_arg(&args, smaller, self.hir) {
+                            let message = if names.len() > 1 {
+                                "局部互递归调用没有在结构上递减的实参"
+                            } else {
+                                "局部递归调用没有在结构上递减的实参"
+                            };
                             self.diags.push(
-                                Diagnostic::error(
-                                    "E-NOT-TERMINATING",
-                                    "局部递归调用没有在结构上递减的实参",
-                                )
-                                .with_span(self.hir.expr(id).span),
+                                Diagnostic::error("E-NOT-TERMINATING", message)
+                                    .with_span(self.hir.expr(id).span),
                             );
                         }
                     }
@@ -183,6 +185,7 @@ impl<'a> Checker<'a> {
                 }
             }
             ExprKind::Block { stmts, value } => {
+                let mut local_defs: Vec<(String, Vec<subl_ir::Param>, ExprId)> = Vec::new();
                 for stmt in &stmts {
                     let var = match &self.hir.expr(*stmt).kind {
                         ExprKind::VarDecl { name, value } => Some((name.clone(), *value)),
@@ -197,18 +200,12 @@ impl<'a> Checker<'a> {
                                 }
                             }
                         }
-                        let local = match &self.hir.expr(value).kind {
-                            ExprKind::Lambda { params, body } => Some((params.clone(), *body)),
-                            _ => None,
-                        };
-                        if let Some((local_params, local_body)) = local {
-                            let mut local_smaller = vec![BTreeSet::new(); local_params.len()];
-                            self.walk(
-                                local_body,
-                                &mut local_smaller,
-                                Target::Local(&name),
-                                &local_params,
-                            );
+                        if let ExprKind::Lambda {
+                            params: local_params,
+                            body,
+                        } = &self.hir.expr(value).kind
+                        {
+                            local_defs.push((name, local_params.clone(), *body));
                         }
                     } else {
                         self.walk(*stmt, smaller, target, params);
@@ -216,6 +213,42 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(value) = value {
                     self.walk(value, smaller, target, params);
+                }
+
+                if !local_defs.is_empty() {
+                    let local_index: BTreeMap<String, usize> = local_defs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (name, _, _))| (name.clone(), index))
+                        .collect();
+                    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); local_defs.len()];
+                    for (index, (_, _, body)) in local_defs.iter().enumerate() {
+                        collect_edges(
+                            *body,
+                            self.hir,
+                            &BTreeMap::new(),
+                            Some(&local_index),
+                            &mut adj[index],
+                        );
+                        adj[index].sort_unstable();
+                        adj[index].dedup();
+                    }
+                    for scc in tarjan(&adj) {
+                        let group: BTreeSet<String> = scc
+                            .iter()
+                            .map(|index| local_defs[*index].0.clone())
+                            .collect();
+                        for index in scc {
+                            let (_, local_params, body) = &local_defs[index];
+                            let mut local_smaller = vec![BTreeSet::new(); local_params.len()];
+                            self.walk(
+                                *body,
+                                &mut local_smaller,
+                                Target::Local(&group),
+                                local_params,
+                            );
+                        }
+                    }
                 }
             }
             ExprKind::ProofIf {
@@ -454,7 +487,13 @@ fn hir_term(hir: &Hir, expr: &subl_ir::Expr) -> Option<Term> {
     }
 }
 
-fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out: &mut Vec<usize>) {
+fn collect_edges(
+    id: ExprId,
+    hir: &Hir,
+    def_index: &BTreeMap<DefId, usize>,
+    local_index: Option<&BTreeMap<String, usize>>,
+    out: &mut Vec<usize>,
+) {
     let kind = hir.expr(id).kind.clone();
     match kind {
         ExprKind::Call { callee, args } => {
@@ -464,7 +503,7 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
                 }
             }
             for arg in args {
-                collect_edges(arg, hir, def_index, out);
+                collect_edges(arg, hir, def_index, local_index, out);
             }
         }
         ExprKind::MethodCall {
@@ -478,15 +517,22 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
                     out.push(*index);
                 }
             }
-            collect_edges(receiver, hir, def_index, out);
+            collect_edges(receiver, hir, def_index, local_index, out);
             for arg in args {
-                collect_edges(arg, hir, def_index, out);
+                collect_edges(arg, hir, def_index, local_index, out);
             }
         }
         ExprKind::Apply { func, args } => {
-            collect_edges(func, hir, def_index, out);
+            if let Some(local_index) = local_index {
+                if let ExprKind::Var(name) = &hir.expr(func).kind {
+                    if let Some(index) = local_index.get(name) {
+                        out.push(*index);
+                    }
+                }
+            }
+            collect_edges(func, hir, def_index, local_index, out);
             for arg in args {
-                collect_edges(arg, hir, def_index, out);
+                collect_edges(arg, hir, def_index, local_index, out);
             }
         }
         ExprKind::If {
@@ -494,60 +540,62 @@ fn collect_edges(id: ExprId, hir: &Hir, def_index: &BTreeMap<DefId, usize>, out:
             then_branch,
             else_branch,
         } => {
-            collect_edges(cond, hir, def_index, out);
-            collect_edges(then_branch, hir, def_index, out);
+            collect_edges(cond, hir, def_index, local_index, out);
+            collect_edges(then_branch, hir, def_index, local_index, out);
             if let Some(branch) = else_branch {
-                collect_edges(branch, hir, def_index, out);
+                collect_edges(branch, hir, def_index, local_index, out);
             }
         }
         ExprKind::When { scrutinee, arms } => {
-            collect_edges(scrutinee, hir, def_index, out);
+            collect_edges(scrutinee, hir, def_index, local_index, out);
             for arm in arms {
                 if let Some(guard) = arm.guard {
-                    collect_edges(guard, hir, def_index, out);
+                    collect_edges(guard, hir, def_index, local_index, out);
                 }
-                collect_edges(arm.body, hir, def_index, out);
+                collect_edges(arm.body, hir, def_index, local_index, out);
             }
         }
         ExprKind::Block { stmts, value } => {
             for stmt in stmts {
-                collect_edges(stmt, hir, def_index, out);
+                collect_edges(stmt, hir, def_index, local_index, out);
             }
             if let Some(value) = value {
-                collect_edges(value, hir, def_index, out);
+                collect_edges(value, hir, def_index, local_index, out);
             }
         }
         ExprKind::With { receiver, body, .. } => {
-            collect_edges(receiver, hir, def_index, out);
-            collect_edges(body, hir, def_index, out);
+            collect_edges(receiver, hir, def_index, local_index, out);
+            collect_edges(body, hir, def_index, local_index, out);
         }
-        ExprKind::Lambda { body, .. } => collect_edges(body, hir, def_index, out),
+        ExprKind::Lambda { body, .. } => collect_edges(body, hir, def_index, local_index, out),
         ExprKind::BinOp { lhs, rhs, .. } => {
-            collect_edges(lhs, hir, def_index, out);
-            collect_edges(rhs, hir, def_index, out);
+            collect_edges(lhs, hir, def_index, local_index, out);
+            collect_edges(rhs, hir, def_index, local_index, out);
         }
         ExprKind::Struct { args, .. } => {
             for arg in args {
-                collect_edges(arg, hir, def_index, out);
+                collect_edges(arg, hir, def_index, local_index, out);
             }
         }
-        ExprKind::VarDecl { value, .. } => collect_edges(value, hir, def_index, out),
-        ExprKind::Field { receiver, .. } => collect_edges(receiver, hir, def_index, out),
+        ExprKind::VarDecl { value, .. } => collect_edges(value, hir, def_index, local_index, out),
+        ExprKind::Field { receiver, .. } => {
+            collect_edges(receiver, hir, def_index, local_index, out)
+        }
         ExprKind::Then { first, rest } => {
-            collect_edges(first, hir, def_index, out);
-            collect_edges(rest, hir, def_index, out);
+            collect_edges(first, hir, def_index, local_index, out);
+            collect_edges(rest, hir, def_index, local_index, out);
         }
         ExprKind::Pure { value } | ExprKind::ToTrait { value, .. } => {
-            collect_edges(value, hir, def_index, out);
+            collect_edges(value, hir, def_index, local_index, out);
         }
         ExprKind::Bind { action, rest, .. } => {
-            collect_edges(action, hir, def_index, out);
-            collect_edges(rest, hir, def_index, out);
+            collect_edges(action, hir, def_index, local_index, out);
+            collect_edges(rest, hir, def_index, local_index, out);
         }
-        ExprKind::Inst { value } => collect_edges(value, hir, def_index, out),
+        ExprKind::Inst { value } => collect_edges(value, hir, def_index, local_index, out),
         ExprKind::DictCall { args, .. } => {
             for arg in args {
-                collect_edges(arg, hir, def_index, out);
+                collect_edges(arg, hir, def_index, local_index, out);
             }
         }
         _ => {}

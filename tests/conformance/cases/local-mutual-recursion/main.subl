@@ -1,0 +1,5 @@
+fun main(): IO[Null] = do {
+    fun even(n: Nat): Nat = if (n == 0) 1 else odd(n - 1)
+    fun odd(n: Nat): Nat = if (n == 0) 0 else even(n - 1)
+    print(toStr(even(4)))
+}
