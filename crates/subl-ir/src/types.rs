@@ -118,6 +118,8 @@ pub struct TraitDef {
     pub name: String,
     pub type_params: Vec<TypeParamDef>,
     pub parents: Vec<DefId>,
+    /// Type arguments for each parent, aligned with `parents`.
+    pub parent_args: Vec<Vec<TypeId>>,
     pub members: Vec<TraitMember>,
 }
 
@@ -232,6 +234,7 @@ impl TypeTable {
             name: name.into(),
             type_params: Vec::new(),
             parents: Vec::new(),
+            parent_args: Vec::new(),
             members: Vec::new(),
         });
         ty

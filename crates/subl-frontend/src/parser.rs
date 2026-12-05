@@ -56,7 +56,7 @@ pub struct TraitAst {
     pub module: String,
     pub name: String,
     pub type_params: Vec<TypeParamAst>,
-    pub parents: Vec<String>,
+    pub parents: Vec<TypeAst>,
     pub members: Vec<FunSigAst>,
     pub span: Span,
 }
@@ -687,8 +687,7 @@ impl Parser {
         let mut parents = Vec::new();
         if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             loop {
-                let (parent, _) = self.parse_qualified_name()?;
-                parents.push(parent);
+                parents.push(self.parse_type()?);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }

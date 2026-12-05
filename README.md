@@ -43,7 +43,7 @@ lambda、`with/apply/run`、块内普通局部函数（捕获、结构递归检�
 `$` 后件收窄、结构递归停机检查、`.settings` 模块挂载、限定名调用、
 受信 `stdlib` 的 `@root` 与后端注册表、基础 stdlib 模块、泛型 struct、
 trait 继承、set/map/axioms、JSON/IO/时间/随机根原语、
-多态函数值显式单态实例化、`@root` 宿主原语一等值、泛型 trait 类型实参替换、带类型实参的 trait 约束、trait 成员级
+多态函数值显式单态实例化、`@root` 宿主原语一等值、泛型 trait 类型实参替换、带类型实参的 trait 约束、泛型父 trait 契约映射、trait 成员级
 类型参数、泛型扩展函数、以及
 嵌套模块（`tool::deep::f`）、递归 `.settings` mount、模块作用域类型名、
 模块级 axiom、限定构造子模式、`.subs` 脚本模式、顶层与语句级解析错误恢复、

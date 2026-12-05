@@ -1,0 +1,17 @@
+trait Echo[T] {
+    fun id(x: T): T
+}
+
+trait StrEcho: Echo[Str] {
+}
+
+struct Box(value: Nat)
+
+fun Box.id(x: Nat): Nat = x
+
+fun call[E: StrEcho](e: E, x: Str): Str = e.id(x)
+
+fun main(): IO[Null] = do {
+    var b = Box(0)
+    print(call(b, "a"))
+}

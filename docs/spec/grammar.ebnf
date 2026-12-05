@@ -24,7 +24,7 @@ typeParam      = ident [ ":" qualifiedIdent [ typeArgs ] ] ;
                  (* lowercase ident = proposition parameter [p]
                     Type constructors (`F[_]`) are rejected with E-HKT-UNSUPPORTED. *)
 
-traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
+traitDecl      = "trait" ident [ typeParams ] [ ":" type { "," type } ] "{" { funSig } "}" ;
 funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]
                  [ ":" type [ "<" prop ">" ] ] ;
 

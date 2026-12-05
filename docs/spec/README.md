@@ -125,6 +125,7 @@
 - trait 成员可声明前件/后件；通过类型参数字典分发或具体 witness 调用时验证前件、注入后件并收窄返回类型
 - 泛型 trait 类型可写作 `Container[T]`，成员参数/返回类型与 witness 契约按 trait 类型实参替换
 - 类型参数约束可带类型实参：`[T: Container[Nat]]`；约束实参参与字典分发与 witness 签名检查
+- 父 trait 可带类型实参：`trait Child: Parent[Nat]`；继承成员的签名与前件/后件按父实参替换
 - 非泛型函数与内建函数不接受类型实参，报 `E-ARITY`
 - `when` 按声明顺序首个匹配；`is Show` 检查 witness 集合
 - 联合类型没有成员方法，必须先 `when` / `if (v is T)` 收窄

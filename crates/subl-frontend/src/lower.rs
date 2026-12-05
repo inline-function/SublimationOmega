@@ -569,27 +569,54 @@ pub fn lower(
             })
             .collect::<Vec<_>>();
         let mut parents = Vec::new();
+        let mut parent_args = Vec::new();
         for parent in &decl.parents {
-            match lookup_type(&type_names, &decl.module, parent) {
-                Some(ty) => match types.trait_of_type(ty) {
-                    Some(def) => parents.push(def.id),
-                    None => diags.push(
-                        Diagnostic::error(
-                            "E-TRAIT-UNKNOWN",
-                            format!("父 trait `{parent}` 不是 trait"),
-                        )
-                        .with_span(decl.span),
-                    ),
-                },
+            let ty = resolve_type_in(
+                &mut types,
+                &type_names,
+                &decl.module,
+                &params_map,
+                parent,
+                &mut diags,
+            );
+            match types.trait_of_type(ty).map(|def| def.id) {
+                Some(parent_id) => {
+                    let args = match types.get(ty).clone() {
+                        Type::Named { args, .. } => args,
+                        _ => Vec::new(),
+                    };
+                    if let Some(def) = types.trait_def(parent_id) {
+                        if def.type_params.len() != args.len() {
+                            diags.push(
+                                Diagnostic::error(
+                                    "E-GENERIC-ARITY",
+                                    format!(
+                                        "父 trait `{}` 期望 {} 个类型实参，实际 {} 个",
+                                        def.name,
+                                        def.type_params.len(),
+                                        args.len()
+                                    ),
+                                )
+                                .with_span(decl.span),
+                            );
+                        }
+                    }
+                    parents.push(parent_id);
+                    parent_args.push(args);
+                }
                 None => diags.push(
-                    Diagnostic::error("E-TRAIT-UNKNOWN", format!("未知 trait `{parent}`"))
-                        .with_span(decl.span),
+                    Diagnostic::error(
+                        "E-TRAIT-UNKNOWN",
+                        format!("父 trait `{}` 不是 trait", type_label(&types, &symbols, ty)),
+                    )
+                    .with_span(decl.span),
                 ),
             }
         }
         if let Some(def) = types.trait_def_mut(id) {
             def.members = members;
             def.parents = parents;
+            def.parent_args = parent_args;
             def.type_params = type_params;
         }
     }
@@ -4372,7 +4399,9 @@ impl<'a> Lowerer<'a> {
                     let Some(trait_def) = self.types.trait_def(constraint.trait_id).cloned() else {
                         return self.error_expr(span);
                     };
-                    let Some(member) = self.trait_member(&trait_def, method) else {
+                    let Some(member) =
+                        self.trait_member(&trait_def, method, &constraint.trait_args)
+                    else {
                         self.diags.push(
                             Diagnostic::error(
                                 "E-UNKNOWN-METHOD",
@@ -4467,7 +4496,7 @@ impl<'a> Lowerer<'a> {
             let Some(trait_def) = self.types.trait_def(constraint.trait_id).cloned() else {
                 return self.error_expr(span);
             };
-            let Some(member) = self.trait_member(&trait_def, method) else {
+            let Some(member) = self.trait_member(&trait_def, method, &constraint.trait_args) else {
                 self.diags.push(
                     Diagnostic::error(
                         "E-UNKNOWN-METHOD",
@@ -4510,7 +4539,15 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(trait_def) = self.types.trait_of_type(receiver_ty).cloned() {
-            let Some(member) = self.trait_member(&trait_def, method) else {
+            let trait_subst: BTreeMap<u32, TypeId> = match self.types.get(receiver_ty).clone() {
+                Type::Named { def, args } if def == trait_def.id => args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| (index as u32, *arg))
+                    .collect(),
+                _ => BTreeMap::new(),
+            };
+            let Some(member) = self.trait_member(&trait_def, method, &trait_subst) else {
                 self.diags.push(
                     Diagnostic::error(
                         "E-UNKNOWN-METHOD",
@@ -4519,14 +4556,6 @@ impl<'a> Lowerer<'a> {
                     .with_span(span),
                 );
                 return self.error_expr(span);
-            };
-            let trait_subst: BTreeMap<u32, TypeId> = match self.types.get(receiver_ty).clone() {
-                Type::Named { def, args } if def == trait_def.id => args
-                    .iter()
-                    .enumerate()
-                    .map(|(index, arg)| (index as u32, *arg))
-                    .collect(),
-                _ => BTreeMap::new(),
             };
             let params: Vec<TypeId> = member
                 .params
@@ -4734,20 +4763,59 @@ impl<'a> Lowerer<'a> {
             .find(|ext| ext.def == def)
     }
 
-    fn trait_member(&self, def: &TraitDef, method: &str) -> Option<TraitMember> {
+    fn instantiate_member(
+        &mut self,
+        member: &TraitMember,
+        subst: &BTreeMap<u32, TypeId>,
+    ) -> TraitMember {
+        TraitMember {
+            name: member.name.clone(),
+            type_params: member.type_params.clone(),
+            params: member
+                .params
+                .iter()
+                .map(|ty| self.substitute(*ty, subst))
+                .collect(),
+            ret: self.substitute(member.ret, subst),
+            param_names: member.param_names.clone(),
+            pre: member
+                .pre
+                .iter()
+                .map(|prop| self.substitute_prop_types(prop, subst))
+                .collect(),
+            post: member
+                .post
+                .iter()
+                .map(|prop| self.substitute_prop_types(prop, subst))
+                .collect(),
+        }
+    }
+
+    fn trait_member(
+        &mut self,
+        def: &TraitDef,
+        method: &str,
+        trait_args: &BTreeMap<u32, TypeId>,
+    ) -> Option<TraitMember> {
         if let Some(member) = def
             .members
             .iter()
             .find(|member| member.name == method)
             .cloned()
         {
-            return Some(member);
+            return Some(self.instantiate_member(&member, trait_args));
         }
-        for parent in &def.parents {
-            if let Some(parent_def) = self.types.trait_def(*parent) {
-                if let Some(member) = self.trait_member(parent_def, method) {
-                    return Some(member);
-                }
+        for (index, parent) in def.parents.iter().enumerate() {
+            let Some(parent_def) = self.types.trait_def(*parent).cloned() else {
+                continue;
+            };
+            let parent_arg_types = def.parent_args.get(index).cloned().unwrap_or_default();
+            let mut parent_subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+            for (param_index, ty) in parent_arg_types.iter().enumerate() {
+                parent_subst.insert(param_index as u32, self.substitute(*ty, trait_args));
+            }
+            if let Some(member) = self.trait_member(&parent_def, method, &parent_subst) {
+                return Some(member);
             }
         }
         None
@@ -4925,10 +4993,22 @@ impl<'a> Lowerer<'a> {
     ) -> Option<Vec<DefId>> {
         let mut extensions = Vec::new();
 
-        for parent in def.parents.clone() {
+        for (index, parent) in def.parents.clone().into_iter().enumerate() {
             let parent_def = self.types.trait_def(parent).cloned()?;
+            let parent_args: BTreeMap<u32, TypeId> = def
+                .parent_args
+                .get(index)
+                .map(|args| {
+                    args.iter()
+                        .enumerate()
+                        .map(|(param_index, ty)| {
+                            (param_index as u32, self.substitute(*ty, trait_args))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             let parent_extensions =
-                self.trait_extensions(actual, &parent_def, &BTreeMap::new(), span)?;
+                self.trait_extensions(actual, &parent_def, &parent_args, span)?;
             extensions.extend(parent_extensions);
         }
 

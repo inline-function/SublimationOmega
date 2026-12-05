@@ -1,0 +1,14 @@
+trait Echo[T] {
+    fun id(x: T): T
+}
+
+trait Bad: Echo {
+}
+
+struct Box(value: Nat)
+
+fun Box.id(x: Nat): Nat = x
+
+fun main(): IO[Null] = do {
+    print("ok")
+}
