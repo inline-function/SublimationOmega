@@ -1,0 +1,28 @@
+// Mutually recursive functions over a linked tree. Both edges are checked by
+// the size-change termination analysis.
+
+struct Node(value: Nat, next: Tree)
+struct Leaf
+type Tree = Node | Leaf
+
+fun evenDepth(t: Tree): Bool = when(t) {
+    Leaf -> True
+    is Node(_, n) -> oddDepth(n)
+}
+
+fun oddDepth(t: Tree): Bool = when(t) {
+    Leaf -> False
+    is Node(_, n) -> evenDepth(n)
+}
+
+fun count(t: Tree): Nat = when(t) {
+    Leaf -> 0
+    is Node(_, n) -> 1 + count(n)
+}
+
+fun main(): IO[Null] = do {
+    var t: Tree = Node(1, Node(2, Node(3, Leaf)))
+    print(toStr(count(t)))
+    print(if (oddDepth(t)) "odd" else "even")
+    print(if (evenDepth(Leaf)) "even" else "odd")
+}

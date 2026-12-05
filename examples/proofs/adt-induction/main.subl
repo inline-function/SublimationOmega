@@ -1,0 +1,11 @@
+// Structural induction over a recursive ADT.
+
+fun main(): IO[Null] {
+    // Length is a homomorphism from append to addition.
+    ∴ ∀ xs : stdlib::List[Nat]. ∀ ys : stdlib::List[Nat]. stdlib::listLength(stdlib::listAppend(xs, ys)) = stdlib::listLength(xs) + stdlib::listLength(ys) ;
+
+    // Definitional unfolding on a concrete spine.
+    ∴ ∀ a : Nat. ∀ b : Nat. ∀ c : Nat. stdlib::nlistSum(stdlib::nlist3(a, b, c)) = a + b + c ;
+
+    print("ok")
+}

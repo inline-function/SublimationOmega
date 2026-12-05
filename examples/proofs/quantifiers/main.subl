@@ -1,0 +1,22 @@
+axiom ∀ n : Nat. n >= 0
+
+fun hasWitness()<∃ k : Nat. k + 1 = 2>: Null {
+    axiom True
+}
+
+fun allZero()<forall n : Nat. n + 0 = n>: Null {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    // Universal instantiation.
+    axiom m : Nat
+    ∴ m >= 0
+
+    // Existential witness search.
+    ∴ ∃ k : Nat. k + 1 = 2
+
+    hasWitness()
+    allZero()
+    print("ok")
+}

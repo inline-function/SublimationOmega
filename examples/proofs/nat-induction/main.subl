@@ -1,0 +1,17 @@
+// Automatic Nat induction / linear arithmetic over a universally quantified Nat.
+
+fun nonneg(n: Nat)<n >= 0>: Null { axiom True }
+
+fun doubleNonneg()<∀ n : Nat. 2 * n >= n>: Null { axiom True }
+
+fun successorBigger()<∀ n : Nat. n < n + 1>: Null { axiom True }
+
+fun zeroIdentity()<∀ n : Nat. n + 0 = n>: Null { axiom True }
+
+fun main(): IO[Null] {
+    nonneg(3)
+    doubleNonneg()
+    successorBigger()
+    zeroIdentity()
+    print("ok")
+}

@@ -10,6 +10,8 @@
 - [x] 规范总览 `README.md`
 - [ ] 各章正文：01 词法、02 声明、03 类型、04 函数、05 命题、06 IO、07 trait、08 stdlib、09 模块、11 杂项
 - [x] conformance 用例格式与首批 3 个用例（hello / multiple-functions / unknown-function）
+- [x] `examples/` dogfooding 程序与 `scripts/run-examples.ps1` 端到端 runner
+- [x] `docs/spec/PROVER.md`：证明器能力与边界实测记录
 - [ ] 未决项 G-01–G-12 清零或标记暂缓
 
 ## M0 管道打通

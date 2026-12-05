@@ -1,0 +1,17 @@
+// Structural interfaces: values are upcast to a trait type and carry a witness.
+
+trait Area { fun area(): Nat }
+
+struct Circle(r: Nat)
+fun Circle.area(): Nat = 3 * self.r * self.r
+
+struct Rect(w: Nat, h: Nat)
+fun Rect.area(): Nat = self.w * self.h
+
+fun total(a: Area, b: Area): Nat = a.area() + b.area()
+
+fun main(): IO[Null] = do {
+    print(toStr(total(Circle(2), Rect(3, 4))))
+    var shape: Area = Rect(2, 5)
+    print(toStr(shape.area()))
+}

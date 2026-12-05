@@ -16,7 +16,8 @@
 1. [grammar.ebnf](grammar.ebnf) — 词法与语法骨架
 2. [decisions.md](decisions.md) — 已锁定决策与理由
 3. 本文件 — 类型、证明、IO、trait 的整体模型
-4. [PROGRESS.md](PROGRESS.md) — 实现进度
+4. [PROVER.md](PROVER.md) — 证明器能力与边界（实测）
+5. [PROGRESS.md](PROGRESS.md) — 实现进度
 
 ## 术语
 

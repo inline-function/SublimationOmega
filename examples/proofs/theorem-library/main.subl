@@ -1,0 +1,16 @@
+// A theorem is registered with its quantified pre/post form and can be reused
+// in later proofs.
+
+@theorem
+fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
+    axiom True
+}
+
+fun main(): IO[Null] {
+    axiom n : Int
+    axiom n > 0
+    ∵ ∀ n : Int. n > 0 → n + n > 0,
+      n : Int, n > 0
+    ∴ n + n > 0
+    print("ok")
+}

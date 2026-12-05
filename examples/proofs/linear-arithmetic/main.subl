@@ -1,0 +1,29 @@
+fun main(): IO[Null] {
+    // Antisymmetry of <= over integers.
+    axiom a : Int
+    axiom b : Int
+    axiom a <= b
+    axiom b <= a
+    ∴ a = b
+
+    // A non-negative sum that is <= 0 forces each side to 0.
+    axiom x : Int
+    axiom y : Int
+    axiom x + y <= 0
+    axiom 0 <= x
+    axiom 0 <= y
+    ∴ x = 0
+    ∴ y = 0
+
+    // A strictly positive gap.
+    axiom n : Int
+    ∴ 2 * n + 1 > 2 * n
+
+    // Rational linear arithmetic.
+    axiom r : Rat
+    axiom r > 0
+    axiom r < 1
+    ∴ r + r < 2
+
+    print("ok")
+}

@@ -1,0 +1,21 @@
+// Sorting and filtering with comparators supplied as functions.
+
+struct Person(name: Str, age: Nat)
+
+fun Person.show(): Str = self.name
+
+fun joinNames(acc: Str, p: Person): Str =
+    if (stdlib::strIsEmpty(acc)) p.name
+    else stdlib::strConcat(acc, stdlib::strConcat(",", p.name))
+
+fun main(): IO[Null] = do {
+    var people: stdlib::List[Person] = stdlib::Cons(
+        Person("bob", 30),
+        stdlib::Cons(Person("alice", 25), stdlib::Cons(Person("carol", 35), stdlib::Nil))
+    )
+    var byAge = stdlib::listSort(people, { (a: Person, b: Person) => a.age < b.age })
+    print(stdlib::listFold(byAge, "", joinNames))
+    var older = stdlib::listFilter(people, { (p: Person) => p.age > 28 })
+    print(stdlib::listFold(older, "", joinNames))
+    print(toStr(stdlib::listSum(stdlib::listMap(people, { (p: Person) => p.age }))))
+}

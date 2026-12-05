@@ -1,0 +1,8 @@
+fun eval(x: Nat): Nat = x + 1
+
+fun arguments(x: Nat): Nat = x
+
+fun main(): IO[Null] = do {
+    print(toStr(eval(1)))
+    print(toStr(arguments(2)))
+}

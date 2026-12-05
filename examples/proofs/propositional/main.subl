@@ -1,0 +1,23 @@
+fun main(): IO[Null] {
+    // Chained implication is resolved by the automatic prover.
+    axiom p
+    axiom p → q
+    axiom q → r
+    ∵ p ∴ r
+
+    // Conjunction elimination.
+    axiom a ∧ b
+    ∴ a
+
+    // Arithmetic consequences of a hypothesis.
+    axiom x : Nat
+    axiom x > 3
+    ∴ x > 0
+
+    // Explicit proof strategies.
+    #simp[3 * 2 + 6 = 12]
+    #linarith[1 + 1 = 2]
+    #auto[p]
+
+    print("ok")
+}

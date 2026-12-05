@@ -1,0 +1,7 @@
+// Effects are values: write a file, then read it back inside a do block.
+
+fun main(): IO[Null] = do {
+    stdlib::writeFile("note.txt", stdlib::strUpper("hello omega"))
+    var text <- stdlib::readFile("note.txt")
+    print(text)
+}
