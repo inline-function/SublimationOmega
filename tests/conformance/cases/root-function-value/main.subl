@@ -1,6 +1,6 @@
 fun main(): IO[Null] = do {
     var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil))
-    var mapped <- stdlib::parMap[Nat, Nat](xs, stdlib::ioOk)
+    var mapped <- stdlib::parMap(xs, stdlib::ioOk)
     when(mapped) {
         is stdlib::Ok(ys) -> print(toStr(stdlib::listLength(ys)))
         is stdlib::Err(e) -> print("error")

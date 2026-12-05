@@ -2145,6 +2145,7 @@ impl<'a> Lowerer<'a> {
                             let actual = self.type_of(*arg);
                             unify_pattern(self.types, *param_ty, actual, &mut subst);
                         }
+                        self.instantiate_forall_args(&sig.params, &mut arg_ids, &mut subst, span);
                         self.default_missing_type_params(&sig, &mut subst, span);
                     }
                     let params: Vec<TypeId> = sig
@@ -2203,6 +2204,7 @@ impl<'a> Lowerer<'a> {
                         let actual = self.type_of(*arg);
                         unify_pattern(self.types, *param_ty, actual, &mut subst);
                     }
+                    self.instantiate_forall_args(&sig.params, &mut arg_ids, &mut subst, span);
                     self.default_missing_type_params(&sig, &mut subst, span);
                 }
                 let params: Vec<TypeId> = sig
@@ -2702,6 +2704,68 @@ impl<'a> Lowerer<'a> {
             };
             subst.insert(index, default);
         }
+    }
+
+    fn instantiate_forall_args(
+        &mut self,
+        params: &[TypeId],
+        arg_ids: &mut [ExprId],
+        subst: &mut BTreeMap<u32, TypeId>,
+        span: subl_ir::Span,
+    ) {
+        for (index, param_ty) in params.iter().enumerate() {
+            let Some(arg) = arg_ids.get(index).copied() else {
+                break;
+            };
+            let actual = self.type_of(arg);
+            let Type::Forall {
+                params: bound,
+                body,
+            } = self.types.get(actual).clone()
+            else {
+                continue;
+            };
+            let expected = self.substitute(*param_ty, subst);
+            if let Some(instantiated) =
+                self.instantiate_forall_expected(&bound, body, expected, subst)
+            {
+                let value = arg_ids[index];
+                arg_ids[index] = self
+                    .hir
+                    .add_expr(ExprKind::Inst { value }, instantiated, span);
+                unify_pattern(self.types, *param_ty, instantiated, subst);
+            }
+        }
+    }
+
+    fn instantiate_forall_expected(
+        &mut self,
+        params: &[(u32, Kind)],
+        body: TypeId,
+        expected: TypeId,
+        outer: &mut BTreeMap<u32, TypeId>,
+    ) -> Option<TypeId> {
+        let forall_params: BTreeSet<u32> = params.iter().map(|(index, _)| *index).collect();
+        let mut inner: BTreeMap<u32, TypeId> = BTreeMap::new();
+        let mut trial_outer = outer.clone();
+        if !match_forall_value(
+            self.types,
+            body,
+            expected,
+            &forall_params,
+            &mut inner,
+            &mut trial_outer,
+        ) {
+            return None;
+        }
+        if params.iter().any(|(index, _)| !inner.contains_key(index)) {
+            return None;
+        }
+        for value in trial_outer.values_mut() {
+            *value = self.substitute(*value, &inner);
+        }
+        *outer = trial_outer;
+        Some(self.substitute(body, &inner))
     }
 
     fn substitute(&mut self, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> TypeId {
@@ -7283,6 +7347,159 @@ fn contains_param(types: &TypeTable, ty: TypeId) -> bool {
             params.iter().any(|param| contains_param(types, *param)) || contains_param(types, *ret)
         }
         Type::Prim(_) | Type::Dict(_) => false,
+    }
+}
+
+fn contains_param_in(types: &TypeTable, ty: TypeId, params: &BTreeSet<u32>) -> bool {
+    match types.get(ty) {
+        Type::Param(index) => params.contains(index),
+        Type::Prim(_) | Type::Dict(_) => false,
+        Type::Io(inner) => contains_param_in(types, *inner, params),
+        Type::Fun { params: ps, ret } => {
+            ps.iter()
+                .any(|param| contains_param_in(types, *param, params))
+                || contains_param_in(types, *ret, params)
+        }
+        Type::Named { args, .. } => args
+            .iter()
+            .any(|arg| contains_param_in(types, *arg, params)),
+        Type::App { func, args } => {
+            contains_param_in(types, *func, params)
+                || args
+                    .iter()
+                    .any(|arg| contains_param_in(types, *arg, params))
+        }
+        Type::Union(members) => members
+            .iter()
+            .any(|member| contains_param_in(types, *member, params)),
+        Type::Forall { body, .. } => contains_param_in(types, *body, params),
+    }
+}
+
+/// Match a polymorphic value's body against an expected type, allowing
+/// unbound parameters in `expected` to be bound in `outer`.
+fn match_forall_value(
+    types: &TypeTable,
+    pattern: TypeId,
+    expected: TypeId,
+    forall_params: &BTreeSet<u32>,
+    inner: &mut BTreeMap<u32, TypeId>,
+    outer: &mut BTreeMap<u32, TypeId>,
+) -> bool {
+    if let Type::Param(index) = types.get(pattern).clone() {
+        if let Some(bound) = inner.get(&index).copied() {
+            return match_forall_value(types, bound, expected, forall_params, inner, outer);
+        }
+        if forall_params.contains(&index) {
+            if let Type::Param(expected_index) = types.get(expected).clone() {
+                if let Some(bound) = outer.get(&expected_index).copied() {
+                    return match_forall_value(types, pattern, bound, forall_params, inner, outer);
+                }
+                outer.insert(expected_index, pattern);
+                return true;
+            }
+            inner.insert(index, expected);
+            return true;
+        }
+    }
+
+    if let Type::Param(index) = types.get(expected).clone() {
+        if let Some(bound) = outer.get(&index).copied() {
+            return match_forall_value(types, pattern, bound, forall_params, inner, outer);
+        }
+        outer.insert(index, pattern);
+        return true;
+    }
+
+    if pattern == expected {
+        return true;
+    }
+
+    match (types.get(pattern).clone(), types.get(expected).clone()) {
+        (
+            Type::Fun {
+                params: pattern_params,
+                ret: pattern_ret,
+            },
+            Type::Fun {
+                params: expected_params,
+                ret: expected_ret,
+            },
+        ) if pattern_params.len() == expected_params.len() => {
+            pattern_params
+                .iter()
+                .zip(expected_params.iter())
+                .all(|(pattern, expected)| {
+                    match_forall_value(types, *pattern, *expected, forall_params, inner, outer)
+                })
+                && match_forall_value(
+                    types,
+                    pattern_ret,
+                    expected_ret,
+                    forall_params,
+                    inner,
+                    outer,
+                )
+        }
+        (Type::Io(pattern), Type::Io(expected)) => {
+            match_forall_value(types, pattern, expected, forall_params, inner, outer)
+        }
+        (
+            Type::Named {
+                def: pattern_def,
+                args: pattern_args,
+            },
+            Type::Named {
+                def: expected_def,
+                args: expected_args,
+            },
+        ) if pattern_def == expected_def && pattern_args.len() == expected_args.len() => {
+            pattern_args
+                .iter()
+                .zip(expected_args.iter())
+                .all(|(pattern, expected)| {
+                    match_forall_value(types, *pattern, *expected, forall_params, inner, outer)
+                })
+        }
+        (
+            Type::App {
+                func: pattern_func,
+                args: pattern_args,
+            },
+            Type::App {
+                func: expected_func,
+                args: expected_args,
+            },
+        ) if pattern_args.len() == expected_args.len() => {
+            match_forall_value(
+                types,
+                pattern_func,
+                expected_func,
+                forall_params,
+                inner,
+                outer,
+            ) && pattern_args
+                .iter()
+                .zip(expected_args.iter())
+                .all(|(pattern, expected)| {
+                    match_forall_value(types, *pattern, *expected, forall_params, inner, outer)
+                })
+        }
+        (Type::Union(pattern), Type::Union(expected)) if pattern.len() == expected.len() => pattern
+            .iter()
+            .zip(expected.iter())
+            .all(|(pattern, expected)| {
+                match_forall_value(types, *pattern, *expected, forall_params, inner, outer)
+            }),
+        (Type::Prim(pattern), Type::Prim(expected)) => pattern == expected,
+        (Type::Dict(pattern), Type::Dict(expected)) => pattern == expected,
+        _ => {
+            if contains_param_in(types, pattern, forall_params) {
+                false
+            } else {
+                is_subtype(types, pattern, expected)
+            }
+        }
     }
 }
 

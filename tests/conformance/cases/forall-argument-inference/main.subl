@@ -1,0 +1,8 @@
+fun useFn[A, B](xs: A, f: (A) => B): B = f(xs)
+
+fun id[T](x: T): T = x
+
+fun main(): IO[Null] = do {
+    var out = useFn(1, id)
+    print(toStr(out))
+}
