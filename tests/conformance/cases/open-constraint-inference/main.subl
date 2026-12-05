@@ -1,0 +1,23 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Box(value: Nat)
+fun Box.get(): Nat = self.value
+
+struct Text(value: Str)
+fun Text.get(): Str = self.value
+
+fun pick[T, U: Container[T]](u: U): T = u.get()
+
+fun forward[V: Container[Nat]](v: V): Nat = pick(v)
+
+fun main(): IO[Null] = do {
+    var b = Box(7)
+    var t = Text("text")
+    var n: Nat = pick(b)
+    var s: Str = pick(t)
+    print(toStr(n))
+    print(s)
+    print(toStr(forward(b)))
+}

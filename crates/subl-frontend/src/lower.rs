@@ -2362,6 +2362,17 @@ impl<'a> Lowerer<'a> {
                         unify_pattern(self.types, *param_ty, actual, &mut subst);
                     }
                     self.instantiate_forall_args(&sig.params, &mut arg_ids, &mut subst, span);
+                }
+                let mut dict_arg_ids = Vec::new();
+                for dict in &sig.dict_params {
+                    dict_arg_ids.push(self.build_dict_arg(
+                        dict,
+                        &mut subst,
+                        sig.type_params.len(),
+                        span,
+                    ));
+                }
+                if type_args.is_empty() {
                     self.default_missing_type_params(&sig, &mut subst, span);
                 }
                 let params: Vec<TypeId> = sig
@@ -2432,10 +2443,7 @@ impl<'a> Lowerer<'a> {
                     });
                 }
 
-                for dict in &sig.dict_params {
-                    let arg = self.build_dict_arg(dict, &subst, span);
-                    arg_ids.push(arg);
-                }
+                arg_ids.extend(dict_arg_ids);
 
                 return self.hir.add_expr(
                     ExprKind::Call {
@@ -3058,7 +3066,8 @@ impl<'a> Lowerer<'a> {
     fn build_dict_arg(
         &mut self,
         dict: &DictParamInfo,
-        subst: &BTreeMap<u32, TypeId>,
+        subst: &mut BTreeMap<u32, TypeId>,
+        type_param_count: usize,
         span: subl_ir::Span,
     ) -> ExprId {
         let Some(concrete) = subst.get(&dict.type_param).copied() else {
@@ -3069,11 +3078,29 @@ impl<'a> Lowerer<'a> {
         };
 
         let dict_ty = self.types.intern(Type::Dict(dict.trait_id));
+        let Some(trait_def) = self.types.trait_def(dict.trait_id).cloned() else {
+            return self.error_expr(span);
+        };
+
+        let mut trait_args: BTreeMap<u32, TypeId> = dict
+            .trait_args
+            .iter()
+            .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
+            .collect();
 
         if let Type::Param(index) = self.types.get(concrete).clone() {
             if let Some(constraint) = self.type_constraints.get(&index).cloned() {
                 if constraint.trait_id == dict.trait_id {
-                    let required: BTreeMap<u32, TypeId> = dict
+                    // Open arguments like `Container[T]` are inferred from the
+                    // caller's constraint on the same type parameter.
+                    for (param_index, desired_expr) in &dict.trait_args {
+                        if let Some(available_expr) = constraint.trait_args.get(param_index) {
+                            let desired = self.substitute(*desired_expr, subst);
+                            let available = self.substitute(*available_expr, subst);
+                            unify_pattern(self.types, desired, available, subst);
+                        }
+                    }
+                    trait_args = dict
                         .trait_args
                         .iter()
                         .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
@@ -3083,8 +3110,8 @@ impl<'a> Lowerer<'a> {
                         .iter()
                         .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
                         .collect();
-                    let same = required.len() == available.len()
-                        && required.iter().all(|(index, required)| {
+                    let same = trait_args.len() == available.len()
+                        && trait_args.iter().all(|(index, required)| {
                             available.get(index).is_some_and(|available| {
                                 is_subtype(self.types, *required, *available)
                                     && is_subtype(self.types, *available, *required)
@@ -3114,10 +3141,48 @@ impl<'a> Lowerer<'a> {
             return self.error_expr(span);
         }
 
-        let Some(trait_def) = self.types.trait_def(dict.trait_id).cloned() else {
-            return self.error_expr(span);
-        };
-        let trait_args: BTreeMap<u32, TypeId> = dict
+        // For a concrete type, infer open trait arguments from the witness
+        // member signatures (for example `Container[T].get(): T`).
+        let mut members = Vec::new();
+        self.collect_trait_members(&trait_def, &trait_args, &mut members);
+        for member in &members {
+            let found = match self.lookup_extension(concrete, &member.name, span) {
+                LookupResult::Missing => self.lookup_extension_head(concrete, &member.name, span),
+                other => other,
+            };
+            let LookupResult::Found(ext_def) = found else {
+                continue;
+            };
+            let Some(ext) = self.find_extension(ext_def).cloned() else {
+                continue;
+            };
+            let mut ext_subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+            unify_pattern(self.types, ext.receiver, concrete, &mut ext_subst);
+            let mut infer: BTreeMap<u32, TypeId> = BTreeMap::new();
+            for (member_ty, ext_ty) in member.params.iter().zip(ext.params.iter()) {
+                let ext_ty = self.substitute(*ext_ty, &ext_subst);
+                unify_pattern(self.types, *member_ty, ext_ty, &mut infer);
+            }
+            let ext_ret = self.substitute(ext.ret, &ext_subst);
+            unify_pattern(self.types, member.ret, ext_ret, &mut infer);
+            for (trait_index, inferred) in infer {
+                if trait_index as usize >= trait_def.type_params.len() {
+                    continue;
+                }
+                let Some(desired_expr) = dict.trait_args.get(&trait_index) else {
+                    continue;
+                };
+                let desired = self.substitute(*desired_expr, subst);
+                if let Type::Param(callee_index) = self.types.get(desired).clone() {
+                    if (callee_index as usize) < type_param_count
+                        && !subst.contains_key(&callee_index)
+                    {
+                        subst.insert(callee_index, inferred);
+                    }
+                }
+            }
+        }
+        trait_args = dict
             .trait_args
             .iter()
             .map(|(index, ty)| (*index, self.substitute(*ty, subst)))
@@ -4788,6 +4853,35 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .map(|prop| self.substitute_prop_types(prop, subst))
                 .collect(),
+        }
+    }
+
+    fn collect_trait_members(
+        &mut self,
+        def: &TraitDef,
+        trait_args: &BTreeMap<u32, TypeId>,
+        out: &mut Vec<TraitMember>,
+    ) {
+        for member in &def.members {
+            out.push(self.instantiate_member(member, trait_args));
+        }
+        for (index, parent) in def.parents.clone().into_iter().enumerate() {
+            let Some(parent_def) = self.types.trait_def(parent).cloned() else {
+                continue;
+            };
+            let parent_args: BTreeMap<u32, TypeId> = def
+                .parent_args
+                .get(index)
+                .map(|args| {
+                    args.iter()
+                        .enumerate()
+                        .map(|(param_index, ty)| {
+                            (param_index as u32, self.substitute(*ty, trait_args))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.collect_trait_members(&parent_def, &parent_args, out);
         }
     }
 

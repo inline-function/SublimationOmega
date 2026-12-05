@@ -1,0 +1,14 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Text(value: Str)
+fun Text.get(): Str = self.value
+
+fun pick[T, U: Container[T]](u: U): T = u.get()
+
+fun main(): IO[Null] = do {
+    var t = Text("a")
+    var n: Nat = pick(t)
+    print(toStr(n))
+}

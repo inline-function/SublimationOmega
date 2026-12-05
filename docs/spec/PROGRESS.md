@@ -214,6 +214,7 @@
 - [x] 泛型 trait 类型 `Container[T]`：成员参数/返回与 witness 契约按 trait 类型实参替换
 - [x] 带类型实参的 trait 约束 `[T: Container[Nat]]`：约束实参代入字典分发、witness 契约与签名检查
 - [x] 泛型父 trait 契约映射：父 trait 类型实参代入继承成员签名、前件/后件与 witness 检查
+- [x] 开放类型参数约束推断 `[U: Container[T]]`：从实参类型、witness 成员签名与调用方约束反推 `T`
 - [x] 非泛型调用携带类型实参报 `E-ARITY`（内建与局部函数）
 - [x] trait witness 与实现扩展契约的兼容性检查（成员前件 ⇒ 扩展前件，扩展后件 ⇒ 成员后件），失败报 `E-WITNESS-CONTRACT`
 - [x] HKT 类型构造子与 `trait T[F[_]]` 已从源码层移除（报 `E-HKT-UNSUPPORTED`）
