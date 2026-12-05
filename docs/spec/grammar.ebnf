@@ -25,7 +25,8 @@ typeParam      = ident [ ":" type ] ;
                     Type constructors (`F[_]`) are rejected with E-HKT-UNSUPPORTED. *)
 
 traitDecl      = "trait" ident [ typeParams ] [ ":" type ] "{" { funSig } "}" ;
-funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ ":" type ] ;
+funSig         = "fun" ident [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]
+                 [ ":" type [ "<" prop ">" ] ] ;
 
 funDecl        = { annotation } "fun" [ typeParams ] [ receiver ] ident
                  [ typeParams ] "(" [ paramList ] ")" [ "<" prop ">" ]

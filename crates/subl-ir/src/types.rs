@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::proof::Prop;
 use crate::{DefId, TypeId, TypeParamDef};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -105,6 +106,10 @@ pub struct TraitMember {
     pub type_params: Vec<(u32, Kind)>,
     pub params: Vec<TypeId>,
     pub ret: TypeId,
+    /// `self` followed by the explicit parameter names.
+    pub param_names: Vec<String>,
+    pub pre: Vec<Prop>,
+    pub post: Vec<Prop>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

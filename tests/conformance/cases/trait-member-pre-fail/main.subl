@@ -1,0 +1,14 @@
+trait Guarded {
+    fun checked(n: Nat)<n > 0>: Nat
+}
+
+struct Box(value: Nat)
+
+fun Box.checked(n: Nat): Nat = n
+
+fun bad[T: Guarded](x: T): Nat = x.checked(0)
+
+fun main(): IO[Null] = do {
+    var b = Box(0)
+    print(toStr(bad(b)))
+}

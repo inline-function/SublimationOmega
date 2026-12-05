@@ -1,0 +1,28 @@
+trait Pinned {
+    fun pin(n: Nat): Nat<n ∈ pinned>
+}
+
+struct Box(value: Nat)
+
+fun Box.pin(n: Nat): Nat<n ∈ pinned> {
+    axiom n ∈ pinned
+    n
+}
+
+fun viaGeneric[T: Pinned](x: T, k: Nat): Nat {
+    var y = x.pin(k)
+    ∴ k ∈ pinned
+    y
+}
+
+fun viaTrait(p: Pinned, k: Nat): Nat {
+    var y = p.pin(k)
+    ∴ k ∈ pinned
+    y
+}
+
+fun main(): IO[Null] = do {
+    var b = Box(0)
+    print(toStr(viaGeneric(b, 7)))
+    print(toStr(viaTrait(b, 8)))
+}

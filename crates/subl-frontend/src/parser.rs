@@ -66,6 +66,9 @@ pub struct FunSigAst {
     pub type_params: Vec<TypeParamAst>,
     pub params: Vec<ParamAst>,
     pub ret: TypeAst,
+    pub pre: Option<PropAst>,
+    pub post: Option<PropAst>,
+    pub span: Span,
 }
 
 pub struct FunAst {
@@ -729,6 +732,7 @@ impl Parser {
             if self.eat_separator() {
                 continue;
             }
+            let member_start = self.pos;
             if !self.eat(|kind| matches!(kind, TokenKind::Fun)) {
                 self.error("E-TRAIT-MEMBER", "trait 体内只允许 `fun` 成员");
                 return None;
@@ -740,6 +744,19 @@ impl Parser {
                 Vec::new()
             };
             let params = self.parse_params()?;
+            let pre = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
+                let prop = self.parse_prop()?;
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::Gt),
+                    "E-PARSE-EXPECTED-GT",
+                    "前件后期望 `>`",
+                ) {
+                    return None;
+                }
+                Some(prop)
+            } else {
+                None
+            };
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Colon),
                 "E-PARSE-EXPECTED-COLON",
@@ -747,12 +764,32 @@ impl Parser {
             ) {
                 return None;
             }
-            let ret = self.parse_type()?;
+            let (ret, post) = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                let angle_span = self.tokens[self.pos].span;
+                let post = self.parse_angle_prop()?;
+                let ret = TypeAst {
+                    kind: TypeKindAst::Prim(Prim::Null),
+                    span: angle_span,
+                };
+                (ret, Some(post))
+            } else {
+                let ret = self.parse_type()?;
+                let post = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                    Some(self.parse_angle_prop()?)
+                } else {
+                    None
+                };
+                (ret, post)
+            };
+            let span = self.span_range(member_start, self.pos);
             members.push(FunSigAst {
                 name,
                 type_params,
                 params,
                 ret,
+                pre,
+                post,
+                span,
             });
 
             self.skip_trivia();

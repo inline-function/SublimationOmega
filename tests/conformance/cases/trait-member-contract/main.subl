@@ -1,0 +1,25 @@
+trait Guarded {
+    fun checked(n: Nat)<n > 0>: Nat<n + 1 > 0>
+}
+
+struct Box(value: Nat)
+
+fun Box.checked(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+
+fun viaGeneric[T: Guarded](x: T, n: Nat)<n > 0>: Nat {
+    var y = x.checked(n)
+    ∴ n + 1 > 0
+    y
+}
+
+fun viaTrait(g: Guarded, n: Nat)<n > 0>: Nat {
+    var y = g.checked(n)
+    ∴ n + 1 > 0
+    y
+}
+
+fun main(): IO[Null] = do {
+    var b = Box(0)
+    print(toStr(viaGeneric(b, 2)))
+    print(toStr(viaTrait(b, 3)))
+}

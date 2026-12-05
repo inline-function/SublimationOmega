@@ -97,7 +97,7 @@ pub fn dump(ir: &IrFile) -> String {
             .members
             .iter()
             .map(|member| {
-                if member.type_params.is_empty() {
+                let mut text = if member.type_params.is_empty() {
                     member.name.clone()
                 } else {
                     let params = member
@@ -113,7 +113,26 @@ pub fn dump(ir: &IrFile) -> String {
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!("{}[{params}]", member.name)
+                };
+                if !member.pre.is_empty() {
+                    let pre = member
+                        .pre
+                        .iter()
+                        .map(|prop| prop_kind_text(ir, prop))
+                        .collect::<Vec<_>>()
+                        .join(" ∧ ");
+                    text.push_str(&format!("<{pre}>"));
                 }
+                if !member.post.is_empty() {
+                    let post = member
+                        .post
+                        .iter()
+                        .map(|prop| prop_kind_text(ir, prop))
+                        .collect::<Vec<_>>()
+                        .join(" ∧ ");
+                    text.push_str(&format!("<{post}>"));
+                }
+                text
             })
             .collect::<Vec<_>>()
             .join(", ");

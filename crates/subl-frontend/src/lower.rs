@@ -505,11 +505,46 @@ pub fn lower(
                 &member.ret,
                 &mut diags,
             );
+            let pre = match &member.pre {
+                Some(ast) => prop_of_ast(
+                    ast,
+                    member.span,
+                    &mut types,
+                    &type_names,
+                    &decl.module,
+                    &member_map,
+                    &mut diags,
+                    None,
+                )
+                .into_iter()
+                .collect(),
+                None => Vec::new(),
+            };
+            let post = match &member.post {
+                Some(ast) => prop_of_ast(
+                    ast,
+                    member.span,
+                    &mut types,
+                    &type_names,
+                    &decl.module,
+                    &member_map,
+                    &mut diags,
+                    None,
+                )
+                .into_iter()
+                .collect(),
+                None => Vec::new(),
+            };
             members.push(TraitMember {
                 name: member.name.clone(),
                 type_params: member_type_params,
                 params,
                 ret,
+                param_names: std::iter::once("self".to_string())
+                    .chain(member.params.iter().map(|param| param.name.clone()))
+                    .collect(),
+                pre,
+                post,
             });
         }
         let type_params = decl
@@ -3621,6 +3656,88 @@ impl<'a> Lowerer<'a> {
         current
     }
 
+    /// Verifies a callable contract at a call site: preconditions become
+    /// proof obligations, postconditions become facts about the call, and
+    /// `$`-based postconditions refine the result type.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_contract(
+        &mut self,
+        pre: &[Prop],
+        post: &[Prop],
+        param_names: &[String],
+        receiver: &ExprAst,
+        args: &[ExprAst],
+        subst: &BTreeMap<u32, TypeId>,
+        ret: TypeId,
+        span: subl_ir::Span,
+        contract: &str,
+    ) -> TypeId {
+        if pre.is_empty() && post.is_empty() {
+            return ret;
+        }
+
+        let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
+        if let Some(name) = param_names.first() {
+            if let Some(term) = self.resolve_term(receiver) {
+                param_map.insert(name.clone(), term);
+            }
+        }
+        for (name, arg) in param_names.iter().skip(1).zip(args.iter()) {
+            if let Some(term) = self.resolve_term(arg) {
+                param_map.insert(name.clone(), term);
+            }
+        }
+
+        for premise in pre {
+            let premise = self.substitute_prop_types(premise, subst);
+            let goal = subst_prop_with(&premise, &param_map);
+            if !verify_goal(
+                self.types,
+                self.certificates,
+                &self.facts,
+                &goal,
+                None,
+                self.nat_ty,
+            ) {
+                self.diags.push(
+                    Diagnostic::error("E-CANNOT-PROVE", format!("无法证明 `{contract}` 的前件"))
+                        .with_span(span),
+                );
+            }
+        }
+
+        let ret = self.refine_return(ret, post);
+
+        let mut companion_args = Vec::new();
+        if let Some(term) = self.resolve_term(receiver) {
+            companion_args.push(term);
+        }
+        for arg in args {
+            if let Some(term) = self.resolve_term(arg) {
+                companion_args.push(term);
+            }
+        }
+        let companion = Prop {
+            kind: PropKind::Companion {
+                name: contract.to_string(),
+                type_args: Vec::new(),
+                args: companion_args,
+            },
+            span,
+        };
+        self.facts.push(companion.clone());
+        for conclusion in post {
+            let conclusion = self.substitute_prop_types(conclusion, subst);
+            let conclusion = subst_prop_with(&conclusion, &param_map);
+            self.facts.push(Prop {
+                kind: PropKind::Implies(Box::new(companion.clone()), Box::new(conclusion)),
+                span,
+            });
+        }
+
+        ret
+    }
+
     fn lower_if(
         &mut self,
         cond: &ExprAst,
@@ -3849,6 +3966,17 @@ impl<'a> Lowerer<'a> {
                         .map(|ty| self.substitute(*ty, &subst))
                         .collect();
                     let ret = self.substitute(member.ret, &subst);
+                    let ret = self.apply_contract(
+                        &member.pre,
+                        &member.post,
+                        &member.param_names,
+                        receiver,
+                        args,
+                        &subst,
+                        ret,
+                        span,
+                        &format!("{}::{}", trait_def.name, method),
+                    );
                     self.coerce_args(&mut arg_ids, &params, span);
                     let mut call_args = vec![receiver_id];
                     call_args.extend(arg_ids);
@@ -3886,6 +4014,17 @@ impl<'a> Lowerer<'a> {
                 );
                 return self.error_expr(span);
             };
+            let ret = self.apply_contract(
+                &member.pre,
+                &member.post,
+                &member.param_names,
+                receiver,
+                args,
+                &BTreeMap::new(),
+                member.ret,
+                span,
+                &format!("{}::{}", trait_def.name, method),
+            );
             self.coerce_args(&mut arg_ids, &member.params, span);
             let mut call_args = vec![receiver_id];
             call_args.extend(arg_ids);
@@ -3895,7 +4034,7 @@ impl<'a> Lowerer<'a> {
                     method: method.to_string(),
                     args: call_args,
                 },
-                member.ret,
+                ret,
                 span,
             );
         }
@@ -3911,6 +4050,17 @@ impl<'a> Lowerer<'a> {
                 );
                 return self.error_expr(span);
             };
+            let ret = self.apply_contract(
+                &member.pre,
+                &member.post,
+                &member.param_names,
+                receiver,
+                args,
+                &BTreeMap::new(),
+                member.ret,
+                span,
+                &format!("{}::{}", trait_def.name, method),
+            );
             self.coerce_args(&mut arg_ids, &member.params, span);
             return self.hir.add_expr(
                 ExprKind::MethodCall {
@@ -3919,7 +4069,7 @@ impl<'a> Lowerer<'a> {
                     args: arg_ids,
                     resolution: MethodResolution::Trait(trait_def.id),
                 },
-                member.ret,
+                ret,
                 span,
             );
         }
@@ -3965,70 +4115,22 @@ impl<'a> Lowerer<'a> {
             .collect();
         let ret = self.substitute(ext.ret, &subst);
 
-        let mut param_map: BTreeMap<String, Term> = BTreeMap::new();
-        if let Some(term) = self.resolve_term(receiver) {
-            param_map.insert("self".to_string(), term);
-        }
-        for (name, arg) in ext.param_names.iter().skip(1).zip(args.iter()) {
-            if let Some(term) = self.resolve_term(arg) {
-                param_map.insert(name.clone(), term);
-            }
-        }
-        for pre in &ext.pre {
-            let pre = self.substitute_prop_types(pre, &subst);
-            let goal = subst_prop_with(&pre, &param_map);
-            if !verify_goal(
-                self.types,
-                self.certificates,
-                &self.facts,
-                &goal,
-                None,
-                self.nat_ty,
-            ) {
-                self.diags.push(
-                    Diagnostic::error("E-CANNOT-PROVE", "无法证明扩展函数的前件").with_span(span),
-                );
-            }
-        }
-        let ret = self.refine_return(ret, &ext.post);
-
-        let mut companion_args = Vec::new();
-        if let Some(term) = self.resolve_term(receiver) {
-            companion_args.push(term);
-        }
-        for arg in args {
-            if let Some(term) = self.resolve_term(arg) {
-                companion_args.push(term);
-            }
-        }
-        let label = type_label(self.types, self.symbols, ext.receiver);
-        let companion = Prop {
-            kind: PropKind::Companion {
-                name: format!("{label}.{method}"),
-                type_args: ext
-                    .type_params
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
-                        subst
-                            .get(&(index as u32))
-                            .copied()
-                            .unwrap_or_else(|| self.types.intern(Type::Param(index as u32)))
-                    })
-                    .collect(),
-                args: companion_args,
-            },
+        let contract = format!(
+            "{}.{}",
+            type_label(self.types, self.symbols, ext.receiver),
+            method
+        );
+        let ret = self.apply_contract(
+            &ext.pre,
+            &ext.post,
+            &ext.param_names,
+            receiver,
+            args,
+            &subst,
+            ret,
             span,
-        };
-        self.facts.push(companion.clone());
-        for post in &ext.post {
-            let post = self.substitute_prop_types(post, &subst);
-            let post = subst_prop_with(&post, &param_map);
-            self.facts.push(Prop {
-                kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
-                span,
-            });
-        }
+            &contract,
+        );
 
         self.coerce_args(&mut arg_ids, &params, span);
         self.hir.add_expr(
