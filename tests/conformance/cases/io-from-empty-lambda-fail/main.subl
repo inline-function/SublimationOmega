@@ -1,0 +1,3 @@
+fun bad(): IO[Nat] = {}
+
+fun main(): IO[Null] = {}

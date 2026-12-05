@@ -832,10 +832,10 @@ impl Parser {
         let errors_before_body = self.recovered_errors;
         let body_node = if is_root {
             None
-        } else if self.eat(|kind| matches!(kind, TokenKind::Eq))
-            || self.at(|kind| matches!(kind, TokenKind::LBrace))
-        {
+        } else if self.eat(|kind| matches!(kind, TokenKind::Eq)) {
             Some(self.parse_expr()?)
+        } else if self.at(|kind| matches!(kind, TokenKind::LBrace)) {
+            Some(self.parse_block()?)
         } else {
             self.error("E-PARSE-EXPECTED-BODY", "期望 `=` 或函数体");
             return None;
@@ -1534,7 +1534,9 @@ impl Parser {
             }
             TokenKind::With => self.parse_with(),
             TokenKind::LBrace => {
-                if self.is_lambda_ahead() {
+                if self.is_empty_brace_ahead() {
+                    self.parse_empty_lambda()
+                } else if self.is_lambda_ahead() {
                     self.parse_lambda()
                 } else {
                     self.parse_block()
@@ -1884,6 +1886,46 @@ impl Parser {
             start,
             end,
         })
+    }
+
+    fn parse_empty_lambda(&mut self) -> Option<ExprNode> {
+        let start = self.pos;
+        self.pos += 1; // `{`
+        self.skip_trivia();
+        if !self.eat(|kind| matches!(kind, TokenKind::RBrace)) {
+            return None;
+        }
+        let end = self.pos;
+        let span = self.span_range(start, end);
+        let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+        Some(ExprNode {
+            ast: ExprAst {
+                kind: ExprKindAst::Lambda {
+                    type_params: Vec::new(),
+                    params: Vec::new(),
+                    body: Box::new(ExprAst {
+                        kind: ExprKindAst::Null,
+                        span,
+                    }),
+                },
+                span,
+            },
+            node,
+            start,
+            end,
+        })
+    }
+
+    fn is_empty_brace_ahead(&mut self) -> bool {
+        self.skip_trivia();
+        if !self.at_raw(|kind| matches!(kind, TokenKind::LBrace)) {
+            return false;
+        }
+        let index = self.skip_trivia_from(self.pos + 1);
+        matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::RBrace)
+        )
     }
 
     fn parse_lambda(&mut self) -> Option<ExprNode> {

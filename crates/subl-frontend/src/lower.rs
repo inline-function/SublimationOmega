@@ -4092,6 +4092,27 @@ impl<'a> Lowerer<'a> {
             return value;
         }
 
+        if let Type::Fun { params, ret } = self.types.get(actual).clone() {
+            if params.is_empty() {
+                if let Type::Io(inner) = self.types.get(expected).clone() {
+                    if is_subtype(self.types, ret, inner) {
+                        let call = self.hir.add_expr(
+                            ExprKind::Apply {
+                                func: value,
+                                args: Vec::new(),
+                            },
+                            ret,
+                            span,
+                        );
+                        let io_ret = self.types.io(ret);
+                        return self
+                            .hir
+                            .add_expr(ExprKind::Pure { value: call }, io_ret, span);
+                    }
+                }
+            }
+        }
+
         if is_subtype(self.types, actual, expected) {
             value
         } else {
@@ -6444,6 +6465,9 @@ fn is_subtype_with(
         | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat)) => true,
         (_, Type::Prim(Prim::Any)) => true,
         (Type::Prim(Prim::Nothing), _) => true,
+        (Type::Fun { params, ret }, Type::Io(inner)) if params.is_empty() => {
+            is_subtype_with(types, *ret, actual_subst, *inner, expected_subst)
+        }
         (Type::Dict(a), Type::Dict(b)) => a == b,
         _ => false,
     }
