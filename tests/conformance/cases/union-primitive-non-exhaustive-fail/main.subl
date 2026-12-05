@@ -1,0 +1,7 @@
+type Value = Nat | Str
+
+fun kind(v: Value): Str = when(v) {
+    is Nat -> "nat"
+}
+
+fun main(): IO[Null] = print("x")

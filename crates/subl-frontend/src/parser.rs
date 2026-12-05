@@ -638,14 +638,14 @@ impl Parser {
         if self.eat(|kind| matches!(kind, TokenKind::Pipe)) {
             let mut members = Vec::new();
             match &first.kind {
-                TypeKindAst::Named(..) => members.push(first),
-                _ => self.error("E-UNION-MEMBER", "联合成员必须是构造子类型"),
+                TypeKindAst::Named(..) | TypeKindAst::Prim(..) => members.push(first),
+                _ => self.error("E-UNION-MEMBER", "联合成员必须是可运行时判别的类型"),
             }
             loop {
                 let member = self.parse_type()?;
                 match &member.kind {
-                    TypeKindAst::Named(..) => members.push(member),
-                    _ => self.error("E-UNION-MEMBER", "联合成员必须是构造子类型"),
+                    TypeKindAst::Named(..) | TypeKindAst::Prim(..) => members.push(member),
+                    _ => self.error("E-UNION-MEMBER", "联合成员必须是可运行时判别的类型"),
                 }
                 if !self.eat(|kind| matches!(kind, TokenKind::Pipe)) {
                     break;

@@ -70,6 +70,7 @@
 - [x] 联合归一化：展平嵌套 `Type::Union`、去重、按稳定子类型吸收（`Nat | Int = Int`）
 - [x] `Any` / `Nothing` 单位元：`Any | T = Any`、`Nothing | T = T`、空联合 = `Nothing`
 - [x] 联合归一化接入类型替换与 `when` 分支返回联合构造
+- [x] 声明式联合接受原始类型成员（`type Value = Nat | Str`）：运行时按值测试分派，穷尽性统一统计构造子与类型分支，非成员类型分支报 `E-PATTERN-TYPE`
 - [x] 归一化单元测试与嵌套联合 conformance 用例
 - [x] 期望类型驱动泛型推断：返回类型先与期望类型统一
 - [x] 联合成员参数推断：`rightOf(Right("hi"))` 从 `Mix[A,B]` 的 `Right[B]` 成员推出 `B = Str`

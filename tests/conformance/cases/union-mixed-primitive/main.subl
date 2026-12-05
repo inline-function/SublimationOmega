@@ -1,0 +1,18 @@
+struct A(x: Nat)
+
+type Value = A | Nat | Str
+
+fun name(v: Value): Str = when(v) {
+    is A(a) -> "a"
+    is Nat -> "nat"
+    is Str -> "str"
+}
+
+fun main(): IO[Null] = do {
+    var x: Value = A(1)
+    var y: Value = 2
+    var z: Value = "s"
+    print(name(x))
+    print(name(y))
+    print(name(z))
+}

@@ -1,0 +1,17 @@
+type Value = Nat | Str | Bool
+
+fun kind(v: Value): Str = when(v) {
+    is Nat -> "nat"
+    is Str -> "str"
+    is Bool -> "bool"
+}
+
+fun main(): IO[Null] = do {
+    var a: Value = 1
+    var b: Value = "s"
+    var c: Value = True
+    print(kind(a))
+    print(kind(b))
+    print(kind(c))
+    print(kind(42))
+}

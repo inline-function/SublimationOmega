@@ -1,0 +1,3 @@
+a
+nat
+str

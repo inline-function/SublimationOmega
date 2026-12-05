@@ -1,0 +1,8 @@
+type Value = Nat | Str
+
+fun kind(v: Value): Str = when(v) {
+    is Bool -> "bool"
+    else -> "other"
+}
+
+fun main(): IO[Null] = print("x")

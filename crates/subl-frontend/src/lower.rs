@@ -382,12 +382,28 @@ pub fn lower(
                 member,
                 &mut diags,
             );
-            match type_head_def(&types, ty) {
-                Some(member_id) if types.struct_def(member_id).is_some() => members.push(ty),
-                _ => diags.push(
-                    Diagnostic::error("E-UNION-MEMBER", "联合成员必须是已声明的 struct")
+            match types.get(ty) {
+                Type::Prim(Prim::Any) | Type::Prim(Prim::Nothing) => diags.push(
+                    Diagnostic::error("E-UNION-MEMBER", "`Any`/`Nothing` 不能作为联合成员")
                         .with_span(decl.span),
                 ),
+                Type::Prim(_) => members.push(ty),
+                _ => match type_head_def(&types, ty) {
+                    Some(member_id)
+                        if types.struct_def(member_id).is_some()
+                            || types.union_def(member_id).is_some()
+                            || types.trait_def(member_id).is_some() =>
+                    {
+                        members.push(ty)
+                    }
+                    _ => diags.push(
+                        Diagnostic::error(
+                            "E-UNION-MEMBER",
+                            "联合成员必须是可运行时判别的类型（原始类型、struct、trait 或联合）",
+                        )
+                        .with_span(decl.span),
+                    ),
+                },
             }
         }
         if let Some(def) = types.union_def_mut(id) {
@@ -6696,22 +6712,29 @@ impl<'a> Lowerer<'a> {
         self.facts = outer_facts.clone();
         let mut exhaustive = has_wild;
         if !has_wild {
-            let type_exhaustive = if type_coverage.is_empty() {
-                false
-            } else {
-                let members = self.union_members_of(scrutinee_ty);
-                members.iter().all(|member| {
-                    type_coverage
-                        .iter()
-                        .any(|branch| is_subtype(self.types, *member, *branch))
-                })
-            };
             exhaustive = match &union_members {
-                Some(members) => members.iter().all(|member| covered.contains(member)),
-                None => scrutinee_struct
-                    .map(|def| covered.contains(&def))
-                    .unwrap_or(false),
-            } || type_exhaustive;
+                Some(_) => {
+                    let members = self.union_members_of(scrutinee_ty);
+                    members.iter().all(|member| {
+                        let by_ctor = type_head_def(self.types, *member)
+                            .map(|def| covered.contains(&def))
+                            .unwrap_or(false);
+                        by_ctor
+                            || type_coverage
+                                .iter()
+                                .any(|branch| is_subtype(self.types, *member, *branch))
+                    })
+                }
+                None => {
+                    let by_ctor = scrutinee_struct
+                        .map(|def| covered.contains(&def))
+                        .unwrap_or(false);
+                    by_ctor
+                        || type_coverage
+                            .iter()
+                            .any(|branch| is_subtype(self.types, scrutinee_ty, *branch))
+                }
+            };
             if !exhaustive {
                 self.diags.push(
                     Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")
@@ -6794,6 +6817,22 @@ impl<'a> Lowerer<'a> {
                 let Some(info) = self.resolve_struct(name) else {
                     if bindings.is_empty() {
                         if let Some(ty) = self.resolve_value_type_name(name) {
+                            let is_union = self.union_member_defs(scrutinee_ty).is_some();
+                            if is_union {
+                                let covers_member = self
+                                    .union_members_of(scrutinee_ty)
+                                    .iter()
+                                    .any(|member| is_subtype(self.types, *member, ty));
+                                if !covers_member {
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E-PATTERN-TYPE",
+                                            format!("`{name}` 不是该联合类型的成员"),
+                                        )
+                                        .with_span(span),
+                                    );
+                                }
+                            }
                             return Pattern::IsType(ty);
                         }
                     }
@@ -8165,6 +8204,16 @@ fn is_subtype_with(
             _,
         ) => is_subtype_with(types, *actual_base, actual_subst, expected, expected_subst),
         (_, Type::Contract { .. }) => false,
+        (_, Type::Named { def, args }) if types.union_def(*def).is_some() => {
+            let Some(union) = types.union_def(*def) else {
+                return false;
+            };
+            let subst = union_substitution(types, args, expected_subst);
+            union
+                .members
+                .iter()
+                .any(|member| is_subtype_with(types, actual, actual_subst, *member, &subst))
+        }
         _ => false,
     }
 }
