@@ -74,6 +74,7 @@ expr           = ifExpr
                | block
                | varExpr
                | proofChain
+               | tupleExpr
                | binary ;
 
 doExpr         = "do" block ;              (* explicit IO sequencing scope *)
@@ -84,11 +85,16 @@ doExpr         = "do" block ;              (* explicit IO sequencing scope *)
    W-UNUSED-IO. Inside `do { ... }` (and nested blocks within it) bare
    `IO` expressions are sequenced with `then`. *)
 
-ifExpr         = "if" "(" expr ")" expr [ "else" expr ] ;
+ifExpr         = "if" "(" expr ")" branch [ "else" branch ] ;
+branch         = block | expr ;
 whenExpr       = "when" "(" expr ")" "{" { arm [ ";" ] } "}" ;
 arm            = pattern [ "if" expr ] ( "->" expr | ":>" block ) ;
-lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>" ] expr "}" ;
-lambdaParams   = pattern { "," pattern } ;
+lambda         = "{" [ "[" typeParam { "," typeParam } "]" ] [ lambdaParams "=>" ] [ expr ] "}" ;
+lambdaParams   = lambdaParam { "," lambdaParam } [ "," ] ;
+lambdaParam    = ident [ ":" type ]                   (* ordinary parameter *)
+               | "(" bindingList ")" [ ":" type ] ;  (* destructured parameter *)
+bindingList    = ident [ ":" type ] { "," ident [ ":" type ] } [ "," ] ;
+tupleExpr      = "(" expr "," { expr "," } ")" ;      (* at least two elements *)
 block          = "{" { stmt } "}" ;
 stmt           = varExpr | bindVar | funDecl | theoremDecl | ifProof | whenProof | proofChain | assertStmt | axiomStmt | strategyStmt | expr ;
 varExpr        = "var" pattern [ ":" type ] "=" expr ;
@@ -104,15 +110,21 @@ whenProof      = "when" "[" prop "]" "{" { prop "->" block [ ";" ] } "}" ;
 
 (* Pratt / precedence table lives in the type checker chapter.
    Notable operators:  is  ==  !=  <  <=  >  >=  &&  ||  +  -  *  /
-   `is` is both a binary expression and part of a pattern.             *)
+   `is` is both a binary expression and part of a pattern.
+   `x is T` is a Bool expression; bindings are only meaningful in an
+   `if` condition: `if (x is Ctor(a, b)) { ... }`.
+   Inside an implicit single-parameter lambda, `$` names that parameter
+   (Kotlin's `it`); outside contracts/lambdas `$` is the return value. *)
 binary         = expression-with-operator-precedence ;
+isExpr         = expr "is" ( type | "(" bindingList ")" ) ;
 
 (* ── patterns ─────────────────────────────────────────────────── *)
 
 pattern        = literal
                | ident [ "if" expr ]                 (* binding + guard *)
-               | "is" type [ "(" [ patternList ] ")" ]  (* type test / destructure *)
-               | "(" patternList ")"                 (* tuple *)
+               | "is" type [ "(" bindingList ")" ]  (* type test / field bindings *)
+               | "is" "(" bindingList ")"            (* tuple destructuring *)
+               | "(" bindingList ")"                 (* tuple destructuring *)
                | "else"
                | "_" ;
 patternList    = pattern { "," pattern } [ "," ] ;

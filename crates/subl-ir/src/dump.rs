@@ -497,6 +497,25 @@ fn dump_expr(ir: &IrFile, id: ExprId, indent: usize, out: &mut String) {
                 dump_expr(ir, *arg, indent + 2, out);
             }
         }
+        ExprKind::Tuple(items) => {
+            writeln!(out, "{pad}tuple : {ty}").unwrap();
+            for item in items {
+                dump_expr(ir, *item, indent + 2, out);
+            }
+        }
+        ExprKind::TupleIndex { value, index } => {
+            writeln!(out, "{pad}tuple-index {index} : {ty}").unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
+        ExprKind::IsType { value, ty: tested } => {
+            writeln!(
+                out,
+                "{pad}is-type {} : {ty}",
+                type_name(&ir.types, &ir.symbols, *tested)
+            )
+            .unwrap();
+            dump_expr(ir, *value, indent + 2, out);
+        }
         ExprKind::Field { receiver, name } => {
             writeln!(out, "{pad}field .{name} : {ty}").unwrap();
             dump_expr(ir, *receiver, indent + 2, out);
@@ -791,6 +810,14 @@ fn pattern_name(pattern: &Pattern, symbols: &SymbolTable, types: &TypeTable) -> 
         Pattern::LitStr(value) => format!("{value:?}"),
         Pattern::LitBool(value) => value.to_string(),
         Pattern::IsType(ty) => format!("is {}", type_name(types, symbols, *ty)),
+        Pattern::Tuple { bindings } => {
+            let names = bindings
+                .iter()
+                .map(|binding| binding.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("is ({names})")
+        }
     }
 }
 
@@ -838,6 +865,16 @@ fn write_type(types: &TypeTable, symbols: &SymbolTable, id: TypeId, out: &mut St
                 }
                 out.push(']');
             }
+        }
+        Type::Tuple(items) => {
+            out.push('(');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                write_type(types, symbols, *item, out);
+            }
+            out.push(')');
         }
         Type::App { func, args } => {
             write_type(types, symbols, *func, out);

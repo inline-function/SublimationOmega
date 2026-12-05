@@ -1,0 +1,11 @@
+fun applyFn(f: (Nat) => Nat, x: Nat): Nat = f(x)
+
+fun main(): IO[Null] = do {
+    var inc: (Nat) => Nat = { x => x + 1 }
+    print(toStr(inc(1)))
+    var add: (Nat, Nat) => Nat = { x, y => x + y }
+    print(toStr(add(2, 3)))
+    print(toStr(applyFn({ y => y + 1 }, 10)))
+    var zero: () => Nat = { 7 }
+    print(toStr(zero()))
+}

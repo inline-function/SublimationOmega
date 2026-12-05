@@ -90,8 +90,8 @@ fn verify_goal(
 }
 
 use crate::parser::{
-    ArmAst, Ast, ExprAst, ExprKindAst, FunAst, ParamAst, PatternAst, PropAst, StmtAst, TypeAst,
-    TypeKindAst, VarDeclAst,
+    ArmAst, Ast, BindPatternAst, ExprAst, ExprKindAst, FunAst, IsTargetAst, ParamAst, PatternAst,
+    PropAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
 };
 use crate::prove::{
     farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with, subst_self,
@@ -1157,6 +1157,8 @@ pub fn lower(
             null_ty,
             io_null,
             locals: BTreeMap::new(),
+            local_names: BTreeMap::new(),
+            local_counter: 0,
             type_constraints: BTreeMap::new(),
             type_params_map: BTreeMap::new(),
             props: &mut props,
@@ -1238,6 +1240,13 @@ fn resolve_type_in(
         TypeKindAst::Io(inner) => {
             let inner = resolve_type_in(types, type_names, module, params, inner, diags);
             types.io(inner)
+        }
+        TypeKindAst::Tuple(items) => {
+            let items: Vec<TypeId> = items
+                .iter()
+                .map(|item| resolve_type_in(types, type_names, module, params, item, diags))
+                .collect();
+            types.intern(Type::Tuple(items))
         }
         TypeKindAst::Fun {
             params: fun_params,
@@ -1454,6 +1463,8 @@ struct Lowerer<'a> {
     null_ty: TypeId,
     io_null: TypeId,
     locals: BTreeMap<String, TypeId>,
+    local_names: BTreeMap<String, String>,
+    local_counter: u32,
     type_constraints: BTreeMap<u32, ConstraintInfo>,
     type_params_map: TypeParams,
     props: &'a mut Vec<Prop>,
@@ -1977,9 +1988,15 @@ impl<'a> Lowerer<'a> {
                 self.hir.add_expr(ExprKind::Null, null, ast.span)
             }
             ExprKindAst::Dollar => {
+                if self.locals.contains_key("$") {
+                    return self.lower_var_expr("$", ast.span, expected);
+                }
                 self.diags.push(
-                    Diagnostic::error("E-DOLLAR-OUTSIDE-POST", "`$` 只能出现在后件中")
-                        .with_span(ast.span),
+                    Diagnostic::error(
+                        "E-DOLLAR-OUTSIDE-POST",
+                        "`$` 只能出现在后件或隐式单参 lambda 中",
+                    )
+                    .with_span(ast.span),
                 );
                 let null = self.types.prim(Prim::Null);
                 self.hir.add_expr(ExprKind::Null, null, ast.span)
@@ -2026,11 +2043,39 @@ impl<'a> Lowerer<'a> {
                 method,
                 args,
             } => self.lower_method_call(receiver, method, args, ast.span),
+            ExprKindAst::Tuple(items) => {
+                if items.len() < 2 {
+                    self.diags.push(
+                        Diagnostic::error("E-TUPLE-ARITY", "元组至少需要两个元素")
+                            .with_span(ast.span),
+                    );
+                }
+                let expected_items = expected.and_then(|ty| match self.types.get(ty).clone() {
+                    Type::Tuple(items) => Some(items),
+                    _ => None,
+                });
+                let ids: Vec<ExprId> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        self.expr_expected(
+                            item,
+                            expected_items
+                                .as_ref()
+                                .and_then(|items| items.get(index).copied()),
+                        )
+                    })
+                    .collect();
+                let item_tys = ids.iter().map(|id| self.type_of(*id)).collect();
+                let ty = self.types.intern(Type::Tuple(item_tys));
+                self.hir.add_expr(ExprKind::Tuple(ids), ty, ast.span)
+            }
+            ExprKindAst::Is { value, target } => self.lower_is_expr(value, target, ast.span),
             ExprKindAst::Lambda {
                 type_params,
                 params,
                 body,
-            } => self.lower_lambda(type_params, params, body, ast.span, expected, None, None),
+            } => self.lower_lambda_ast(type_params, params.as_deref(), body, ast.span, expected),
             ExprKindAst::With {
                 receiver,
                 body,
@@ -2052,7 +2097,12 @@ impl<'a> Lowerer<'a> {
         expected: Option<TypeId>,
     ) -> ExprId {
         if let Some(ty) = self.locals.get(name).copied() {
-            let expr = self.hir.add_expr(ExprKind::Var(name.to_string()), ty, span);
+            let hir_name = self
+                .local_names
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| name.to_string());
+            let expr = self.hir.add_expr(ExprKind::Var(hir_name), ty, span);
             if let Some(contract) = self.local_contract(name) {
                 self.expr_contracts.insert(expr, contract);
             }
@@ -2565,28 +2615,54 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                let mut arg_ids: Vec<Option<ExprId>> = vec![None; args.len()];
+                // First pass: lower arguments that are not lambdas so their
+                // types can instantiate generic parameters before lambdas are
+                // checked (bidirectional argument inference).
+                for (index, arg) in args.iter().enumerate() {
+                    if matches!(arg.kind, ExprKindAst::Lambda { .. }) {
+                        continue;
+                    }
+                    let param_ty = sig
+                        .params
+                        .get(index)
+                        .map(|ty| self.substitute(*ty, &subst))
+                        .unwrap_or_else(|| self.types.prim(Prim::Null));
+                    let expected_ty = if !type_args.is_empty()
+                        || !contains_unbound_param(self.types, param_ty, &subst)
+                    {
+                        Some(param_ty)
+                    } else {
+                        None
+                    };
+                    let id = self.expr_expected(arg, expected_ty);
+                    if type_args.is_empty() {
+                        let actual = self.type_of(id);
+                        if let Some(param) = sig.params.get(index) {
+                            unify_pattern(self.types, *param, actual, &mut subst);
+                        }
+                    }
+                    arg_ids[index] = Some(id);
+                }
                 let expected_params: Vec<TypeId> = sig
                     .params
                     .iter()
                     .map(|ty| self.substitute(*ty, &subst))
                     .collect();
-                let pass_expected: Vec<bool> = expected_params
-                    .iter()
-                    .map(|ty| {
-                        !type_args.is_empty() || !contains_unbound_param(self.types, *ty, &subst)
-                    })
-                    .collect();
-                let mut arg_ids: Vec<ExprId> = args
-                    .iter()
-                    .enumerate()
-                    .map(|(index, arg)| {
-                        let expected = if pass_expected.get(index).copied().unwrap_or(false) {
-                            expected_params.get(index).copied()
-                        } else {
-                            None
-                        };
-                        self.expr_expected(arg, expected)
-                    })
+                // Second pass: lambdas now see fully instantiated parameter types.
+                for (index, arg) in args.iter().enumerate() {
+                    if arg_ids[index].is_some() {
+                        continue;
+                    }
+                    let expected_ty = expected_params.get(index).copied().filter(|ty| {
+                        type_args.is_empty() && self.lambda_expected_ok(*ty, &subst)
+                            || !type_args.is_empty()
+                    });
+                    arg_ids[index] = Some(self.expr_expected(arg, expected_ty));
+                }
+                let mut arg_ids: Vec<ExprId> = arg_ids
+                    .into_iter()
+                    .map(|id| id.unwrap_or_else(|| self.error_expr(span)))
                     .collect();
                 if type_args.is_empty() {
                     for (param_ty, arg) in sig.params.iter().zip(arg_ids.iter()) {
@@ -3146,9 +3222,12 @@ impl<'a> Lowerer<'a> {
                 None => ret,
             };
             self.coerce_args(&mut arg_ids, &params, span);
-            let func = self
-                .hir
-                .add_expr(ExprKind::Var(callee.to_string()), ty, span);
+            let callee_name = self
+                .local_names
+                .get(callee)
+                .cloned()
+                .unwrap_or_else(|| callee.to_string());
+            let func = self.hir.add_expr(ExprKind::Var(callee_name), ty, span);
             self.hir.add_expr(
                 ExprKind::Apply {
                     func,
@@ -3176,9 +3255,12 @@ impl<'a> Lowerer<'a> {
                 None => ret,
             };
             self.coerce_args(&mut arg_ids, &params, span);
-            let func = self
-                .hir
-                .add_expr(ExprKind::Var(callee.to_string()), ty, span);
+            let callee_name = self
+                .local_names
+                .get(callee)
+                .cloned()
+                .unwrap_or_else(|| callee.to_string());
+            let func = self.hir.add_expr(ExprKind::Var(callee_name), ty, span);
             self.hir.add_expr(
                 ExprKind::Apply {
                     func,
@@ -3320,6 +3402,17 @@ impl<'a> Lowerer<'a> {
 
     fn expected_constrains(&self, expected: TypeId) -> bool {
         !matches!(self.types.get(expected), Type::Prim(Prim::Any))
+    }
+
+    fn lambda_expected_ok(&self, ty: TypeId, subst: &BTreeMap<u32, TypeId>) -> bool {
+        match self.types.get(ty).clone() {
+            Type::Fun { params, .. } => params
+                .iter()
+                .all(|param| !contains_unbound_param(self.types, *param, subst)),
+            Type::Contract { base, .. } => self.lambda_expected_ok(base, subst),
+            Type::Param(_) => false,
+            _ => !contains_unbound_param(self.types, ty, subst),
+        }
     }
 
     fn default_missing_type_params(
@@ -3500,6 +3593,13 @@ impl<'a> Lowerer<'a> {
                     .map(|member| self.substitute(member, subst))
                     .collect();
                 normalize_union(self.types, members)
+            }
+            Type::Tuple(items) => {
+                let items = items
+                    .into_iter()
+                    .map(|item| self.substitute(item, subst))
+                    .collect();
+                self.types.intern(Type::Tuple(items))
             }
             Type::Prim(_) | Type::Dict(_) => ty,
         }
@@ -3690,6 +3790,11 @@ impl<'a> Lowerer<'a> {
         id
     }
 
+    fn fresh_local_name(&mut self, source: &str) -> String {
+        self.local_counter += 1;
+        format!("{source}#{}", self.local_counter)
+    }
+
     fn resolve_term(&self, ast: &ExprAst) -> Option<Term> {
         let names = TermNames {
             module: &self.current_module,
@@ -3697,7 +3802,8 @@ impl<'a> Lowerer<'a> {
             structs: self.structs,
             locals: Some(&self.locals),
         };
-        term_of_ast_with(ast, Some(&names))
+        let term = term_of_ast_with(ast, Some(&names))?;
+        Some(Self::rename_term_with(&term, &self.local_names))
     }
 
     fn bool_prop(&self, ast: &ExprAst) -> Prop {
@@ -3707,7 +3813,8 @@ impl<'a> Lowerer<'a> {
             structs: self.structs,
             locals: Some(&self.locals),
         };
-        Self::prop_of_bool_ast(ast, Some(&names))
+        let prop = Self::prop_of_bool_ast(ast, Some(&names));
+        Self::rename_prop_with(&prop, &self.local_names)
     }
 
     fn prop_from_ast(&mut self, ast: &PropAst, span: subl_ir::Span) -> Prop {
@@ -3717,7 +3824,7 @@ impl<'a> Lowerer<'a> {
             structs: self.structs,
             locals: Some(&self.locals),
         };
-        prop_of_ast(
+        let prop = prop_of_ast(
             ast,
             span,
             self.types,
@@ -3730,7 +3837,8 @@ impl<'a> Lowerer<'a> {
         .unwrap_or(Prop {
             kind: PropKind::True,
             span,
-        })
+        });
+        Self::rename_prop_with(&prop, &self.local_names)
     }
 
     fn find_theorem(&self, form: &Prop) -> Option<(TheoremInfo, BTreeMap<String, String>)> {
@@ -4697,6 +4805,309 @@ impl<'a> Lowerer<'a> {
         ret
     }
 
+    fn lower_is_expr(
+        &mut self,
+        value: &ExprAst,
+        target: &IsTargetAst,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let value_id = self.expr(value);
+        let value_ty = self.type_of(value_id);
+        let (tested_ty, has_bindings) = match target {
+            IsTargetAst::Named { name, parts } => {
+                let ty = match self.resolve_value_type_name(name) {
+                    Some(ty) => ty,
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
+                                .with_span(span),
+                        );
+                        self.null_ty
+                    }
+                };
+                (ty, !parts.is_empty())
+            }
+            IsTargetAst::Tuple(parts) => {
+                let mut type_items = Vec::new();
+                let mut is_type = parts.len() >= 2;
+                for part in parts {
+                    match part {
+                        BindPatternAst::Name { name, ty: None } => {
+                            match self.resolve_value_type_name(name) {
+                                Some(ty) => type_items.push(ty),
+                                None => {
+                                    is_type = false;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            is_type = false;
+                            break;
+                        }
+                    }
+                }
+                if is_type {
+                    (self.types.intern(Type::Tuple(type_items)), false)
+                } else {
+                    let tested = match self.types.get(value_ty).clone() {
+                        Type::Tuple(_) => value_ty,
+                        _ => value_ty,
+                    };
+                    (tested, true)
+                }
+            }
+        };
+        if has_bindings {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-IS-BINDINGS-OUTSIDE-IF",
+                    "只有 `if` 条件中的 `is` 可以绑定解构变量",
+                )
+                .with_span(span),
+            );
+        }
+        self.hir.add_expr(
+            ExprKind::IsType {
+                value: value_id,
+                ty: tested_ty,
+            },
+            self.bool_ty,
+            span,
+        )
+    }
+
+    fn lower_if_is(
+        &mut self,
+        value: &ExprAst,
+        target: &IsTargetAst,
+        then_branch: &ExprAst,
+        else_branch: Option<&ExprAst>,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
+        let value_id = self.expr(value);
+        let value_ty = self.type_of(value_id);
+        let mut struct_fields: Option<(DefId, Vec<TypeId>, Vec<String>)> = None;
+        let mut parts: Option<&[BindPatternAst]> = None;
+        let tested_ty = match target {
+            IsTargetAst::Named {
+                name,
+                parts: named_parts,
+            } => {
+                let ty = match self.resolve_value_type_name(name) {
+                    Some(ty) => ty,
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
+                                .with_span(span),
+                        );
+                        self.null_ty
+                    }
+                };
+                if !named_parts.is_empty() {
+                    if let Some(info) = self.resolve_struct(name) {
+                        let args = self.pattern_member_args(value_ty, info.def);
+                        struct_fields = Some((
+                            info.def,
+                            args,
+                            info.fields.iter().map(|field| field.name.clone()).collect(),
+                        ));
+                        parts = Some(named_parts.as_slice());
+                    } else {
+                        self.diags.push(
+                            Diagnostic::error("E-PATTERN-TYPE", "只有结构体 `is` 可以绑定字段")
+                                .with_span(span),
+                        );
+                    }
+                }
+                ty
+            }
+            IsTargetAst::Tuple(tuple_parts) => {
+                let mut type_items = Vec::new();
+                let mut is_type = tuple_parts.len() >= 2;
+                for part in tuple_parts {
+                    match part {
+                        BindPatternAst::Name { name, ty: None } => {
+                            match self.resolve_value_type_name(name) {
+                                Some(ty) => type_items.push(ty),
+                                None => {
+                                    is_type = false;
+                                    break;
+                                }
+                            }
+                        }
+                        _ => {
+                            is_type = false;
+                            break;
+                        }
+                    }
+                }
+                if is_type {
+                    self.types.intern(Type::Tuple(type_items))
+                } else {
+                    parts = Some(tuple_parts.as_slice());
+                    match self.types.get(value_ty).clone() {
+                        Type::Tuple(_) => value_ty,
+                        Type::Named { def, args } => {
+                            if let Some(union) = self.types.union_def(def).cloned() {
+                                let subst = union_substitution(self.types, &args, &BTreeMap::new());
+                                union
+                                    .members
+                                    .iter()
+                                    .find_map(|member| {
+                                        let member = self.substitute(*member, &subst);
+                                        matches!(self.types.get(member), Type::Tuple(_))
+                                            .then_some(member)
+                                    })
+                                    .unwrap_or(value_ty)
+                            } else {
+                                value_ty
+                            }
+                        }
+                        _ => value_ty,
+                    }
+                }
+            }
+        };
+        let cond_id = self.hir.add_expr(
+            ExprKind::IsType {
+                value: value_id,
+                ty: tested_ty,
+            },
+            self.bool_ty,
+            span,
+        );
+        let cond_prop = match self.resolve_term(value) {
+            Some(term) => Prop {
+                kind: PropKind::TypeOf {
+                    term,
+                    ty: tested_ty,
+                },
+                span,
+            },
+            None => Prop {
+                kind: PropKind::Atom(format!("__is_{}", span.start)),
+                span,
+            },
+        };
+
+        let saved_facts = self.facts.clone();
+        let saved_locals = self.locals.clone();
+        let saved_names = self.local_names.clone();
+        self.facts.push(cond_prop.clone());
+        if let ExprKindAst::Var(source) = &value.kind {
+            if self.locals.contains_key(source) {
+                self.locals.insert(source.clone(), tested_ty);
+            }
+        }
+        let mut projections = Vec::new();
+        if let Some(parts) = parts {
+            let mut seen = BTreeSet::new();
+            if let Some((_def, _args, _field_names)) = &struct_fields {
+                let struct_ty = match self.types.get(tested_ty).clone() {
+                    Type::Named { def, .. } if self.types.struct_def(def).is_some() => tested_ty,
+                    _ => value_ty,
+                };
+                self.bind_pattern_value(
+                    value_id,
+                    struct_ty,
+                    parts,
+                    span,
+                    &mut projections,
+                    &mut seen,
+                );
+            } else {
+                self.bind_pattern_value(
+                    value_id,
+                    tested_ty,
+                    parts,
+                    span,
+                    &mut projections,
+                    &mut seen,
+                );
+            }
+        }
+        let then_id = self.expr_expected(then_branch, expected);
+        let then_id = self.align_to_expected(then_id, expected, span);
+        let then_id = if projections.is_empty() {
+            then_id
+        } else {
+            let then_ty = self.type_of(then_id);
+            self.hir.add_expr(
+                ExprKind::Block {
+                    stmts: projections,
+                    value: Some(then_id),
+                },
+                then_ty,
+                span,
+            )
+        };
+        let then_ty = self.type_of(then_id);
+        self.facts = saved_facts.clone();
+        self.locals = saved_locals.clone();
+        self.local_names = saved_names.clone();
+
+        let (else_id, result_ty) = match else_branch {
+            Some(branch) => {
+                self.facts.push(Prop {
+                    kind: PropKind::Not(Box::new(cond_prop)),
+                    span: branch.span,
+                });
+                let else_id = self.expr_expected(branch, expected);
+                let else_id = self.align_to_expected(else_id, expected, span);
+                self.facts = saved_facts;
+                self.locals = saved_locals;
+                self.local_names = saved_names;
+                let else_ty = self.type_of(else_id);
+                let result_ty = match expected {
+                    Some(expected_ty)
+                        if is_subtype(self.types, then_ty, expected_ty)
+                            && is_subtype(self.types, else_ty, expected_ty) =>
+                    {
+                        expected_ty
+                    }
+                    _ => match unify(self.types, then_ty, else_ty) {
+                        Some(ty) => ty,
+                        None => {
+                            self.diags.push(
+                                Diagnostic::error("E-TYPE-MISMATCH", "`if` 两个分支类型不一致")
+                                    .with_span(span),
+                            );
+                            then_ty
+                        }
+                    },
+                };
+                (Some(else_id), result_ty)
+            }
+            None => {
+                self.facts = saved_facts;
+                self.locals = saved_locals;
+                self.local_names = saved_names;
+                if !is_subtype(self.types, then_ty, self.null_ty) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-TYPE-MISMATCH",
+                            "没有 `else` 的 `if` 分支必须是 `Null`",
+                        )
+                        .with_span(span),
+                    );
+                }
+                (None, self.null_ty)
+            }
+        };
+
+        self.hir.add_expr(
+            ExprKind::If {
+                cond: cond_id,
+                then_branch: then_id,
+                else_branch: else_id,
+            },
+            result_ty,
+            span,
+        )
+    }
+
     fn lower_if(
         &mut self,
         cond: &ExprAst,
@@ -4705,6 +5116,9 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
         expected: Option<TypeId>,
     ) -> ExprId {
+        if let ExprKindAst::Is { value, target } = &cond.kind {
+            return self.lower_if_is(value, target, then_branch, else_branch, span, expected);
+        }
         let cond_id = self.expr(cond);
         self.expect_ty(
             self.type_of(cond_id),
@@ -5714,11 +6128,89 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn lower_var_pattern(&mut self, decl: &VarDeclAst) -> Vec<ExprId> {
+        let value = self.expr(&decl.value);
+        let value_ty = self.type_of(value);
+        if let Some(annotation) = &decl.ty {
+            let expected = resolve_type_in(
+                self.types,
+                self.type_names,
+                &self.current_module,
+                &self.type_params_map,
+                annotation,
+                self.diags,
+            );
+            if !is_subtype(self.types, value_ty, expected) {
+                self.diags.push(
+                    Diagnostic::error("E-TYPE-MISMATCH", "解构绑定与标注类型不一致")
+                        .with_span(decl.span),
+                );
+            }
+        }
+        let hidden = self.fresh_local_name("__destructure");
+        let mut stmts = vec![self.hir.add_expr(
+            ExprKind::VarDecl {
+                name: hidden.clone(),
+                value,
+            },
+            value_ty,
+            decl.span,
+        )];
+        let hidden_var = self
+            .hir
+            .add_expr(ExprKind::Var(hidden), value_ty, decl.span);
+        let mut seen = BTreeSet::new();
+        if let Some(BindPatternAst::Tuple { parts, .. }) = &decl.pattern {
+            self.bind_pattern_value(
+                hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen,
+            );
+        }
+        stmts
+    }
+
     fn lower_var_decl(&mut self, decl: &VarDeclAst) -> ExprId {
-        if decl.name == "_" {
-            self.diags.push(
-                Diagnostic::error("E-WILDCARD-MISUSE", "`_` 不能作为 `var` 绑定名")
-                    .with_span(decl.span),
+        if let Some(pattern) = &decl.pattern {
+            let value = self.expr(&decl.value);
+            let value_ty = self.type_of(value);
+            if let Some(annotation) = &decl.ty {
+                let expected = resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.current_module,
+                    &self.type_params_map,
+                    annotation,
+                    self.diags,
+                );
+                if !is_subtype(self.types, value_ty, expected) {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "解构绑定与标注类型不一致")
+                            .with_span(decl.span),
+                    );
+                }
+            }
+            let hidden = self.fresh_local_name("__destructure");
+            let hidden_decl = self.hir.add_expr(
+                ExprKind::VarDecl {
+                    name: hidden.clone(),
+                    value,
+                },
+                value_ty,
+                decl.span,
+            );
+            let hidden_var = self
+                .hir
+                .add_expr(ExprKind::Var(hidden), value_ty, decl.span);
+            let mut stmts = vec![hidden_decl];
+            let mut seen = BTreeSet::new();
+            if let BindPatternAst::Tuple { parts, .. } = pattern {
+                self.bind_pattern_value(
+                    hidden_var, value_ty, parts, decl.span, &mut stmts, &mut seen,
+                );
+            }
+            return self.hir.add_expr(
+                ExprKind::Block { stmts, value: None },
+                self.null_ty,
+                decl.span,
             );
         }
         let (value, ty) = match &decl.ty {
@@ -5743,8 +6235,14 @@ impl<'a> Lowerer<'a> {
             }
         };
 
+        let hir_name = if decl.name == "_" {
+            self.fresh_local_name("__discard")
+        } else {
+            self.fresh_local_name(&decl.name)
+        };
         if decl.name != "_" {
             self.locals.insert(decl.name.clone(), ty);
+            self.local_names.insert(decl.name.clone(), hir_name.clone());
             let contract = self.expr_contract(value).or_else(|| {
                 if let ExprKindAst::Var(source) = &decl.value.kind {
                     self.value_contract(source)
@@ -5765,12 +6263,352 @@ impl<'a> Lowerer<'a> {
         }
         self.hir.add_expr(
             ExprKind::VarDecl {
-                name: decl.name.clone(),
+                name: hir_name,
                 value,
             },
             ty,
             decl.span,
         )
+    }
+
+    fn bind_pattern_value(
+        &mut self,
+        value: ExprId,
+        value_ty: TypeId,
+        parts: &[BindPatternAst],
+        span: subl_ir::Span,
+        projections: &mut Vec<ExprId>,
+        seen: &mut BTreeSet<String>,
+    ) {
+        match self.types.get(value_ty).clone() {
+            Type::Tuple(items) => {
+                if parts.len() > items.len() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-DESTRUCTURE-ARITY",
+                            format!(
+                                "元组只有 {} 个组件，无法解构 {} 个",
+                                items.len(),
+                                parts.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                    return;
+                }
+                for (index, part) in parts.iter().enumerate() {
+                    let item_ty = items[index];
+                    let item = self.hir.add_expr(
+                        ExprKind::TupleIndex {
+                            value,
+                            index: index as u32,
+                        },
+                        item_ty,
+                        span,
+                    );
+                    self.bind_component(part, item, item_ty, span, projections, seen);
+                }
+            }
+            Type::Named { def, args } => {
+                let Some(info) = self.types.struct_def(def).cloned() else {
+                    self.diags.push(
+                        Diagnostic::error("E-DESTRUCTURE-TYPE", "只能解构结构体或元组")
+                            .with_span(span),
+                    );
+                    return;
+                };
+                if parts.len() > info.fields.len() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-DESTRUCTURE-ARITY",
+                            format!(
+                                "结构体只有 {} 个字段，无法解构 {} 个",
+                                info.fields.len(),
+                                parts.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                    return;
+                }
+                let subst = union_substitution(self.types, &args, &BTreeMap::new());
+                for (index, part) in parts.iter().enumerate() {
+                    let field = info.fields[index].clone();
+                    let field_ty = self.substitute(field.ty, &subst);
+                    let field_value = self.hir.add_expr(
+                        ExprKind::Field {
+                            receiver: value,
+                            name: field.name.clone(),
+                        },
+                        field_ty,
+                        span,
+                    );
+                    self.bind_component(part, field_value, field_ty, span, projections, seen);
+                }
+            }
+            _ => self.diags.push(
+                Diagnostic::error("E-DESTRUCTURE-TYPE", "只能解构结构体或元组").with_span(span),
+            ),
+        }
+    }
+
+    fn bind_component(
+        &mut self,
+        part: &BindPatternAst,
+        value: ExprId,
+        value_ty: TypeId,
+        span: subl_ir::Span,
+        projections: &mut Vec<ExprId>,
+        seen: &mut BTreeSet<String>,
+    ) {
+        match part {
+            BindPatternAst::Name { name, ty } => {
+                if let Some(annotation) = ty {
+                    let expected = resolve_type_in(
+                        self.types,
+                        self.type_names,
+                        &self.current_module,
+                        &self.type_params_map,
+                        annotation,
+                        self.diags,
+                    );
+                    if !is_subtype(self.types, value_ty, expected)
+                        && !is_subtype(self.types, expected, value_ty)
+                    {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-MISMATCH", "解构组件类型与标注不一致")
+                                .with_span(span),
+                        );
+                    }
+                }
+                if name == "_" {
+                    return;
+                }
+                if !seen.insert(name.clone()) {
+                    self.diags.push(
+                        Diagnostic::error("E-DUPLICATE-BINDING", format!("解构绑定 `{name}` 重复"))
+                            .with_span(span),
+                    );
+                }
+                let hir = self.fresh_local_name(name);
+                self.locals.insert(name.clone(), value_ty);
+                self.local_names.insert(name.clone(), hir.clone());
+                self.facts.push(Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(hir.clone()),
+                        ty: value_ty,
+                    },
+                    span,
+                });
+                let decl =
+                    self.hir
+                        .add_expr(ExprKind::VarDecl { name: hir, value }, value_ty, span);
+                projections.push(decl);
+            }
+            BindPatternAst::Tuple { parts, ty } => {
+                if let Some(annotation) = ty {
+                    let expected = resolve_type_in(
+                        self.types,
+                        self.type_names,
+                        &self.current_module,
+                        &self.type_params_map,
+                        annotation,
+                        self.diags,
+                    );
+                    if !is_subtype(self.types, value_ty, expected)
+                        && !is_subtype(self.types, expected, value_ty)
+                    {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-MISMATCH", "解构组件类型与标注不一致")
+                                .with_span(span),
+                        );
+                    }
+                }
+                self.bind_pattern_value(value, value_ty, parts, span, projections, seen);
+            }
+        }
+    }
+
+    fn lower_lambda_ast(
+        &mut self,
+        type_params: &[crate::parser::TypeParamAst],
+        params: Option<&[BindPatternAst]>,
+        body: &ExprAst,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
+        let base = self
+            .type_params_map
+            .values()
+            .map(|(index, _)| *index + 1)
+            .max()
+            .unwrap_or(0);
+        let mut lambda_params_map = self.type_params_map.clone();
+        let mut bound_params = Vec::new();
+        for (offset, param) in type_params.iter().enumerate() {
+            let index = base + offset as u32;
+            lambda_params_map.insert(param.name.clone(), (index, param.kind));
+            bound_params.push((index, param.kind));
+        }
+        let saved_type_params_map = std::mem::replace(&mut self.type_params_map, lambda_params_map);
+
+        let expected_params = expected.and_then(|ty| {
+            let base = match self.types.get(ty).clone() {
+                Type::Contract { base, .. } => base,
+                _ => ty,
+            };
+            match self.types.get(base).clone() {
+                Type::Fun { params, .. } => Some(params),
+                _ => None,
+            }
+        });
+
+        let saved_locals = self.locals.clone();
+        let saved_names = self.local_names.clone();
+        let saved_facts = self.facts.clone();
+        let mut lowered: Vec<Param> = Vec::new();
+        let mut projections: Vec<ExprId> = Vec::new();
+        let mut seen = BTreeSet::new();
+
+        match params {
+            None => {
+                if let Some(expected) = expected_params.as_ref() {
+                    if expected.len() == 1 {
+                        let name = "__implicit".to_string();
+                        lowered.push(Param {
+                            name: name.clone(),
+                            ty: expected[0],
+                        });
+                        self.locals.insert("$".to_string(), expected[0]);
+                        self.local_names.insert("$".to_string(), name);
+                    }
+                }
+            }
+            Some(specs) => {
+                for (index, spec) in specs.iter().enumerate() {
+                    let expected_ty = expected_params
+                        .as_ref()
+                        .and_then(|params| params.get(index).copied());
+                    match spec {
+                        BindPatternAst::Name { name, ty } => {
+                            let ty_id =
+                                self.lambda_param_type(ty.as_ref(), expected_ty, name, span);
+                            let hir_name = if name == "_" {
+                                format!("__wild_{index}")
+                            } else {
+                                name.clone()
+                            };
+                            lowered.push(Param {
+                                name: hir_name.clone(),
+                                ty: ty_id,
+                            });
+                            if name != "_" {
+                                if !seen.insert(name.clone()) {
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E-DUPLICATE-BINDING",
+                                            format!("lambda 参数 `{name}` 重复"),
+                                        )
+                                        .with_span(span),
+                                    );
+                                }
+                                self.locals.insert(name.clone(), ty_id);
+                                self.local_names.insert(name.clone(), hir_name);
+                            }
+                        }
+                        BindPatternAst::Tuple { parts, ty } => {
+                            let ty_id = self.lambda_param_type(ty.as_ref(), expected_ty, "_", span);
+                            let hidden = self.fresh_local_name("__tuple");
+                            lowered.push(Param {
+                                name: hidden.clone(),
+                                ty: ty_id,
+                            });
+                            if ty.is_some() || expected_ty.is_some() {
+                                let value = self.hir.add_expr(ExprKind::Var(hidden), ty_id, span);
+                                self.bind_pattern_value(
+                                    value,
+                                    ty_id,
+                                    parts,
+                                    span,
+                                    &mut projections,
+                                    &mut seen,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let body_id = self.expr(body);
+        let body_ty = self.type_of(body_id);
+        let body_id = if projections.is_empty() {
+            body_id
+        } else {
+            self.hir.add_expr(
+                ExprKind::Block {
+                    stmts: projections,
+                    value: Some(body_id),
+                },
+                body_ty,
+                span,
+            )
+        };
+        self.facts = saved_facts;
+        self.locals = saved_locals;
+        self.local_names = saved_names;
+
+        let fun_ty = self.types.intern(Type::Fun {
+            params: lowered.iter().map(|param| param.ty).collect(),
+            ret: body_ty,
+        });
+        let ty = if bound_params.is_empty() {
+            fun_ty
+        } else {
+            self.types.intern(Type::Forall {
+                params: bound_params,
+                body: fun_ty,
+            })
+        };
+        self.type_params_map = saved_type_params_map;
+        self.hir.add_expr(
+            ExprKind::Lambda {
+                params: lowered,
+                body: body_id,
+            },
+            ty,
+            span,
+        )
+    }
+
+    fn lambda_param_type(
+        &mut self,
+        annotation: Option<&TypeAst>,
+        expected: Option<TypeId>,
+        label: &str,
+        span: subl_ir::Span,
+    ) -> TypeId {
+        if let Some(annotation) = annotation {
+            resolve_type_in(
+                self.types,
+                self.type_names,
+                &self.current_module,
+                &self.type_params_map,
+                annotation,
+                self.diags,
+            )
+        } else if let Some(expected) = expected {
+            expected
+        } else {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-LAMBDA-PARAM-TYPE",
+                    format!("无法推断 lambda 参数 `{label}` 的类型"),
+                )
+                .with_span(span),
+            );
+            self.null_ty
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5799,9 +6637,15 @@ impl<'a> Lowerer<'a> {
         }
         let saved_type_params_map = std::mem::replace(&mut self.type_params_map, lambda_params_map);
 
-        let expected_params = expected.and_then(|ty| match self.types.get(ty).clone() {
-            Type::Fun { params, .. } => Some(params),
-            _ => None,
+        let expected_params = expected.and_then(|ty| {
+            let base = match self.types.get(ty).clone() {
+                Type::Contract { base, .. } => base,
+                _ => ty,
+            };
+            match self.types.get(base).clone() {
+                Type::Fun { params, .. } => Some(params),
+                _ => None,
+            }
         });
         let mut seen_bindings = BTreeSet::new();
         let mut lowered = Vec::new();
@@ -5852,8 +6696,13 @@ impl<'a> Lowerer<'a> {
         }
 
         let saved = self.locals.clone();
+        let saved_local_names = self.local_names.clone();
         for param in &lowered {
             self.locals.insert(param.name.clone(), param.ty);
+            if !param.name.starts_with("__wild_") {
+                self.local_names
+                    .insert(param.name.clone(), param.name.clone());
+            }
         }
         let saved_facts = self.facts.clone();
         if let Some(contract) = contract {
@@ -5880,6 +6729,7 @@ impl<'a> Lowerer<'a> {
         let ret = declared_ret.unwrap_or(body_ty);
         self.facts = saved_facts;
         self.locals = saved;
+        self.local_names = saved_local_names;
 
         let fun_ty = self.types.intern(Type::Fun {
             params: lowered.iter().map(|param| param.ty).collect(),
@@ -5942,9 +6792,9 @@ impl<'a> Lowerer<'a> {
         rest_stmts: &[StmtAst],
         span: subl_ir::Span,
     ) -> ExprId {
-        if decl.name == "_" {
+        if decl.pattern.is_some() {
             self.diags.push(
-                Diagnostic::error("E-WILDCARD-MISUSE", "`_` 不能作为 `<-` 绑定名")
+                Diagnostic::error("E-DESTRUCTURE-BIND", "`<-` 绑定暂不支持解构")
                     .with_span(decl.span),
             );
         }
@@ -6024,8 +6874,15 @@ impl<'a> Lowerer<'a> {
             }
             None => inner,
         };
+        let bound_name = if decl.name == "_" {
+            self.fresh_local_name("__discard")
+        } else {
+            self.fresh_local_name(&decl.name)
+        };
         if decl.name != "_" {
             self.locals.insert(decl.name.clone(), bind_ty);
+            self.local_names
+                .insert(decl.name.clone(), bound_name.clone());
         }
 
         let rest = if rest_stmts.is_empty() {
@@ -6043,7 +6900,7 @@ impl<'a> Lowerer<'a> {
         self.hir.add_expr(
             ExprKind::Bind {
                 action,
-                param: decl.name.clone(),
+                param: bound_name,
                 rest,
             },
             io_ty,
@@ -6053,6 +6910,7 @@ impl<'a> Lowerer<'a> {
 
     fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
         let saved = self.locals.clone();
+        let saved_names = self.local_names.clone();
         let saved_facts = self.facts.clone();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
@@ -6083,25 +6941,41 @@ impl<'a> Lowerer<'a> {
                         value = Some(self.lower_bind_stmt(decl, &stmts[index + 1..], span));
                         break;
                     }
+                    if decl.pattern.is_some() {
+                        let ids = self.lower_var_pattern(decl);
+                        lowered.extend(ids);
+                        continue;
+                    }
                     let id = self.lower_var_decl(decl);
-                    if let Some(term) = self.resolve_term(&decl.value) {
+                    if decl.pattern.is_none() && decl.name != "_" {
+                        let hir_name = self
+                            .local_names
+                            .get(&decl.name)
+                            .cloned()
+                            .unwrap_or_else(|| decl.name.clone());
+                        if let Some(term) = self.resolve_term(&decl.value) {
+                            self.facts.push(Prop {
+                                kind: PropKind::Rel {
+                                    op: RelOp::Eq,
+                                    lhs: Term::Var(hir_name.clone()),
+                                    rhs: term,
+                                },
+                                span: decl.span,
+                            });
+                        }
+                        let ty = self
+                            .locals
+                            .get(&decl.name)
+                            .copied()
+                            .unwrap_or_else(|| self.type_of(id));
                         self.facts.push(Prop {
-                            kind: PropKind::Rel {
-                                op: RelOp::Eq,
-                                lhs: Term::Var(decl.name.clone()),
-                                rhs: term,
+                            kind: PropKind::TypeOf {
+                                term: Term::Var(hir_name),
+                                ty,
                             },
                             span: decl.span,
                         });
                     }
-                    let ty = self.type_of(id);
-                    self.facts.push(Prop {
-                        kind: PropKind::TypeOf {
-                            term: Term::Var(decl.name.clone()),
-                            ty,
-                        },
-                        span: decl.span,
-                    });
                     lowered.push(id);
                 }
                 StmtAst::Fun(fun) => {
@@ -6521,6 +7395,7 @@ impl<'a> Lowerer<'a> {
         self.local_field_contracts.pop();
         self.last_facts = self.facts.clone();
         self.locals = saved;
+        self.local_names = saved_names;
         self.facts = saved_facts;
         self.hir.add_expr(
             ExprKind::Block {
@@ -6667,6 +7542,11 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
+            if matches!(&arm.pattern, PatternAst::IsTuple { .. })
+                && matches!(self.types.get(scrutinee_ty), Type::Tuple(_))
+            {
+                type_coverage.push(scrutinee_ty);
+            }
             self.facts = outer_facts.clone();
             for previous in &branch_props {
                 self.facts.push(Prop {
@@ -6675,6 +7555,7 @@ impl<'a> Lowerer<'a> {
                 });
             }
             let saved = self.locals.clone();
+            let saved_names = self.local_names.clone();
             let pattern = self.lower_pattern(
                 &arm.pattern,
                 scrutinee_ty,
@@ -6712,8 +7593,14 @@ impl<'a> Lowerer<'a> {
                 if let Some(info) = self.resolve_struct(name) {
                     let mut field_map: BTreeMap<String, Term> = BTreeMap::new();
                     for (binding, field) in bindings.iter().zip(info.fields.iter()) {
-                        if binding != "_" {
-                            field_map.insert(field.name.clone(), Term::Var(binding.clone()));
+                        let source = bind_pattern_name(binding);
+                        if source != "_" {
+                            let hir = self
+                                .local_names
+                                .get(source)
+                                .cloned()
+                                .unwrap_or_else(|| source.to_string());
+                            field_map.insert(field.name.clone(), Term::Var(hir));
                         }
                     }
                     let type_args = self.pattern_member_args(scrutinee_ty, info.def);
@@ -6728,8 +7615,17 @@ impl<'a> Lowerer<'a> {
                             type_args: type_args.clone(),
                             args: bindings
                                 .iter()
-                                .filter(|binding| binding.as_str() != "_")
-                                .map(|binding| Term::Var(binding.clone()))
+                                .filter_map(|binding| {
+                                    let source = bind_pattern_name(binding);
+                                    (source != "_").then(|| {
+                                        Term::Var(
+                                            self.local_names
+                                                .get(source)
+                                                .cloned()
+                                                .unwrap_or_else(|| source.to_string()),
+                                        )
+                                    })
+                                })
                                 .collect(),
                         },
                         span: arm.span,
@@ -6743,10 +7639,16 @@ impl<'a> Lowerer<'a> {
                         });
                     }
                     for (binding, field) in bindings.iter().zip(info.fields.iter()) {
-                        if binding == "_" {
+                        let source = bind_pattern_name(binding);
+                        if source == "_" {
                             continue;
                         }
-                        let term = Term::Var(binding.clone());
+                        let term = Term::Var(
+                            self.local_names
+                                .get(source)
+                                .cloned()
+                                .unwrap_or_else(|| source.to_string()),
+                        );
                         let field_ty = self.substitute(field.ty, &type_subst);
                         let field_companion = Prop {
                             kind: PropKind::Companion {
@@ -6794,6 +7696,7 @@ impl<'a> Lowerer<'a> {
             });
 
             self.locals = saved;
+            self.local_names = saved_names;
             lowered.push(Arm {
                 pattern,
                 guard: guard_id,
@@ -6969,22 +7872,27 @@ impl<'a> Lowerer<'a> {
                     .collect();
                 for (binding, field) in bindings.iter().zip(info.fields.iter()) {
                     let ty = self.substitute(field.ty, &subst);
-                    if binding != "_" {
-                        if !seen_bindings.insert(binding.clone()) {
+                    let source = bind_pattern_name(binding);
+                    if source != "_" {
+                        if !seen_bindings.insert(source.to_string()) {
                             self.diags.push(
                                 Diagnostic::error(
                                     "E-DUPLICATE-PATTERN-BINDING",
-                                    format!("模式绑定 `{binding}` 重复"),
+                                    format!("模式绑定 `{source}` 重复"),
                                 )
                                 .with_span(span),
                             );
                         }
-                        self.locals.insert(binding.clone(), ty);
+                        let hir = self.fresh_local_name(source);
+                        self.locals.insert(source.to_string(), ty);
+                        self.local_names.insert(source.to_string(), hir.clone());
+                        lowered.push(Binding { name: hir, ty });
+                    } else {
+                        lowered.push(Binding {
+                            name: "_".to_string(),
+                            ty,
+                        });
                     }
-                    lowered.push(Binding {
-                        name: binding.clone(),
-                        ty,
-                    });
                 }
 
                 self.check_pattern_member(info.def, scrutinee_ty, span);
@@ -6993,6 +7901,74 @@ impl<'a> Lowerer<'a> {
                     def: info.def,
                     bindings: lowered,
                 }
+            }
+            PatternAst::IsTuple { parts } => {
+                let tuple_ty = match self.types.get(scrutinee_ty).clone() {
+                    Type::Tuple(_) => Some(scrutinee_ty),
+                    Type::Named { def, args } => {
+                        if let Some(union) = self.types.union_def(def).cloned() {
+                            let subst = union_substitution(self.types, &args, &BTreeMap::new());
+                            union.members.iter().find_map(|member| {
+                                let member = self.substitute(*member, &subst);
+                                matches!(self.types.get(member), Type::Tuple(_)).then_some(member)
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(tuple_ty) = tuple_ty else {
+                    self.diags.push(
+                        Diagnostic::error("E-DESTRUCTURE-TYPE", "只能解构元组").with_span(span),
+                    );
+                    *has_wild = true;
+                    return Pattern::Wild;
+                };
+                let Type::Tuple(items) = self.types.get(tuple_ty).clone() else {
+                    *has_wild = true;
+                    return Pattern::Wild;
+                };
+                if parts.len() != items.len() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-DESTRUCTURE-ARITY",
+                            format!(
+                                "元组有 {} 个组件，模式绑定了 {} 个",
+                                items.len(),
+                                parts.len()
+                            ),
+                        )
+                        .with_span(span),
+                    );
+                }
+                let mut lowered = Vec::new();
+                let mut seen = BTreeSet::new();
+                for (index, part) in parts.iter().enumerate() {
+                    let ty = items.get(index).copied().unwrap_or(self.null_ty);
+                    let source = bind_pattern_name(part);
+                    if source != "_" {
+                        if !seen.insert(source.to_string()) {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E-DUPLICATE-PATTERN-BINDING",
+                                    format!("模式绑定 `{source}` 重复"),
+                                )
+                                .with_span(span),
+                            );
+                        }
+                        let hir = self.fresh_local_name(source);
+                        self.locals.insert(source.to_string(), ty);
+                        self.local_names.insert(source.to_string(), hir.clone());
+                        lowered.push(Binding { name: hir, ty });
+                    } else {
+                        lowered.push(Binding {
+                            name: "_".to_string(),
+                            ty,
+                        });
+                    }
+                }
+                Pattern::Tuple { bindings: lowered }
             }
             PatternAst::Nat(value) => {
                 if !is_numeric(self.types, scrutinee_ty) {
@@ -7197,6 +8173,11 @@ fn collect_type_names(ast: &TypeAst, out: &mut BTreeSet<String>) {
             }
             collect_type_names(ret, out);
         }
+        TypeKindAst::Tuple(items) => {
+            for item in items {
+                collect_type_names(item, out);
+            }
+        }
         TypeKindAst::Forall { body, .. } => collect_type_names(body, out),
     }
 }
@@ -7340,9 +8321,14 @@ fn term_pattern_of_ast(pattern: &PatternAst, names: Option<&TermNames>) -> Optio
             let key = resolve_struct_name(name, names)?;
             Some(TermPattern::Ctor {
                 name: key,
-                bindings: bindings.clone(),
+                bindings: bindings
+                    .iter()
+                    .map(bind_pattern_name)
+                    .map(str::to_string)
+                    .collect(),
             })
         }
+        PatternAst::IsTuple { .. } => None,
         PatternAst::Nat(value) => Some(TermPattern::Nat(*value)),
         PatternAst::Str(value) => Some(TermPattern::Str(value.clone())),
         PatternAst::Bool(value) => Some(TermPattern::Bool(*value)),
@@ -7511,9 +8497,19 @@ fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
             })
         }
         ExprKindAst::Lambda { params, body, .. } => Some(Term::Lambda {
-            params: params.iter().map(|param| param.name.clone()).collect(),
+            params: params
+                .as_ref()
+                .map(|params| {
+                    params
+                        .iter()
+                        .map(bind_pattern_name)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
             body: Box::new(term_of_ast_with(body, names)?),
         }),
+        ExprKindAst::Tuple(_) | ExprKindAst::Is { .. } => None,
         ExprKindAst::BinOp { op, lhs, rhs } => {
             let lhs = term_of_ast_with(lhs, names)?;
             let rhs = term_of_ast_with(rhs, names)?;
@@ -7687,12 +8683,27 @@ fn prop_of_ast(
     Some(Prop { kind, span })
 }
 
+fn bind_pattern_name(part: &BindPatternAst) -> &str {
+    match part {
+        BindPatternAst::Name { name, .. } => name,
+        BindPatternAst::Tuple { .. } => "_",
+    }
+}
+
 fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
     match types.get(ty) {
         Type::Prim(prim) => prim.name().to_string(),
         Type::Named { def, .. } => symbols.get(*def).name.clone(),
         Type::Io(inner) => format!("IO[{}]", type_label(types, symbols, *inner)),
         Type::Param(index) => format!("T{index}"),
+        Type::Tuple(items) => {
+            let rendered = items
+                .iter()
+                .map(|item| type_label(types, symbols, *item))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("({rendered})")
+        }
         Type::App { func, args } => {
             let mut out = type_label(types, symbols, *func);
             out.push('[');
@@ -7901,6 +8912,14 @@ fn variance_of_type(
             }
             variance
         }
+        Type::Tuple(items) => {
+            let mut variance = Variance::Neutral;
+            for item in items {
+                variance =
+                    combine_variance(variance, variance_of_type(types, item, param, visiting));
+            }
+            variance
+        }
         Type::App { args, .. } => {
             let mut variance = Variance::Neutral;
             for arg in args {
@@ -8051,6 +9070,9 @@ fn contains_unbound_param_bound(
         Type::Named { args, .. } | Type::App { args, .. } => args
             .iter()
             .any(|arg| contains_unbound_param_bound(types, *arg, subst, bound)),
+        Type::Tuple(items) => items
+            .iter()
+            .any(|item| contains_unbound_param_bound(types, *item, subst, bound)),
         Type::Union(members) => members
             .iter()
             .any(|member| contains_unbound_param_bound(types, *member, subst, bound)),
@@ -8272,6 +9294,13 @@ fn is_subtype_with(
         (Type::Prim(Prim::Nat), Type::Prim(Prim::Int))
         | (Type::Prim(Prim::Nat), Type::Prim(Prim::Rat))
         | (Type::Prim(Prim::Int), Type::Prim(Prim::Rat)) => true,
+        (Type::Tuple(actual_items), Type::Tuple(expected_items)) => {
+            actual_items.len() == expected_items.len()
+                && actual_items
+                    .iter()
+                    .zip(expected_items.iter())
+                    .all(|(a, e)| is_subtype_with(types, *a, actual_subst, *e, expected_subst))
+        }
         (_, Type::Prim(Prim::Any)) => true,
         (Type::Prim(Prim::Nothing), _) => true,
         (Type::Fun { params, ret }, Type::Io(inner)) if params.is_empty() => {
@@ -8359,6 +9388,12 @@ fn alpha_eq(
             None => a == b,
         },
         (Type::Io(a), Type::Io(b)) => alpha_eq(types, *a, *b, bound),
+        (Type::Tuple(a), Type::Tuple(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|(a, b)| alpha_eq(types, *a, *b, bound))
+        }
         (
             Type::Named {
                 def: actual_def,
@@ -8576,6 +9611,7 @@ fn contains_param(types: &TypeTable, ty: TypeId) -> bool {
         Type::Fun { params, ret } => {
             params.iter().any(|param| contains_param(types, *param)) || contains_param(types, *ret)
         }
+        Type::Tuple(items) => items.iter().any(|item| contains_param(types, *item)),
         Type::Contract { base, .. } => contains_param(types, *base),
         Type::Prim(_) | Type::Dict(_) => false,
     }
@@ -8604,6 +9640,9 @@ fn contains_param_in(types: &TypeTable, ty: TypeId, params: &BTreeSet<u32>) -> b
             .iter()
             .any(|member| contains_param_in(types, *member, params)),
         Type::Forall { body, .. } => contains_param_in(types, *body, params),
+        Type::Tuple(items) => items
+            .iter()
+            .any(|item| contains_param_in(types, *item, params)),
         Type::Contract { base, .. } => contains_param_in(types, *base, params),
     }
 }
@@ -8888,6 +9927,15 @@ fn unify_pattern_bound(
                 base: actual_base, ..
             },
         ) => unify_pattern_bound(types, pattern_base, actual_base, subst, bound),
+        (Type::Tuple(pattern_items), Type::Tuple(actual_items)) => {
+            pattern_items.len() == actual_items.len()
+                && pattern_items
+                    .iter()
+                    .zip(actual_items.iter())
+                    .all(|(pattern, actual)| {
+                        unify_pattern_bound(types, *pattern, *actual, subst, bound)
+                    })
+        }
         (Type::Dict(p), Type::Dict(a)) => p == a,
         _ => is_subtype(types, actual, pattern),
     }
@@ -9215,6 +10263,13 @@ fn substitute_type(types: &mut TypeTable, ty: TypeId, subst: &BTreeMap<u32, Type
                 .map(|member| substitute_type(types, member, subst))
                 .collect();
             normalize_union(types, members)
+        }
+        Type::Tuple(items) => {
+            let items = items
+                .into_iter()
+                .map(|item| substitute_type(types, item, subst))
+                .collect();
+            types.intern(Type::Tuple(items))
         }
         Type::Contract { base, contract } => {
             let base = substitute_type(types, base, subst);

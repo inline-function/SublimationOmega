@@ -12,9 +12,9 @@ fun main(): IO[Null] = do {
     var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil)))
     print(toStr(stdlib::listLength(xs)))
     printList(stdlib::listAppend(xs, stdlib::Cons(4, stdlib::Nil)))
-    printList(stdlib::listMap(xs, { (x: Nat) => x * 10 }))
-    printList(stdlib::listFilter(xs, { (x: Nat) => x > 1 }))
+    printList(stdlib::listMap(xs, { x: Nat => x * 10 }))
+    printList(stdlib::listFilter(xs, { x: Nat => x > 1 }))
     printList(stdlib::listReverse(xs))
     printList(stdlib::listRange(3))
-    print(toStr(stdlib::listFold(xs, 0, { (acc: Nat, x: Nat) => acc + x })))
+    print(toStr(stdlib::listFold(xs, 0, { acc: Nat, x: Nat => acc + x })))
 }

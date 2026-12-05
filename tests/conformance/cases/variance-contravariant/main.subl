@@ -1,7 +1,7 @@
 struct Consumer[T](call: (T) => Nat)
 
 fun main(): IO[Null] {
-    var intConsumer: Consumer[Int] = Consumer({ (i: Int) => 0 })
+    var intConsumer: Consumer[Int] = Consumer({ i: Int => 0 })
     var natConsumer: Consumer[Nat] = intConsumer
     print("ok")
 }

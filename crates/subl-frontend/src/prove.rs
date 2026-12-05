@@ -68,6 +68,14 @@ fn prove_depth(
         return false;
     }
 
+    // A universally quantified implication can be instantiated directly against
+    // the goal without adding every instance to the fact set (which explodes).
+    if matches!(goal.kind, PropKind::Custom { .. })
+        && forall_implication_proves(facts, goal, self_term, nat_ty, types, depth + 1)
+    {
+        return true;
+    }
+
     // Modus ponens over implication facts. Companion propositions rely on this:
     // after `f(args)` we add `f<args>` and `f<args> → post`.
     let mut derived = None;
@@ -2260,6 +2268,46 @@ pub fn farkas_certificate(
             .next()
             .map(|proof| (proof.terms, proof.contradiction))
     })
+}
+
+fn forall_implication_proves(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    types: Option<&TypeTable>,
+    depth: usize,
+) -> bool {
+    let mut candidates = terms_in_prop(goal);
+    candidates.push(Term::Nat(0));
+    candidates.push(Term::Nat(1));
+    for fact in facts {
+        candidates.extend(terms_in_prop(fact));
+    }
+    candidates.sort();
+    candidates.dedup();
+    // Bound the search; this is a targeted one-step instantiation.
+    candidates.truncate(64);
+    for fact in facts {
+        let PropKind::Forall { name, body, .. } = &fact.kind else {
+            continue;
+        };
+        for term in &candidates {
+            let instance = subst_named(body, name, term);
+            if instance.kind == goal.kind {
+                return true;
+            }
+            if let PropKind::Implies(premise, conclusion) = &instance.kind {
+                if conclusion.kind == goal.kind
+                    && (facts.iter().any(|existing| existing.kind == premise.kind)
+                        || prove_depth(facts, premise, self_term, nat_ty, types, depth))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {

@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    var t = (1,)
+    print(toStr(1))
+}

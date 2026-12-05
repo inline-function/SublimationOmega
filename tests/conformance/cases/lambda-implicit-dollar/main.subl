@@ -1,0 +1,6 @@
+fun main(): IO[Null] = do {
+    var xs = stdlib::listRange(3)
+    print(toStr(stdlib::listSum(stdlib::listMap(xs, { $ * 2 }))))
+    var f: (Nat) => Nat = { $ + 1 }
+    print(toStr(f(3)))
+}

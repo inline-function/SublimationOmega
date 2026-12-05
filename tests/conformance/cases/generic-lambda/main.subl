@@ -1,7 +1,7 @@
 fun identity[T](x: T): T = x
 
 fun main(): IO[Null] = do {
-    var id = { [T] (x: T) => x }
+    var id = { [T] x: T => x }
     print(id[Str]("omega"))
     print(toStr(id[Nat](7)))
 }

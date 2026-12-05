@@ -1281,6 +1281,23 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         }
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::Tuple(items) => {
+            let items = items
+                .iter()
+                .map(|item| emit_expr(ir, *item))
+                .collect::<Result<Vec<_>>>()?
+                .join(", ");
+            format!("[{items}]")
+        }
+        ExprKind::TupleIndex { value, index } => {
+            let value = emit_expr(ir, *value)?;
+            format!("{value}[{index}]")
+        }
+        ExprKind::IsType { value, ty } => {
+            let value = emit_expr(ir, *value)?;
+            let test = type_test(ir, *ty).replace("__v", "__isv");
+            format!("((__isv) => {test})({value})")
+        }
         ExprKind::Lambda { params, body } => {
             let params = params
                 .iter()
@@ -1743,6 +1760,9 @@ fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
         }
         Pattern::LitNat(value) => format!("__v === BigInt({value})"),
         Pattern::IsType(ty) => type_test(ir, *ty),
+        Pattern::Tuple { bindings } => {
+            format!("(Array.isArray(__v) && __v.length === {})", bindings.len())
+        }
         Pattern::LitStr(value) => match serde_json::to_string(value) {
             Ok(value) => format!("__v === {value}"),
             Err(_) => "false".to_string(),
@@ -1799,6 +1819,19 @@ fn type_test(ir: &IrFile, ty: TypeId) -> String {
             .map(|member| type_test(ir, *member))
             .collect::<Vec<_>>()
             .join(" || "),
+        Type::Tuple(items) => {
+            let checks = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| type_test(ir, *item).replace("__v", &format!("__v[{index}]")))
+                .collect::<Vec<_>>();
+            let prefix = format!("(Array.isArray(__v) && __v.length === {}", items.len());
+            if checks.is_empty() {
+                format!("{prefix})")
+            } else {
+                format!("{prefix} && {})", checks.join(" && "))
+            }
+        }
         Type::Io(_) | Type::Fun { .. } | Type::Contract { .. } => {
             "(typeof __v === \"function\" || (__v !== null && typeof __v === \"object\" && typeof __v.run === \"function\"))"
                 .to_string()
@@ -1825,6 +1858,17 @@ fn pattern_bindings(ir: &IrFile, pattern: &Pattern) -> Result<String> {
                     "    const {} = __v.{};\n",
                     sanitize(&binding.name),
                     sanitize(&field.name)
+                ));
+            }
+        }
+        Pattern::Tuple { bindings } => {
+            for (index, binding) in bindings.iter().enumerate() {
+                if binding.name == "_" {
+                    continue;
+                }
+                out.push_str(&format!(
+                    "    const {} = __v[{index}];\n",
+                    sanitize(&binding.name)
                 ));
             }
         }

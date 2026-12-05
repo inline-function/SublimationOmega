@@ -1,4 +1,4 @@
 fun main(): IO[Null] {
-    var id = { [T] (x: T) => x }
+    var id = { [T] x: T => x }
     print(id[Str](1))
 }

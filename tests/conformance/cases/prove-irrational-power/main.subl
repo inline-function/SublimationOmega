@@ -1,0 +1,20 @@
+struct Real(rep: Rat)
+
+axiom sqrt2 : Real
+axiom r : Real
+axiom two : Real
+
+axiom Irrational<sqrt2>
+axiom Pow<sqrt2, sqrt2, r>
+axiom Pow<r, sqrt2, two>
+axiom Rational<two>
+axiom ∀ x : Real. ¬Rational<x> → Irrational<x>
+
+fun main(): IO[Null] {
+    if [Rational<r>] {
+        ∴ ∃ x : Real. ∃ y : Real. ∃ z : Real. Irrational<x> ∧ Irrational<y> ∧ Pow<x, y, z> ∧ Rational<z>
+    } else {
+        ∴ ∃ x : Real. ∃ y : Real. ∃ z : Real. Irrational<x> ∧ Irrational<y> ∧ Pow<x, y, z> ∧ Rational<z>
+    }
+    print("ok")
+}

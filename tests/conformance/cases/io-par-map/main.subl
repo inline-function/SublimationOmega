@@ -20,7 +20,7 @@ fun main(): IO[Null] = do {
     var words: stdlib::List[Str] = stdlib::Cons("a", stdlib::Cons("bb", stdlib::Nil))
     var lengths <- stdlib::parMap(
         words,
-        { (s: Str) => stdlib::ioOk(stdlib::strLength(s)) }
+        { s: Str => stdlib::ioOk(stdlib::strLength(s)) }
     )
     when(lengths) {
         is stdlib::Ok(xs) -> print(toStr(sumList(xs)))
@@ -30,7 +30,7 @@ fun main(): IO[Null] = do {
     var paths: stdlib::List[Str] = stdlib::Cons("a.txt", stdlib::Cons("b.txt", stdlib::Nil))
     var files <- stdlib::parMap(
         paths,
-        { (p: Str) => stdlib::readFileResult(p) }
+        { p: Str => stdlib::readFileResult(p) }
     )
     when(files) {
         is stdlib::Ok(xs) -> printList(xs)
@@ -43,7 +43,7 @@ fun main(): IO[Null] = do {
     )
     var bad <- stdlib::parMap(
         badPaths,
-        { (p: Str) => stdlib::readFileResult(p) }
+        { p: Str => stdlib::readFileResult(p) }
     )
     when(bad) {
         is stdlib::Ok(xs) -> print("unexpected")
@@ -53,7 +53,7 @@ fun main(): IO[Null] = do {
     var emptyPaths: stdlib::List[Str] = stdlib::Nil
     var empty <- stdlib::parMap(
         emptyPaths,
-        { (p: Str) => stdlib::readFileResult(p) }
+        { p: Str => stdlib::readFileResult(p) }
     )
     when(empty) {
         is stdlib::Ok(xs) -> printList(xs)

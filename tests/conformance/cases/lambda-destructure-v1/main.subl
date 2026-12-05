@@ -1,0 +1,8 @@
+struct P(x: Nat, y: Nat)
+
+fun main(): IO[Null] = do {
+    var f: (P) => Nat = { (a: Nat, b: Nat) => a + b }
+    print(toStr(f(P(1, 2))))
+    var g: ((Nat, Str)) => Str = { (n: Nat, s: Str) => stdlib::strConcat(toStr(n), s) }
+    print(g((3, "z")))
+}

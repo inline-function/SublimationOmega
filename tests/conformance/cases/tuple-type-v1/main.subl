@@ -1,0 +1,12 @@
+fun swap(t: (Nat, Str)): (Str, Nat) {
+    var (n: Nat, s: Str) = t
+    (s, n)
+}
+
+fun main(): IO[Null] = do {
+    var (s: Str, n: Nat) = swap((1, "a"))
+    print(s)
+    print(toStr(n))
+    var t = (2, "b", True)
+    print(if (t is (Nat, Str, Bool)) "triple" else "other")
+}

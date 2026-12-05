@@ -1,4 +1,4 @@
-fun answer(): IO[Nat] = { () => 41 + 1 }
+fun answer(): IO[Nat] = { 41 + 1 }
 
 fun main(): IO[Null] {
     var x <- answer()

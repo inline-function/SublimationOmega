@@ -20,8 +20,19 @@
 | ADT 结构归纳 | `∀ xs ys. listLength(append(xs, ys)) = listLength(xs) + listLength(ys)` | ✅ |
 | 符号容器定义展开 | `∀ a b c. nlistSum(nlist3(a, b, c)) = a + b + c` | ✅ |
 | 策略语句 | `#simp[...]`、`#linarith[...]`、`#auto[...]` | ✅ |
+| 量词蕴含实例化 | `∀ x : Real. ¬Rational<x> → Irrational<x>` + `¬Rational<r>` ⊢ `Irrational<r>` | ✅ |
+| 非构造性存在证明 | 无理数的无理数次方为有理数（`examples/proofs/irrational-power/`） | ✅ |
 
 对应示例：
+
+### 无理数的无理数次方（`examples/proofs/irrational-power/`）
+
+用未解释关系 `Pow<x, y, z>` 表示 `z = x^y`，把经典证明写成一次 `if [Rational<r>]` 分支：
+
+- `r` 有理：取 `x = y = sqrt2`
+- `r` 无理：取 `x = r`、`y = sqrt2`，因为 `Pow<r, sqrt2, two>` 且 `two` 有理
+
+证明器需要从 `∀ x. ¬Rational<x> → Irrational<x>` 和分支事实 `¬Rational<r>` 推出 `Irrational<r>`，再自动搜索 `∃ x y z` 的见证。这一条同时覆盖了量词实例化、蕴含消去、分支事实与存在见证。
 
 - `examples/proofs/propositional/`
 - `examples/proofs/quantifiers/`

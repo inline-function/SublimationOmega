@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    var (a, b) = 1
+    print("x")
+}

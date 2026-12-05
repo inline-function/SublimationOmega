@@ -47,6 +47,8 @@ pub enum Type {
         def: DefId,
         args: Vec<TypeId>,
     },
+    /// Structural tuple type, at least two components.
+    Tuple(Vec<TypeId>),
     /// Type-constructor application: `F[A]` where `F` is a kind `* -> *` parameter.
     App {
         func: TypeId,

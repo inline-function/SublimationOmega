@@ -106,6 +106,27 @@ pub struct ParamAst {
     pub inferred: bool,
 }
 
+/// A binding pattern used by `var`, lambda parameters, tuple patterns and
+/// `is` destructuring. A component may carry an explicit type.
+pub enum BindPatternAst {
+    Name {
+        name: String,
+        ty: Option<TypeAst>,
+    },
+    Tuple {
+        parts: Vec<BindPatternAst>,
+        ty: Option<TypeAst>,
+    },
+}
+
+pub enum IsTargetAst {
+    Named {
+        name: String,
+        parts: Vec<BindPatternAst>,
+    },
+    Tuple(Vec<BindPatternAst>),
+}
+
 pub struct TypeAst {
     pub kind: TypeKindAst,
     pub span: Span,
@@ -115,6 +136,7 @@ pub enum TypeKindAst {
     Prim(Prim),
     Io(Box<TypeAst>),
     Named(String, Vec<TypeAst>),
+    Tuple(Vec<TypeAst>),
     Fun {
         params: Vec<TypeAst>,
         ret: Box<TypeAst>,
@@ -184,6 +206,11 @@ pub enum ExprKindAst {
     Dollar,
     ParamRef(u32),
     Var(String),
+    Tuple(Vec<ExprAst>),
+    Is {
+        value: Box<ExprAst>,
+        target: IsTargetAst,
+    },
     Call {
         callee: String,
         type_args: Vec<TypeAst>,
@@ -219,7 +246,9 @@ pub enum ExprKindAst {
     },
     Lambda {
         type_params: Vec<TypeParamAst>,
-        params: Vec<ParamAst>,
+        /// `None` is the implicit form `{ expr }`: zero parameters, or one
+        /// implicit `$` when the expected type is a one-parameter function.
+        params: Option<Vec<BindPatternAst>>,
         body: Box<ExprAst>,
     },
     With {
@@ -275,6 +304,8 @@ pub struct ProofArmAst {
 
 pub struct VarDeclAst {
     pub name: String,
+    /// Present for `var (a, b) = ...` destructuring.
+    pub pattern: Option<BindPatternAst>,
     pub ty: Option<TypeAst>,
     /// `var x <- action` binds the result of an `IO` action.
     pub bind: bool,
@@ -292,7 +323,13 @@ pub struct ArmAst {
 pub enum PatternAst {
     Wild,
     Name(String),
-    Is { name: String, bindings: Vec<String> },
+    Is {
+        name: String,
+        bindings: Vec<BindPatternAst>,
+    },
+    IsTuple {
+        parts: Vec<BindPatternAst>,
+    },
     Nat(u64),
     Str(String),
     Bool(bool),
@@ -1065,45 +1102,67 @@ impl Parser {
                         if !parser.eat(|kind| matches!(kind, TokenKind::Comma)) {
                             break;
                         }
+                        if parser.at(|kind| matches!(kind, TokenKind::RParen)) {
+                            break;
+                        }
                     }
                 }
                 if !parser.expect(
                     |kind| matches!(kind, TokenKind::RParen),
                     "E-PARSE-EXPECTED-RPAREN",
-                    "函数类型参数后期望 `)`",
+                    "类型参数后期望 `)`",
                 ) {
                     return None;
                 }
                 Some(params)
             })?;
-            let pre = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
-                Some(Box::new(self.parse_angle_prop()?))
-            } else {
-                None
-            };
-            if !self.expect(
-                |kind| matches!(kind, TokenKind::FatArrow),
-                "E-PARSE-EXPECTED-FATARROW",
-                "函数类型后期望 `=>`",
-            ) {
-                return None;
+            let rparen_span = self.tokens[self.pos.saturating_sub(1)].span;
+            if self.at(|kind| matches!(kind, TokenKind::FatArrow))
+                || self.at(|kind| matches!(kind, TokenKind::Lt))
+            {
+                let pre = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                    Some(Box::new(self.parse_angle_prop()?))
+                } else {
+                    None
+                };
+                if !self.expect(
+                    |kind| matches!(kind, TokenKind::FatArrow),
+                    "E-PARSE-EXPECTED-FATARROW",
+                    "函数类型后期望 `=>`",
+                ) {
+                    return None;
+                }
+                let ret = self.parse_type()?;
+                let post = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
+                    Some(Box::new(self.parse_angle_prop()?))
+                } else {
+                    None
+                };
+                let end_span = self.tokens[self.pos.saturating_sub(1)].span;
+                return Some(TypeAst {
+                    kind: TypeKindAst::Fun {
+                        params,
+                        ret: Box::new(ret),
+                        pre,
+                        post,
+                    },
+                    span: token.span.merge(end_span),
+                });
             }
-            let ret = self.parse_type()?;
-            let post = if self.at(|kind| matches!(kind, TokenKind::Lt)) {
-                Some(Box::new(self.parse_angle_prop()?))
-            } else {
-                None
+            return match params.len() {
+                0 => {
+                    self.diags.push(
+                        Diagnostic::error("E-PARSE-EXPECTED-FATARROW", "空类型参数表后期望 `=>`")
+                            .with_span(token.span),
+                    );
+                    None
+                }
+                1 => params.into_iter().next(),
+                _ => Some(TypeAst {
+                    kind: TypeKindAst::Tuple(params),
+                    span: token.span.merge(rparen_span),
+                }),
             };
-            let end_span = self.tokens[self.pos.saturating_sub(1)].span;
-            return Some(TypeAst {
-                kind: TypeKindAst::Fun {
-                    params,
-                    ret: Box::new(ret),
-                    pre,
-                    post,
-                },
-                span: token.span.merge(end_span),
-            });
         }
 
         let (mut name, mut span) = match token.kind {
@@ -1300,6 +1359,29 @@ impl Parser {
         let mut lhs = self.parse_postfix()?;
 
         loop {
+            self.skip_trivia();
+            if self.at(|kind| matches!(kind, TokenKind::Is)) && min_precedence <= 4 {
+                self.pos += 1;
+                let target = self.parse_is_target()?;
+                let start = lhs.start;
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let value = lhs.ast;
+                lhs = ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Is {
+                            value: Box::new(value),
+                            target,
+                        },
+                        span,
+                    },
+                    node,
+                    start,
+                    end,
+                };
+                continue;
+            }
             let Some((op, precedence)) = self.peek_binop() else {
                 break;
             };
@@ -1627,15 +1709,47 @@ impl Parser {
             TokenKind::LBrace => {
                 if self.is_empty_brace_ahead() {
                     self.parse_empty_lambda()
-                } else if self.is_lambda_ahead() {
+                } else if self.lambda_has_arrow() {
                     self.parse_lambda()
                 } else {
-                    self.parse_block()
+                    self.parse_implicit_lambda()
                 }
             }
             TokenKind::LParen => {
                 self.pos += 1;
-                let inner = self.in_nesting(|parser| parser.parse_expr())?;
+                let first = self.in_nesting(|parser| parser.parse_expr())?;
+                if self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    let mut items = vec![first.ast];
+                    loop {
+                        if self.at(|kind| matches!(kind, TokenKind::RParen)) {
+                            break;
+                        }
+                        let item = self.in_nesting(|parser| parser.parse_expr())?;
+                        items.push(item.ast);
+                        if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                            break;
+                        }
+                    }
+                    if !self.expect(
+                        |kind| matches!(kind, TokenKind::RParen),
+                        "E-PARSE-EXPECTED-RPAREN",
+                        "元组后期望 `)`",
+                    ) {
+                        return None;
+                    }
+                    let end = self.pos;
+                    let span = self.span_range(start, end);
+                    let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                    return Some(ExprNode {
+                        ast: ExprAst {
+                            kind: ExprKindAst::Tuple(items),
+                            span,
+                        },
+                        node,
+                        start,
+                        end,
+                    });
+                }
                 if !self.expect(
                     |kind| matches!(kind, TokenKind::RParen),
                     "E-PARSE-EXPECTED-RPAREN",
@@ -1646,7 +1760,7 @@ impl Parser {
                 let end = self.pos;
                 let span = self.span_range(start, end);
                 let node = self.add_expr_node(start, end, SyntaxKind::Expr);
-                let inner_ast = inner.ast;
+                let inner_ast = first.ast;
                 Some(ExprNode {
                     ast: ExprAst {
                         kind: inner_ast.kind,
@@ -1705,12 +1819,12 @@ impl Parser {
         ) {
             return None;
         }
-        let then_branch = self.parse_expr()?;
+        let then_branch = self.parse_branch_expr()?;
 
         let save = self.pos;
         self.skip_all_trivia();
         let else_branch = if self.eat_raw(|kind| matches!(kind, TokenKind::Else)) {
-            Some(Box::new(self.parse_expr()?.ast))
+            Some(Box::new(self.parse_branch_expr()?.ast))
         } else {
             self.pos = save;
             None
@@ -1732,6 +1846,15 @@ impl Parser {
             start,
             end,
         })
+    }
+
+    fn parse_branch_expr(&mut self) -> Option<ExprNode> {
+        self.skip_trivia();
+        if self.at(|kind| matches!(kind, TokenKind::LBrace)) {
+            self.parse_block()
+        } else {
+            self.parse_expr()
+        }
     }
 
     fn parse_when(&mut self) -> Option<ExprNode> {
@@ -1814,7 +1937,7 @@ impl Parser {
                     self.error("E-PARSE-EXPECTED-BLOCK", "`:>` 后需要块");
                     return None;
                 }
-                self.parse_expr()?
+                self.parse_block()?
             } else if self.eat(|kind| matches!(kind, TokenKind::Arrow)) {
                 self.parse_expr()?
             } else {
@@ -1850,9 +1973,13 @@ impl Parser {
         match token.kind {
             TokenKind::Is => {
                 self.pos += 1;
+                if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+                    let parts = self.parse_bind_pattern_list()?;
+                    return Some(PatternAst::IsTuple { parts });
+                }
                 let (name, _) = self.parse_qualified_name()?;
                 let bindings = if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
-                    self.in_nesting(|parser| parser.parse_bindings())?
+                    self.parse_bind_pattern_list()?
                 } else {
                     Vec::new()
                 };
@@ -1897,38 +2024,6 @@ impl Parser {
                 None
             }
         }
-    }
-
-    fn parse_bindings(&mut self) -> Option<Vec<String>> {
-        let mut bindings = Vec::new();
-        if !self.at(|kind| matches!(kind, TokenKind::RParen)) {
-            loop {
-                self.skip_trivia();
-                let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
-                    Some(TokenKind::Underscore) => {
-                        self.pos += 1;
-                        "_".to_string()
-                    }
-                    Some(TokenKind::Ident(name)) if name == "_" => {
-                        self.pos += 1;
-                        "_".to_string()
-                    }
-                    _ => self.parse_ident()?.0,
-                };
-                bindings.push(name);
-                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
-                    break;
-                }
-            }
-        }
-        if !self.expect(
-            |kind| matches!(kind, TokenKind::RParen),
-            "E-PARSE-EXPECTED-RPAREN",
-            "模式绑定后期望 `)`",
-        ) {
-            return None;
-        }
-        Some(bindings)
     }
 
     // ── blocks and statements ────────────────────────────────────
@@ -1993,7 +2088,7 @@ impl Parser {
             ast: ExprAst {
                 kind: ExprKindAst::Lambda {
                     type_params: Vec::new(),
-                    params: Vec::new(),
+                    params: None,
                     body: Box::new(ExprAst {
                         kind: ExprKindAst::Null,
                         span,
@@ -2028,14 +2123,27 @@ impl Parser {
         } else {
             Vec::new()
         };
-        if !self.expect(
-            |kind| matches!(kind, TokenKind::LParen),
-            "E-PARSE-EXPECTED-LPAREN",
-            "lambda 参数表期望 `(`",
-        ) {
+        if self.at(|kind| matches!(kind, TokenKind::FatArrow)) {
+            let span = self.tokens[self.pos].span;
+            self.diags.push(
+                Diagnostic::error(
+                    "E-LAMBDA-EMPTY-ARROW",
+                    "零参 lambda 直接写 `{ expr }`，不要写 `=>`",
+                )
+                .with_span(span),
+            );
             return None;
         }
-        let params = self.in_nesting(|parser| parser.parse_lambda_params())?;
+        let mut params = Vec::new();
+        loop {
+            params.push(self.parse_lambda_param_pattern()?);
+            if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                break;
+            }
+            if self.at(|kind| matches!(kind, TokenKind::FatArrow)) {
+                break;
+            }
+        }
         if !self.expect(
             |kind| matches!(kind, TokenKind::FatArrow),
             "E-PARSE-EXPECTED-FATARROW",
@@ -2059,7 +2167,7 @@ impl Parser {
             ast: ExprAst {
                 kind: ExprKindAst::Lambda {
                     type_params,
-                    params,
+                    params: Some(params),
                     body: Box::new(body.ast),
                 },
                 span,
@@ -2070,119 +2178,85 @@ impl Parser {
         })
     }
 
-    fn parse_lambda_params(&mut self) -> Option<Vec<ParamAst>> {
-        let mut params = Vec::new();
-        if !self.at(|kind| matches!(kind, TokenKind::RParen)) {
-            loop {
-                self.skip_trivia();
-                let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
-                    Some(TokenKind::Underscore) => {
-                        self.pos += 1;
-                        "_".to_string()
-                    }
-                    Some(TokenKind::Ident(name)) if name == "_" => {
-                        self.pos += 1;
-                        "_".to_string()
-                    }
-                    _ => self.parse_ident()?.0,
-                };
-                let (ty, inferred) = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
-                    (self.parse_type()?, false)
-                } else {
-                    let span = self
-                        .tokens
-                        .get(self.pos.saturating_sub(1))
-                        .map(|token| token.span)
-                        .unwrap_or_else(|| Span::new(self.file, 0, 0));
-                    (
-                        TypeAst {
-                            kind: TypeKindAst::Named("__infer".to_string(), Vec::new()),
-                            span,
-                        },
-                        true,
-                    )
-                };
-                params.push(ParamAst { name, ty, inferred });
-                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
-                    break;
-                }
-            }
+    fn parse_lambda_param_pattern(&mut self) -> Option<BindPatternAst> {
+        self.skip_trivia();
+        if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+            let parts = self.parse_bind_pattern_list()?;
+            let ty = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            Some(BindPatternAst::Tuple { parts, ty })
+        } else {
+            self.parse_bind_pattern()
         }
-        if !self.expect(
-            |kind| matches!(kind, TokenKind::RParen),
-            "E-PARSE-EXPECTED-RPAREN",
-            "lambda 参数表后期望 `)`",
-        ) {
-            return None;
-        }
-        Some(params)
     }
 
-    fn is_lambda_ahead(&mut self) -> bool {
+    fn parse_implicit_lambda(&mut self) -> Option<ExprNode> {
+        let start = self.pos;
+        let body = self.parse_block()?;
+        let end = body.end;
+        let span = body.ast.span;
+        let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+        Some(ExprNode {
+            ast: ExprAst {
+                kind: ExprKindAst::Lambda {
+                    type_params: Vec::new(),
+                    params: None,
+                    body: Box::new(body.ast),
+                },
+                span,
+            },
+            node,
+            start,
+            end,
+        })
+    }
+
+    fn lambda_has_arrow(&mut self) -> bool {
         self.skip_trivia();
         if !self.at_raw(|kind| matches!(kind, TokenKind::LBrace)) {
             return false;
         }
-
-        let mut index = self.pos + 1;
-        index = self.skip_trivia_from(index);
-        if matches!(
-            self.tokens.get(index).map(|token| &token.kind),
-            Some(TokenKind::LBracket)
-        ) {
-            let mut depth = 0usize;
-            while let Some(token) = self.tokens.get(index) {
-                match token.kind {
-                    TokenKind::LBracket => depth += 1,
-                    TokenKind::RBracket => {
-                        depth -= 1;
-                        if depth == 0 {
-                            index += 1;
-                            break;
-                        }
-                    }
-                    TokenKind::Eof => return false,
-                    _ => {}
-                }
-                index += 1;
-            }
-            index = self.skip_trivia_from(index);
-        }
-        if !matches!(
-            self.tokens.get(index).map(|token| &token.kind),
-            Some(TokenKind::LParen)
-        ) {
-            return false;
-        }
-
-        let mut depth = 0usize;
-        let mut found = false;
+        let mut brace_depth = 0i32;
+        let mut paren_depth = 0i32;
+        let mut bracket_depth = 0i32;
+        let mut index = self.pos;
         while let Some(token) = self.tokens.get(index) {
-            match &token.kind {
-                TokenKind::LParen => depth += 1,
-                TokenKind::RParen => {
-                    depth -= 1;
-                    index += 1;
-                    if depth == 0 {
-                        found = true;
-                        break;
+            match token.kind {
+                TokenKind::LBrace => brace_depth += 1,
+                TokenKind::RBrace => {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        return false;
                     }
-                    continue;
+                }
+                TokenKind::LParen => paren_depth += 1,
+                TokenKind::RParen => {
+                    paren_depth -= 1;
+                    if paren_depth < 0 {
+                        return false;
+                    }
+                }
+                TokenKind::LBracket => bracket_depth += 1,
+                TokenKind::RBracket => {
+                    bracket_depth -= 1;
+                    if bracket_depth < 0 {
+                        return false;
+                    }
+                }
+                TokenKind::FatArrow
+                    if brace_depth == 1 && paren_depth == 0 && bracket_depth == 0 =>
+                {
+                    return true;
                 }
                 TokenKind::Eof => return false,
                 _ => {}
             }
             index += 1;
         }
-
-        if !found {
-            return false;
-        }
-        index = self.skip_trivia_from(index);
-        matches!(
-            self.tokens.get(index).map(|token| &token.kind),
-            Some(TokenKind::FatArrow)
-        )
+        false
     }
 
     fn skip_trivia_from(&self, mut index: usize) -> usize {
@@ -2991,22 +3065,32 @@ impl Parser {
         let start = self.pos;
         self.pos += 1; // `var`
         self.skip_trivia();
-        let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
-            Some(TokenKind::Underscore) => {
-                self.pos += 1;
-                "_".to_string()
-            }
-            Some(TokenKind::Ident(name)) if name == "_" => {
-                self.pos += 1;
-                "_".to_string()
-            }
-            _ => self.parse_ident()?.0,
-        };
-        let ty = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+        let mut pattern = None;
+        let mut name = String::new();
+        if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+            let parts = self.parse_bind_pattern_list()?;
+            pattern = Some(BindPatternAst::Tuple { parts, ty: None });
+        } else {
+            name = match self.tokens.get(self.pos).map(|token| &token.kind) {
+                Some(TokenKind::Underscore) => {
+                    self.pos += 1;
+                    "_".to_string()
+                }
+                Some(TokenKind::Ident(name)) if name == "_" => {
+                    self.pos += 1;
+                    "_".to_string()
+                }
+                _ => self.parse_ident()?.0,
+            };
+        }
+        let mut ty = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
             Some(self.parse_type()?)
         } else {
             None
         };
+        if let Some(BindPatternAst::Tuple { ty: slot, .. }) = pattern.as_mut() {
+            *slot = ty.take();
+        }
         let bind = if self.eat(|kind| matches!(kind, TokenKind::Lt)) {
             if !self.expect(
                 |kind| matches!(kind, TokenKind::Minus),
@@ -3032,6 +3116,7 @@ impl Parser {
         let span = self.span_range(start, value.end);
         Some(VarDeclAst {
             name,
+            pattern,
             ty,
             bind,
             value: value.ast,
@@ -3040,6 +3125,65 @@ impl Parser {
     }
 
     // ── helpers ─────────────────────────────────────────────────
+
+    fn parse_is_target(&mut self) -> Option<IsTargetAst> {
+        self.skip_trivia();
+        if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+            let parts = self.parse_bind_pattern_list()?;
+            return Some(IsTargetAst::Tuple(parts));
+        }
+        let (name, _) = self.parse_qualified_name()?;
+        let parts = if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
+            self.parse_bind_pattern_list()?
+        } else {
+            Vec::new()
+        };
+        Some(IsTargetAst::Named { name, parts })
+    }
+
+    fn parse_bind_pattern_list(&mut self) -> Option<Vec<BindPatternAst>> {
+        let mut parts = Vec::new();
+        if !self.at(|kind| matches!(kind, TokenKind::RParen)) {
+            loop {
+                parts.push(self.parse_bind_pattern()?);
+                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+                if self.at(|kind| matches!(kind, TokenKind::RParen)) {
+                    break;
+                }
+            }
+        }
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RParen),
+            "E-PARSE-EXPECTED-RPAREN",
+            "绑定模式后期望 `)`",
+        ) {
+            return None;
+        }
+        Some(parts)
+    }
+
+    fn parse_bind_pattern(&mut self) -> Option<BindPatternAst> {
+        self.skip_trivia();
+        let name = match self.tokens.get(self.pos).map(|token| &token.kind) {
+            Some(TokenKind::Underscore) => {
+                self.pos += 1;
+                "_".to_string()
+            }
+            Some(TokenKind::Ident(name)) if name == "_" => {
+                self.pos += 1;
+                "_".to_string()
+            }
+            _ => self.parse_ident()?.0,
+        };
+        let ty = if self.eat(|kind| matches!(kind, TokenKind::Colon)) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+        Some(BindPatternAst::Name { name, ty })
+    }
 
     fn peek_binop(&mut self) -> Option<(BinOp, u8)> {
         self.skip_trivia();

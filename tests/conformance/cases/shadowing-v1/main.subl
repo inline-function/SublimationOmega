@@ -1,0 +1,14 @@
+fun main(): IO[Null] = do {
+    var x = 1
+    var x = x + 1
+    print(toStr(x))
+    if (True) {
+        var x = 10
+        print(toStr(x))
+    } else {
+        print("no")
+    }
+    print(toStr(x))
+    var _ = 99
+    print("ok")
+}

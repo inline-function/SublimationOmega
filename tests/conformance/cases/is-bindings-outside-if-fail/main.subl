@@ -1,0 +1,5 @@
+fun main(): IO[Null] = do {
+    var t = (1, 2)
+    var b = t is (a, c)
+    print(if (b) "yes" else "no")
+}

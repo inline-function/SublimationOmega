@@ -18,6 +18,10 @@ are single-file programs.
 | `proofs/nat-induction/` | automatic Nat induction for linear goals |
 | `proofs/adt-induction/` | structural induction over `List` (append length) |
 | `proofs/theorem-library/` | `@theorem` registration and reuse |
+| `proofs/proof-if/` | proof-if (`if [P] { ... } else { ... }`) common propositions |
+| `proofs/case-analysis/` | proof-when case split (`when [P ∨ Q]`) |
+| `proofs/strategies/` | `#simp` / `#linarith` / `#auto` |
+| `proofs/irrational-power/` | there exist irrational `x, y` with rational `x^y` |
 
 Run everything:
 

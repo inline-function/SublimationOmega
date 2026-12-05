@@ -1,0 +1,32 @@
+trait Show { fun show(): Str }
+
+struct P(x: Nat, y: Nat)
+fun P.show(): Str = "P"
+
+fun main(): IO[Null] = do {
+    var p: Any = P(1, 2)
+    if (p is P(a: Nat, b: Nat)) {
+        print(toStr(a + b))
+    } else {
+        print("no")
+    }
+    var t = (3, "z")
+    if (t is (n: Nat, s: Str)) {
+        print(toStr(n))
+        print(s)
+    } else {
+        print("no")
+    }
+    var s: Show = P(4, 5)
+    if (s is Show) {
+        print(s.show())
+    } else {
+        print("no")
+    }
+    var v: Any = 41
+    if (v is Nat) {
+        print(toStr(v + 1))
+    } else {
+        print("no")
+    }
+}

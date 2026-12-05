@@ -3,11 +3,11 @@ fun identity[T](x: T): T = x
 fun applyToNat(k: (forall [T] (T) => T) => Nat): Nat = k(identity)
 
 fun applyToConsumer(k: ((forall [T] (T) => T) => Nat) => Nat): Nat =
-    k({ (h) => h[Nat](2) })
+    k({ h => h[Nat](2) })
 
 fun main(): IO[Null] {
-    print(toStr(applyToNat({ (h) => h[Nat](1) })))
-    print(toStr(applyToConsumer({ (c) => c(identity) })))
+    print(toStr(applyToNat({ h => h[Nat](1) })))
+    print(toStr(applyToConsumer({ c => c(identity) })))
 
     var f = identity
     print(toStr(f(3)))

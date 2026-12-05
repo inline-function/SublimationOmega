@@ -283,6 +283,17 @@ impl<'a> Checker<'a> {
                     self.walk(arg, smaller, target, params);
                 }
             }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    self.walk(item, smaller, target, params);
+                }
+            }
+            ExprKind::TupleIndex { value, .. } => {
+                self.walk(value, smaller, target, params);
+            }
+            ExprKind::IsType { value, .. } => {
+                self.walk(value, smaller, target, params);
+            }
             ExprKind::Field { receiver, .. } => {
                 self.walk(receiver, smaller, target, params);
             }
@@ -584,6 +595,14 @@ fn collect_edges(
             for arg in args {
                 collect_edges(arg, hir, def_index, local_index, out);
             }
+        }
+        ExprKind::Tuple(items) => {
+            for item in items {
+                collect_edges(item, hir, def_index, local_index, out);
+            }
+        }
+        ExprKind::TupleIndex { value, .. } | ExprKind::IsType { value, .. } => {
+            collect_edges(value, hir, def_index, local_index, out)
         }
         ExprKind::VarDecl { value, .. } => collect_edges(value, hir, def_index, local_index, out),
         ExprKind::Field { receiver, .. } => {

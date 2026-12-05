@@ -123,10 +123,10 @@ fun listAll[T](xs: List[T], pred: (T) => Bool): Bool = when(xs) {
 }
 
 fun listElem[T](xs: List[T], target: T, eq: (T, T) => Bool): Bool =
-    listAny(xs, { (x: T) => eq(x, target) })
+    listAny(xs, { x: T => eq(x, target) })
 
 fun listSum(xs: List[Nat]): Nat =
-    listFold(xs, 0, { (acc: Nat, x: Nat) => acc + x })
+    listFold(xs, 0, { acc: Nat, x: Nat => acc + x })
 
 fun listRepeat[T](value: T, count: Nat): List[T] =
     if (count == 0) Nil else Cons(value, listRepeat(value, count - 1))

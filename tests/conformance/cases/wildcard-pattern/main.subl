@@ -14,6 +14,6 @@ fun main(): IO[Null] = do {
     print(toStr(total(a)))
     print(toStr(total(b)))
 
-    var f = { (_: Nat, _: Nat) => 7 }
+    var f = { _: Nat, _: Nat => 7 }
     print(toStr(f(1, 2)))
 }

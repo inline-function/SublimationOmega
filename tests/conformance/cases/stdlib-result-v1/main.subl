@@ -5,13 +5,13 @@ fun main(): IO[Null] = do {
     print(toStr(stdlib::resultGetOr(errv, 0)))
     print(if (stdlib::resultIsOk(okv)) "ok" else "err")
     print(if (stdlib::resultIsErr(errv)) "err" else "ok")
-    var mapped = stdlib::resultMap(okv, { (x: Nat) => x + 1 })
+    var mapped = stdlib::resultMap(okv, { x: Nat => x + 1 })
     print(toStr(stdlib::resultGetOr(mapped, 0)))
-    var mappedErr = stdlib::resultMapErr(errv, { (e: Str) => strLength(e) })
+    var mappedErr = stdlib::resultMapErr(errv, { e: Str => strLength(e) })
     when(mappedErr) {
         is stdlib::Ok(v) -> print("ok")
         is stdlib::Err(f) -> print(toStr(f))
     }
-    var chained = stdlib::resultAndThen(okv, { (x: Nat) => stdlib::Ok(x * 3) })
+    var chained = stdlib::resultAndThen(okv, { x: Nat => stdlib::Ok(x * 3) })
     print(toStr(stdlib::resultGetOr(chained, 0)))
 }

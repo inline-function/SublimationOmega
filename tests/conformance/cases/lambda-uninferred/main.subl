@@ -1,4 +1,4 @@
 fun main(): IO[Null] {
-    var f = { (x) => 1 }
+    var f = { x => 1 }
     print("ok")
 }

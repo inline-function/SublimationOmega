@@ -1,4 +1,4 @@
 fun main(): IO[Null] {
-    var f = { [T] (x: Nat) => 1 }
+    var f = { [T] x: Nat => 1 }
     print(toStr(f(1)))
 }

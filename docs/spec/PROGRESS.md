@@ -152,6 +152,12 @@
 - [x] 多态函数值显式单态实例化 `identity[Nat]`
 - [x] 受约束泛型函数值：`render[User]` 或按期望函数类型 `(User) => Str` 推断类型实参，生成携带字典的包装 lambda；无法推断时提示显式实例化
 - [x] 双向 lambda 参数推断；无期望类型时报 `E-LAMBDA-PARAM-TYPE`
+- [x] 两遍实参推导：先由非 lambda 实参实例化泛型，再把具体期望函数类型传给 lambda（`listMap(xs, { $ * 2 })`）
+- [x] lambda 新语法：`{ x => e }`、`{ x, y => e }`、`{ (a, b) => e }`、`{ expr }`（零参或隐式 `$` 单参）、`{ }`
+- [x] `_` 可声明为丢弃绑定但不可作为表达式使用；`var`/lambda 参数支持 Rust 风格遮蔽
+- [x] 元组类型 `(T, U)`、元组值 `(e1, e2)`、元组模式与 `var`/lambda 解构
+- [x] `is` 表达式（Bool）与 `if (x is Ctor(a, b))` 绑定/智能转换；`when` 元组模式
+- [x] 手动证明示例：proof-if、分类讨论、策略、无理数的无理数次方
 - [x] 参数位置的 `forall` 函数值按期望参数类型实例化（如 `parMap(xs, ioOk)` 推断 A/B）
 - [x] 独立 rank-1 泛型 lambda `{ [T] (x: T) => x }`
 - [x] 负例诊断 `E-CANNOT-INFER`

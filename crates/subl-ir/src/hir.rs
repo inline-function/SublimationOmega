@@ -155,6 +155,15 @@ pub enum ExprKind {
         def: DefId,
         args: Vec<ExprId>,
     },
+    Tuple(Vec<ExprId>),
+    TupleIndex {
+        value: ExprId,
+        index: u32,
+    },
+    IsType {
+        value: ExprId,
+        ty: TypeId,
+    },
     Field {
         receiver: ExprId,
         name: String,
@@ -238,6 +247,10 @@ pub enum Pattern {
     LitBool(bool),
     /// `is T` — runtime type test without field bindings.
     IsType(TypeId),
+    /// `is (a, b)` — runtime tuple test plus positional bindings.
+    Tuple {
+        bindings: Vec<Binding>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

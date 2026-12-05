@@ -5,10 +5,10 @@ fun callWith[Z](k: (forall [T] (T) => T) => Z): Z = k(identity)
 fun consumeRank2(k: (forall [T] (T) => T) => Nat): Nat = k(identity)
 
 fun rank3(k: ((forall [T] (T) => T) => Nat) => Nat): Nat =
-    k({ (h: forall [T] (T) => T) => h[Nat](3) })
+    k({ h: forall [T] (T) => T => h[Nat](3) })
 
 fun main(): IO[Null] {
-    print(toStr(callWith({ (h: forall [T] (T) => T) => h[Nat](1) })))
-    print(toStr(rank3({ (k: (forall [T] (T) => T) => Nat) => k(identity) })))
+    print(toStr(callWith({ h: forall [T] (T) => T => h[Nat](1) })))
+    print(toStr(rank3({ k: (forall [T] (T) => T) => Nat => k(identity) })))
     print(toStr(rank3(consumeRank2)))
 }

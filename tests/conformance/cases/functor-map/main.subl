@@ -9,11 +9,11 @@ fun Box[A].map[A, B](f: (A) => B): Box[B] = Box(f(self.value))
 fun fmap[F[_]: Functor, A, B](fa: F[A], f: (A) => B): F[B] = fa.map(f)
 
 fun main(): IO[Null] {
-    var n = fmap(Box(3), { (x: Nat) => x + 4 })
+    var n = fmap(Box(3), { x: Nat => x + 4 })
     print(toStr(n.value))
-    var s = fmap(Box("omega"), { (x: Str) => x })
+    var s = fmap(Box("omega"), { x: Str => x })
     print(s.value)
 
-    var d = Box(5).map({ (x: Nat) => x * 2 })
+    var d = Box(5).map({ x: Nat => x * 2 })
     print(toStr(d.value))
 }

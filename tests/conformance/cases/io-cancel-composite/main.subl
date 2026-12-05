@@ -35,7 +35,7 @@ fun main(): IO[Null] = do {
     var words: stdlib::List[Str] = stdlib::Cons("map-a", stdlib::Cons("map-b", stdlib::Nil))
     var mapped <- stdlib::ioCancelAfter(
         10,
-        stdlib::parMap(words, { (m: Str) => slowResult(1000, m) })
+        stdlib::parMap(words, { m: Str => slowResult(1000, m) })
     )
     when(mapped) {
         is stdlib::Ok(_) -> print("map-cancelled")

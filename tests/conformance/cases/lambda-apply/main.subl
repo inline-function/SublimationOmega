@@ -1,3 +1,3 @@
 fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
 
-fun main(): IO[Null] = print(toStr(applyTwice({ (n: Nat) => n + 1 }, 10)))
+fun main(): IO[Null] = print(toStr(applyTwice({ n: Nat => n + 1 }, 10)))
