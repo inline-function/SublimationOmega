@@ -1,0 +1,23 @@
+struct Box(value: Nat)
+
+fun main(): IO[Null] {
+    axiom n : Nat
+    axiom n >= 0
+    axiom ∀ a. (a : Nat) → a >= 0 → a * a >= 0
+    ∴ n * n >= 0
+
+    axiom p
+    axiom q
+    axiom p → q
+    axiom q → p
+    ∴ p ↔ q
+
+    ∴ ∃ x. x = 3
+    ∴ ∃ x. x = n + 1
+    ∴ ∃ x. (x : Nat) ∧ x * x = 4
+
+    axiom b : Box
+    ∴ ∃ x. (x : Box) ∧ x = b
+
+    print("ok")
+}

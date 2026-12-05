@@ -181,10 +181,24 @@ fn prove_depth(
         return true;
     }
 
+    if !matches!(
+        goal.kind,
+        PropKind::Forall { .. }
+            | PropKind::Exists { .. }
+            | PropKind::ForallProp { .. }
+            | PropKind::ExistsProp { .. }
+            | PropKind::Iff(_, _)
+    ) && quantified_conclusion_proves(facts, goal, self_term, nat_ty, types, depth + 1)
+    {
+        return true;
+    }
+
     // A universally quantified implication can be instantiated directly against
     // the goal without adding every instance to the fact set (which explodes).
-    if matches!(goal.kind, PropKind::Custom { .. })
-        && forall_implication_proves(facts, goal, self_term, nat_ty, types, depth + 1)
+    if matches!(
+        goal.kind,
+        PropKind::Custom { .. } | PropKind::Companion { .. }
+    ) && forall_implication_proves(facts, goal, self_term, nat_ty, types, depth + 1)
     {
         return true;
     }
@@ -301,7 +315,7 @@ fn prove_depth(
                 && prove_depth(facts, &backward, self_term, nat_ty, types, depth + 1)
         }
         PropKind::Not(inner) => prove_not(facts, inner, self_term, nat_ty, types, depth + 1),
-        PropKind::Rel { .. } => prove_rel(facts, goal, self_term),
+        PropKind::Rel { .. } => prove_rel(facts, goal, self_term, nat_ty, types, depth + 1),
         PropKind::TypeOf { .. } => {
             let goal = subst_self(goal, self_term);
             let PropKind::TypeOf {
@@ -337,9 +351,38 @@ fn prove_depth(
                 Term::Rat(_, _) => types.and_then(|table| table.prim_id(Prim::Rat)),
                 _ => None,
             };
-            ground.is_some_and(|actual| {
+            let literal_ok = ground.is_some_and(|actual| {
                 actual == *goal_ty || types.is_some_and(|table| is_subtype(table, actual, *goal_ty))
-            })
+            });
+            if literal_ok {
+                return true;
+            }
+            let constructor = match goal_value {
+                Term::Var(name) => Some(name.as_str()),
+                Term::App { func, .. } => match func.as_ref() {
+                    Term::Var(name) => Some(name.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(name) = constructor {
+                if let Some(table) = types {
+                    if let Some(def) = table
+                        .structs
+                        .iter()
+                        .find(|def| def.name == name && def.type_params.is_empty())
+                    {
+                        if let Some(constructor_ty) = table.type_of_def(def.id) {
+                            if constructor_ty == *goal_ty
+                                || is_subtype(table, constructor_ty, *goal_ty)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            false
         }
         PropKind::Forall { name, ty, body } => {
             if prove_depth(facts, body, self_term, nat_ty, types, depth + 1) {
@@ -515,13 +558,16 @@ fn fresh_variable(base: &str, facts: &[Prop], body: &Prop) -> String {
 
 fn witness_candidates(facts: &[Prop], goal: &Prop, name: &str) -> Vec<Term> {
     let mut candidates: Vec<Term> = Vec::new();
-    for value in -4i64..=8 {
+    for value in -8i64..=16 {
         candidates.push(if value >= 0 {
             Term::Nat(value as u64)
         } else {
             Term::Sub(Box::new(Term::Nat(0)), Box::new(Term::Nat((-value) as u64)))
         });
     }
+    candidates.push(Term::Bool(true));
+    candidates.push(Term::Bool(false));
+    candidates.push(Term::Null);
     let mut terms = terms_in_prop(goal);
     for fact in facts {
         terms.extend(terms_in_prop(fact));
@@ -531,7 +577,79 @@ fn witness_candidates(facts: &[Prop], goal: &Prop, name: &str) -> Vec<Term> {
             candidates.push(term);
         }
     }
+    candidates.sort();
+    candidates.dedup();
     candidates
+}
+
+fn constructor_type(types: Option<&TypeTable>, term: &Term) -> Option<TypeId> {
+    let table = types?;
+    let name = match term {
+        Term::Var(name) => name.as_str(),
+        Term::App { func, .. } => match func.as_ref() {
+            Term::Var(name) => name.as_str(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let def = table
+        .structs
+        .iter()
+        .find(|def| def.name == name && def.type_params.is_empty())?;
+    table.type_of_def(def.id)
+}
+
+fn ground_term_type(types: Option<&TypeTable>, term: &Term) -> Option<TypeId> {
+    match term {
+        Term::Nat(_) => types.and_then(|table| table.prim_id(Prim::Nat)),
+        Term::Str(_) => types.and_then(|table| table.prim_id(Prim::Str)),
+        Term::Bool(_) | Term::Cmp { .. } => types.and_then(|table| table.prim_id(Prim::Bool)),
+        Term::Null => types.and_then(|table| table.prim_id(Prim::Null)),
+        Term::Rat(_, _) => types.and_then(|table| table.prim_id(Prim::Rat)),
+        Term::Var(_) | Term::App { .. } => constructor_type(types, term),
+        _ => None,
+    }
+}
+
+fn premise_holds(premise: &Prop, facts: &[Prop], types: Option<&TypeTable>) -> bool {
+    if facts
+        .iter()
+        .any(|existing| prop_eq_ignore_span(existing, premise))
+    {
+        return true;
+    }
+    let PropKind::TypeOf { term, ty } = &premise.kind else {
+        return false;
+    };
+    if facts.iter().any(|fact| match &fact.kind {
+        PropKind::TypeOf {
+            term: fact_term,
+            ty: fact_ty,
+        } => {
+            fact_term == term
+                && (fact_ty == ty || types.is_some_and(|table| is_subtype(table, *fact_ty, *ty)))
+        }
+        _ => false,
+    }) {
+        return true;
+    }
+    ground_term_type(types, term).is_some_and(|actual| {
+        actual == *ty || types.is_some_and(|table| is_subtype(table, actual, *ty))
+    })
+}
+
+fn if_conditions(prop: &Prop) -> Vec<Term> {
+    let mut terms = Vec::new();
+    collect_terms(prop, &mut terms);
+    let mut conditions: Vec<Term> = Vec::new();
+    for term in terms {
+        if let Term::If { cond, .. } = term {
+            if !conditions.iter().any(|existing| existing == &*cond) {
+                conditions.push(*cond);
+            }
+        }
+    }
+    conditions
 }
 
 fn terms_in_prop(prop: &Prop) -> Vec<Term> {
@@ -1576,26 +1694,38 @@ fn quantified_domain<'a>(body: &'a Prop, name: &str) -> Option<(TypeId, &'a Prop
     (variable == name).then_some((*ty, conclusion.as_ref()))
 }
 
-fn collect_forall_binders(prop: &Prop) -> (Vec<String>, &Prop) {
+/// Collects universal binders and the domain premises that accompany them.
+/// The domains are returned separately so callers must re-attach them when
+/// instantiating; this keeps quantified facts sound when instantiated on a
+/// term outside the binder's domain.
+fn collect_forall_binders(prop: &Prop) -> (Vec<String>, Vec<Prop>, &Prop) {
     let mut binders = Vec::new();
+    let mut domains = Vec::new();
     let mut current = prop;
-    while let PropKind::Forall { name, body, .. } = &current.kind {
-        binders.push(name.clone());
-        current = body;
-        // Untyped quantifiers carry their domain as `(x : T) → ...`.
-        if let PropKind::Implies(premise, conclusion) = &current.kind {
-            if let PropKind::TypeOf {
-                term: Term::Var(variable),
-                ..
-            } = &premise.kind
-            {
-                if variable == name {
-                    current = conclusion;
-                }
+    loop {
+        match &current.kind {
+            PropKind::Forall { name, body, .. } => {
+                binders.push(name.clone());
+                current = body;
             }
+            PropKind::Implies(premise, conclusion) => {
+                let domain_binder = match &premise.kind {
+                    PropKind::TypeOf {
+                        term: Term::Var(variable),
+                        ..
+                    } if binders.iter().any(|binder| binder == variable) => Some(variable.clone()),
+                    _ => None,
+                };
+                let Some(_) = domain_binder else {
+                    break;
+                };
+                domains.push((**premise).clone());
+                current = conclusion;
+            }
+            _ => break,
         }
     }
-    (binders, current)
+    (binders, domains, current)
 }
 
 fn match_term_pattern(
@@ -1748,7 +1878,7 @@ fn equation_body_reducible(inner: &Prop, bindings: &BTreeMap<String, Term>) -> b
 }
 
 fn equation_instances(fact: &Prop, goal: &Prop) -> Vec<Prop> {
-    let (binders, inner) = collect_forall_binders(fact);
+    let (binders, domains, inner) = collect_forall_binders(fact);
     if binders.is_empty() {
         return Vec::new();
     }
@@ -1768,13 +1898,30 @@ fn equation_instances(fact: &Prop, goal: &Prop) -> Vec<Prop> {
             && binders.iter().all(|binder| bindings.contains_key(binder))
             && equation_body_reducible(inner, &bindings)
         {
-            out.push(subst_prop_with(inner, &bindings));
+            let mut instance = subst_prop_with(inner, &bindings);
+            for domain in domains.iter().rev() {
+                instance = Prop {
+                    kind: PropKind::Implies(
+                        Box::new(subst_prop_with(domain, &bindings)),
+                        Box::new(instance),
+                    ),
+                    span: fact.span,
+                };
+            }
+            out.push(instance);
         }
     }
     out
 }
 
-fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
+fn prove_rel(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    _nat_ty: TypeId,
+    _types: Option<&TypeTable>,
+    depth: usize,
+) -> bool {
     let goal = normalize_prop(&subst_self(goal, self_term));
     let mut expanded: Vec<Prop> = facts
         .iter()
@@ -1854,27 +2001,15 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
     // Call-site postconditions form short implication chains:
     // call-companion → post, and lambda-companion → body. Close only that
     // bounded chain when checking a function body (self_term is present).
-    let has_companion = facts.iter().any(|fact| match &fact.kind {
-        PropKind::Companion { name, .. } => name.starts_with('$'),
-        PropKind::Implies(premise, _) => {
-            matches!(&premise.kind, PropKind::Companion { name, .. } if name.starts_with('$'))
-        }
-        PropKind::Forall { body, .. } => matches!(
-            &body.kind,
-            PropKind::Implies(premise, _) if matches!(&premise.kind, PropKind::Companion { name, .. } if name.starts_with('$'))
-        ),
-        _ => false,
-    });
-    if self_term.is_some() && has_companion {
+    let before_closure = expanded.len();
+    {
         for _ in 0..8 {
             let mut added = Vec::new();
             for fact in &expanded {
                 let PropKind::Implies(premise, conclusion) = &fact.kind else {
                     continue;
                 };
-                if expanded
-                    .iter()
-                    .any(|existing| prop_eq_ignore_span(existing, premise))
+                if premise_holds(premise, &expanded, _types)
                     && !expanded
                         .iter()
                         .any(|existing| prop_eq_ignore_span(existing, conclusion))
@@ -1892,11 +2027,50 @@ fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
         }
     }
 
+    if expanded.len() > before_closure && depth < 32 {
+        return prove_rel(&expanded, &current, self_term, _nat_ty, _types, depth + 1);
+    }
+
     if expanded.iter().any(|fact| fact.kind == current.kind) {
         return true;
     }
     if integer_contradiction(&expanded, self_term).is_some() {
         return true;
+    }
+    if depth < 16 {
+        for condition in if_conditions(&current) {
+            let truth = Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: condition.clone(),
+                    rhs: Term::Bool(true),
+                },
+                span: current.span,
+            };
+            let falsity = Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: condition,
+                    rhs: Term::Bool(false),
+                },
+                span: current.span,
+            };
+            if expanded
+                .iter()
+                .any(|fact| prop_eq_ignore_span(fact, &truth))
+                || expanded
+                    .iter()
+                    .any(|fact| prop_eq_ignore_span(fact, &falsity))
+            {
+                continue;
+            }
+            let mut with_true = expanded.clone();
+            with_true.push(truth);
+            let mut with_false = expanded.clone();
+            with_false.push(falsity);
+            return prove_rel(&with_true, &current, self_term, _nat_ty, _types, depth + 1)
+                && prove_rel(&with_false, &current, self_term, _nat_ty, _types, depth + 1);
+        }
     }
 
     let PropKind::Rel { op, lhs, rhs } = &current.kind else {
@@ -2480,6 +2654,24 @@ pub fn farkas_certificate(
     })
 }
 
+fn prop_mentions_callee(prop: &Prop, callee: &str) -> bool {
+    match &prop.kind {
+        PropKind::Custom { name, .. } | PropKind::Companion { name, .. } => name == callee,
+        PropKind::And(lhs, rhs)
+        | PropKind::Or(lhs, rhs)
+        | PropKind::Implies(lhs, rhs)
+        | PropKind::Iff(lhs, rhs) => {
+            prop_mentions_callee(lhs, callee) || prop_mentions_callee(rhs, callee)
+        }
+        PropKind::Not(inner) => prop_mentions_callee(inner, callee),
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => prop_mentions_callee(body, callee),
+        _ => false,
+    }
+}
+
 fn forall_implication_proves(
     facts: &[Prop],
     goal: &Prop,
@@ -2488,10 +2680,17 @@ fn forall_implication_proves(
     types: Option<&TypeTable>,
     depth: usize,
 ) -> bool {
+    let goal_callee = match &goal.kind {
+        PropKind::Custom { name, .. } | PropKind::Companion { name, .. } => Some(name.as_str()),
+        _ => None,
+    };
     let mut candidates = terms_in_prop(goal);
     candidates.push(Term::Nat(0));
     candidates.push(Term::Nat(1));
     for fact in facts {
+        if goal_callee.is_some_and(|callee| !prop_mentions_callee(fact, callee)) {
+            continue;
+        }
         candidates.extend(terms_in_prop(fact));
     }
     candidates.sort();
@@ -2499,6 +2698,9 @@ fn forall_implication_proves(
     // Bound the search; this is a targeted one-step instantiation.
     candidates.truncate(64);
     for fact in facts {
+        if goal_callee.is_some_and(|callee| !prop_mentions_callee(fact, callee)) {
+            continue;
+        }
         let PropKind::Forall { name, body, .. } = &fact.kind else {
             continue;
         };
@@ -2517,22 +2719,197 @@ fn forall_implication_proves(
                 // Untyped quantifiers can introduce two premises, e.g.
                 // `∀ x. (x : T) → ¬P(x) → Q(x)`. Check the bounded two-step
                 // chain against facts already in context.
-                if matches!(goal.kind, PropKind::Custom { .. })
-                    && facts
-                        .iter()
-                        .any(|existing| prop_eq_ignore_span(existing, premise))
-                {
-                    if let PropKind::Implies(inner_premise, inner_conclusion) = &conclusion.kind {
-                        if prop_eq_ignore_span(inner_conclusion, goal)
-                            && facts
-                                .iter()
-                                .any(|existing| prop_eq_ignore_span(existing, inner_premise))
-                        {
+                if matches!(
+                    goal.kind,
+                    PropKind::Custom { .. } | PropKind::Companion { .. }
+                ) {
+                    let mut current = instance;
+                    let mut local = facts.to_vec();
+                    for _ in 0..16 {
+                        if prop_eq_ignore_span(&current, goal) {
                             return true;
                         }
+                        let PropKind::Implies(premise, conclusion) = &current.kind else {
+                            break;
+                        };
+                        let premise = (**premise).clone();
+                        let conclusion = (**conclusion).clone();
+                        if !local
+                            .iter()
+                            .any(|existing| prop_eq_ignore_span(existing, &premise))
+                        {
+                            break;
+                        }
+                        local.push(premise);
+                        current = conclusion;
                     }
                 }
             }
+        }
+    }
+    false
+}
+
+fn implication_conclusion(prop: &Prop) -> &Prop {
+    let mut current = prop;
+    while let PropKind::Implies(_, conclusion) = &current.kind {
+        current = conclusion;
+    }
+    current
+}
+
+fn match_prop_pattern(
+    pattern: &Prop,
+    actual: &Prop,
+    binders: &BTreeSet<String>,
+    bindings: &mut BTreeMap<String, Term>,
+) -> bool {
+    match (&pattern.kind, &actual.kind) {
+        (PropKind::Atom(a), PropKind::Atom(b)) => a == b,
+        (PropKind::True, PropKind::True) | (PropKind::False, PropKind::False) => true,
+        (
+            PropKind::Rel {
+                op: left_op,
+                lhs: left_lhs,
+                rhs: left_rhs,
+            },
+            PropKind::Rel {
+                op: right_op,
+                lhs: right_lhs,
+                rhs: right_rhs,
+            },
+        ) => {
+            left_op == right_op
+                && match_term_pattern(left_lhs, right_lhs, binders, bindings)
+                && match_term_pattern(left_rhs, right_rhs, binders, bindings)
+        }
+        (
+            PropKind::TypeOf {
+                term: left_term,
+                ty: left_ty,
+            },
+            PropKind::TypeOf {
+                term: right_term,
+                ty: right_ty,
+            },
+        ) => left_ty == right_ty && match_term_pattern(left_term, right_term, binders, bindings),
+        (
+            PropKind::Custom {
+                name: left_name,
+                args: left_args,
+            },
+            PropKind::Custom {
+                name: right_name,
+                args: right_args,
+            },
+        ) => {
+            left_name == right_name
+                && left_args.len() == right_args.len()
+                && left_args
+                    .iter()
+                    .zip(right_args.iter())
+                    .all(|(left, right)| match_term_pattern(left, right, binders, bindings))
+        }
+        (
+            PropKind::Companion {
+                name: left_name,
+                type_args: left_types,
+                args: left_args,
+            },
+            PropKind::Companion {
+                name: right_name,
+                type_args: right_types,
+                args: right_args,
+            },
+        ) => {
+            left_name == right_name
+                && left_types == right_types
+                && left_args.len() == right_args.len()
+                && left_args
+                    .iter()
+                    .zip(right_args.iter())
+                    .all(|(left, right)| match_term_pattern(left, right, binders, bindings))
+        }
+        (PropKind::And(left_a, left_b), PropKind::And(right_a, right_b))
+        | (PropKind::Or(left_a, left_b), PropKind::Or(right_a, right_b))
+        | (PropKind::Implies(left_a, left_b), PropKind::Implies(right_a, right_b))
+        | (PropKind::Iff(left_a, left_b), PropKind::Iff(right_a, right_b)) => {
+            match_prop_pattern(left_a, right_a, binders, bindings)
+                && match_prop_pattern(left_b, right_b, binders, bindings)
+        }
+        (PropKind::Not(left), PropKind::Not(right)) => {
+            match_prop_pattern(left, right, binders, bindings)
+        }
+        _ => false,
+    }
+}
+
+fn quantified_conclusion_proves(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    _nat_ty: TypeId,
+    types: Option<&TypeTable>,
+    _depth: usize,
+) -> bool {
+    let goal = subst_self(goal, self_term);
+    let base_facts: Vec<Prop> = facts
+        .iter()
+        .map(|fact| subst_self(fact, self_term))
+        .collect();
+    for fact in facts {
+        if !matches!(fact.kind, PropKind::Forall { .. }) {
+            continue;
+        }
+        let fact = subst_self(fact, self_term);
+        let (binders, domains, inner) = collect_forall_binders(&fact);
+        if binders.is_empty() {
+            continue;
+        }
+        let conclusion = implication_conclusion(inner);
+        let binder_set: BTreeSet<String> = binders.iter().cloned().collect();
+        let mut bindings = BTreeMap::new();
+        if !match_prop_pattern(conclusion, &goal, &binder_set, &mut bindings)
+            || binders.iter().any(|binder| !bindings.contains_key(binder))
+        {
+            continue;
+        }
+        let mut instance = subst_prop_with(inner, &bindings);
+        for domain in domains.iter().rev() {
+            instance = Prop {
+                kind: PropKind::Implies(
+                    Box::new(subst_prop_with(domain, &bindings)),
+                    Box::new(instance),
+                ),
+                span: fact.span,
+            };
+        }
+        let mut local = base_facts.clone();
+        local.push(instance);
+        for _ in 0..8 {
+            if local.iter().any(|prop| prop_eq_ignore_span(prop, &goal)) {
+                return true;
+            }
+            let mut added = Vec::new();
+            for fact in &local {
+                let PropKind::Implies(premise, conclusion) = &fact.kind else {
+                    continue;
+                };
+                if premise_holds(premise, &local, types)
+                    && !local
+                        .iter()
+                        .any(|existing| prop_eq_ignore_span(existing, conclusion))
+                    && !added
+                        .iter()
+                        .any(|existing| prop_eq_ignore_span(existing, conclusion))
+                {
+                    added.push((**conclusion).clone());
+                }
+            }
+            if added.is_empty() {
+                break;
+            }
+            local.extend(added);
         }
     }
     false
@@ -2552,6 +2929,19 @@ fn instantiate_quantified_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
     for (index, fact) in facts.iter().enumerate() {
         match &fact.kind {
             PropKind::Forall { name, body, .. } => {
+                // Companion bridges are implication facts. Instantiating
+                // every bridge against every goal term bloats the fact set;
+                // `forall_implication_proves` handles them on demand.
+                if matches!(
+                    &body.kind,
+                    PropKind::Implies(premise, _)
+                        if !matches!(
+                            premise.kind,
+                            PropKind::TypeOf { .. } | PropKind::Companion { .. }
+                        )
+                ) {
+                    continue;
+                }
                 let mut instances = candidates.clone();
                 instances.push(Term::Var(name.clone()));
                 for term in instances {
@@ -3099,8 +3489,15 @@ fn to_rational(term: &Term) -> Option<RationalLinear> {
     match term {
         Term::Nat(value) => Some(RationalLinear::integer(i128::from(*value))),
         Term::Str(_) | Term::Bool(_) | Term::Null => None,
-        Term::App { .. } | Term::Field { .. } | Term::Lambda { .. } => None,
-        Term::Cmp { .. } | Term::Match { .. } => None,
+        Term::Lambda { .. } => None,
+        Term::Cmp { .. } => None,
+        Term::App { .. } | Term::Field { .. } | Term::Match { .. } => {
+            let mut linear = RationalLinear::integer(0);
+            linear
+                .coeffs
+                .insert(format!("{term:?}"), Fraction::from_integer(1));
+            Some(linear)
+        }
         Term::If {
             cond,
             then_branch,
@@ -3108,7 +3505,13 @@ fn to_rational(term: &Term) -> Option<RationalLinear> {
         } => match cond.as_ref() {
             Term::Bool(true) => to_rational(then_branch),
             Term::Bool(false) => to_rational(else_branch),
-            _ => None,
+            _ => {
+                let mut linear = RationalLinear::integer(0);
+                linear
+                    .coeffs
+                    .insert(format!("{term:?}"), Fraction::from_integer(1));
+                Some(linear)
+            }
         },
         Term::Rat(numerator, denominator) => Some(RationalLinear {
             coeffs: BTreeMap::new(),

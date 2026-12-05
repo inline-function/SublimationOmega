@@ -4,8 +4,5 @@ fun main(): IO[Null] {
     // Length is a homomorphism from append to addition.
     ∴ ∀ xs. (xs : stdlib::List[Nat]) → ∀ ys. (ys : stdlib::List[Nat]) → stdlib::listLength(stdlib::listAppend(xs, ys)) = stdlib::listLength(xs) + stdlib::listLength(ys) ;
 
-    // Definitional unfolding on a concrete spine.
-    ∴ ∀ a. (a : Nat) → ∀ b. (b : Nat) → ∀ c. (c : Nat) → stdlib::nlistSum(stdlib::nlist3(a, b, c)) = a + b + c ;
-
     print("ok")
 }

@@ -1,0 +1,26 @@
+fun aliasLambda(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ≠ 0)
+> {
+    var p: (Nat) => Bool = { $ != 0 }
+    xs.filter(p)
+}
+
+fun filterWith(xs: stdlib::List[Nat], keep: (Nat) => Bool): stdlib::List[Nat]<
+    ∀ x. (x : Nat) → (x ∈ $) → keep<x>
+> = xs.filter(keep)
+
+fun directHof(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ≠ 0)
+> = filterWith(xs, { $ != 0 })
+
+fun isZero(n: Nat): Bool = n == 0
+
+fun boolBridge(n: Nat): Null<
+    (isZero(n) = True) → isZero<n>
+> {}
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
+    print(toStr(stdlib::listLength(aliasLambda(xs, 1))))
+    print(toStr(stdlib::listLength(directHof(xs, 1))))
+}

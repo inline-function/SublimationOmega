@@ -1,0 +1,21 @@
+struct Nil
+struct Cons(head: Nat, tail: List)
+type List = Nil | Cons
+
+fun listLength(xs: List): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + listLength(t)
+}
+
+fun reverseOnto(xs: List, acc: List): List = when(xs) {
+    Nil -> acc
+    is Cons(h, t) -> reverseOnto(t, Cons(h, acc))
+}
+
+fun reverse(xs: List): List = reverseOnto(xs, Nil)
+
+fun main(): IO[Null] {
+    ∴ ∀ xs. (xs : List) → ∀ acc. (acc : List) → listLength(reverseOnto(xs, acc)) = listLength(xs) + listLength(acc) ;
+    ∴ ∀ xs. (xs : List) → listLength(reverse(xs)) = listLength(xs) ;
+    print("ok")
+}

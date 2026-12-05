@@ -95,7 +95,7 @@ use crate::parser::{
 };
 use crate::prove::{
     farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with, subst_self,
-    subst_term_with,
+    subst_term, subst_term_with,
 };
 
 #[derive(Clone)]
@@ -1128,7 +1128,7 @@ pub fn lower(
     // Register the global bridge for declared functions so a companion fact
     // can be used without an explicit call site.
     for sig in sigs.values() {
-        if sig.post.is_empty() || sig.is_theorem {
+        if sig.is_theorem {
             continue;
         }
         let args: Vec<Term> = sig
@@ -1157,6 +1157,44 @@ pub fn lower(
             func: Box::new(Term::Var(qualified(&sig.module, &sig.root_key))),
             args,
         };
+        // Boolean-returning function values satisfy
+        // `f<args> ↔ (f(args) = True)`.
+        if sig.post.is_empty() && matches!(types.get(sig.ret), Type::Prim(Prim::Bool)) {
+            let result_true = Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: call.clone(),
+                    rhs: Term::Bool(true),
+                },
+                span: companion.span,
+            };
+            for bridge in [
+                Prop {
+                    kind: PropKind::Implies(
+                        Box::new(companion.clone()),
+                        Box::new(result_true.clone()),
+                    ),
+                    span: companion.span,
+                },
+                Prop {
+                    kind: PropKind::Implies(Box::new(result_true), Box::new(companion.clone())),
+                    span: companion.span,
+                },
+            ] {
+                let mut fact = bridge;
+                for (name, ty) in sig.param_names.iter().zip(sig.params.iter()).rev() {
+                    fact = Prop {
+                        kind: PropKind::Forall {
+                            name: name.clone(),
+                            ty: *ty,
+                            body: Box::new(fact),
+                        },
+                        span: companion.span,
+                    };
+                }
+                global_facts.push(fact);
+            }
+        }
         for post in &sig.post {
             let post = subst_self(post, Some(&call));
             let mut fact = Prop {
@@ -1260,6 +1298,7 @@ pub fn lower(
             global_exts: &global_exts,
             ext_scopes: Vec::new(),
             local_contracts: Vec::new(),
+            local_companions: Vec::new(),
             local_field_contracts: Vec::new(),
             expr_contracts: BTreeMap::new(),
             expr_field_contracts: BTreeMap::new(),
@@ -1566,6 +1605,7 @@ struct Lowerer<'a> {
     global_exts: &'a [ExtSig],
     ext_scopes: Vec<Vec<ExtSig>>,
     local_contracts: Vec<BTreeMap<String, LocalContract>>,
+    local_companions: Vec<BTreeMap<String, String>>,
     local_field_contracts: Vec<BTreeMap<String, BTreeMap<String, LocalContract>>>,
     expr_contracts: BTreeMap<ExprId, LocalContract>,
     expr_field_contracts: BTreeMap<ExprId, BTreeMap<String, LocalContract>>,
@@ -1623,6 +1663,8 @@ impl<'a> Lowerer<'a> {
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
+        let saved_companions = std::mem::take(&mut self.local_companions);
+        self.local_companions.push(BTreeMap::new());
         let saved_field_contracts = std::mem::take(&mut self.local_field_contracts);
 
         let regular: Vec<Param> = fun
@@ -1660,6 +1702,14 @@ impl<'a> Lowerer<'a> {
         let body = self.expr_expected(&fun.body, Some(sig.ret));
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
+        if matches!(fun.body.kind, ExprKindAst::Block(_)) {
+            self.facts.extend(
+                self.last_facts
+                    .iter()
+                    .filter(|prop| prop_mentions_companion(prop))
+                    .cloned(),
+            );
+        }
         self.check_post_body(&fun.body, &sig.post);
         if let Some(contract) = self.expr_contract(body) {
             self.fun_return_contracts.insert(sig.id, contract);
@@ -1705,6 +1755,7 @@ impl<'a> Lowerer<'a> {
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
+        self.local_companions = saved_companions;
         self.local_field_contracts = saved_field_contracts;
     }
 
@@ -1743,6 +1794,8 @@ impl<'a> Lowerer<'a> {
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
+        let saved_companions = std::mem::take(&mut self.local_companions);
+        self.local_companions.push(BTreeMap::new());
         let saved_field_contracts = std::mem::take(&mut self.local_field_contracts);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
@@ -1753,6 +1806,14 @@ impl<'a> Lowerer<'a> {
         let body = self.expr(&fun.body);
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, ext.ret, fun.body.span);
+        if matches!(fun.body.kind, ExprKindAst::Block(_)) {
+            self.facts.extend(
+                self.last_facts
+                    .iter()
+                    .filter(|prop| prop_mentions_companion(prop))
+                    .cloned(),
+            );
+        }
         self.check_post_body(&fun.body, &ext.post);
 
         let pre_ids: Vec<PropId> = ext
@@ -1807,6 +1868,7 @@ impl<'a> Lowerer<'a> {
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
+        self.local_companions = saved_companions;
         self.local_field_contracts = saved_field_contracts;
     }
 
@@ -2978,9 +3040,30 @@ impl<'a> Lowerer<'a> {
                     span,
                 };
                 self.facts.push(companion.clone());
+                let mut lambda_renames: Vec<(String, String)> = Vec::new();
+                let base = callee.rsplit('.').next().unwrap_or(callee);
+                for (index, (param, arg)) in sig.param_names.iter().zip(args.iter()).enumerate() {
+                    if matches!(arg.kind, ExprKindAst::Lambda { .. }) {
+                        let companion_name = if index == 0 {
+                            format!("${base}")
+                        } else {
+                            format!("${base}{}", index + 1)
+                        };
+                        if self.register_lambda_companion(arg, &companion_name, span) {
+                            lambda_renames.push((param.clone(), companion_name));
+                        }
+                    } else if let ExprKindAst::Var(source) = &arg.kind {
+                        if let Some(companion_name) = self.local_companion(source) {
+                            lambda_renames.push((param.clone(), companion_name));
+                        }
+                    }
+                }
                 for post in &sig.post {
-                    let post = self.substitute_prop_types(post, &subst);
-                    let post = subst_prop_with(&post, &param_map);
+                    let mut post = self.substitute_prop_types(post, &subst);
+                    post = subst_prop_with(&post, &param_map);
+                    for (from, to) in &lambda_renames {
+                        post = rename_prop_callee(&post, from, to);
+                    }
                     self.facts.push(Prop {
                         kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
                         span,
@@ -3394,6 +3477,21 @@ impl<'a> Lowerer<'a> {
             }
         }
         None
+    }
+
+    fn local_companion(&self, name: &str) -> Option<String> {
+        for scope in self.local_companions.iter().rev() {
+            if let Some(companion) = scope.get(name) {
+                return Some(companion.clone());
+            }
+        }
+        None
+    }
+
+    fn set_local_companion(&mut self, name: &str, companion: String) {
+        if let Some(scope) = self.local_companions.last_mut() {
+            scope.insert(name.to_string(), companion);
+        }
     }
 
     fn expr_contract(&self, id: ExprId) -> Option<LocalContract> {
@@ -4902,12 +5000,13 @@ impl<'a> Lowerer<'a> {
             return false;
         };
         let binder = match params.as_deref() {
-            None => "$".to_string(),
+            None => "__implicit".to_string(),
             Some([BindPatternAst::Name { name, .. }]) if name != "_" => name.clone(),
             _ => return false,
         };
+        let body_ast = lambda_body_ast(body);
         let any = self.types.prim(Prim::Any);
-        let mut body_prop = Self::prop_of_bool_ast(lambda_body_ast(body), None);
+        let mut body_prop = Self::prop_of_bool_ast(body_ast, None);
         body_prop = subst_self(&body_prop, Some(&Term::Var(binder.clone())));
         let companion = Prop {
             kind: PropKind::Companion {
@@ -4917,20 +5016,93 @@ impl<'a> Lowerer<'a> {
             },
             span,
         };
-        let mut fact = Prop {
-            kind: PropKind::Implies(Box::new(companion), Box::new(body_prop)),
+        let recognized = matches!(
+            body_ast.kind,
+            ExprKindAst::BinOp { .. }
+                | ExprKindAst::Bool(_)
+                | ExprKindAst::Var(_)
+                | ExprKindAst::Is { .. }
+        );
+        let mut forward = Prop {
+            kind: PropKind::Implies(Box::new(companion.clone()), Box::new(body_prop.clone())),
             span,
         };
-        fact = Prop {
+        forward = Prop {
             kind: PropKind::Forall {
-                name: binder,
+                name: binder.clone(),
                 ty: any,
-                body: Box::new(fact),
+                body: Box::new(forward),
             },
             span,
         };
-        self.facts.push(fact);
+        self.facts.push(forward);
+        if recognized {
+            let mut backward = Prop {
+                kind: PropKind::Implies(Box::new(body_prop), Box::new(companion)),
+                span,
+            };
+            backward = Prop {
+                kind: PropKind::Forall {
+                    name: binder.clone(),
+                    ty: any,
+                    body: Box::new(backward),
+                },
+                span,
+            };
+            self.facts.push(backward);
+        }
+
+        if let Some(body_term) = term_of_ast_with(body_ast, None) {
+            let body_term = subst_term(&body_term, &Term::Var(binder.clone()));
+            let call = Term::App {
+                func: Box::new(Term::Var(name.to_string())),
+                args: vec![Term::Var(binder.clone())],
+            };
+            let mut equality = Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: call,
+                    rhs: body_term,
+                },
+                span,
+            };
+            equality = Prop {
+                kind: PropKind::Forall {
+                    name: binder,
+                    ty: any,
+                    body: Box::new(equality),
+                },
+                span,
+            };
+            self.facts.push(equality);
+        }
         true
+    }
+
+    /// Registers `new<x> ↔ old<x>` for a function-value alias.
+    fn register_companion_alias(&mut self, new_name: &str, old_name: &str, span: subl_ir::Span) {
+        let binder = "$x".to_string();
+        let any = self.types.prim(Prim::Any);
+        let companion = |name: &str| Prop {
+            kind: PropKind::Companion {
+                name: name.to_string(),
+                type_args: Vec::new(),
+                args: vec![Term::Var(binder.clone())],
+            },
+            span,
+        };
+        let iff = Prop {
+            kind: PropKind::Iff(Box::new(companion(new_name)), Box::new(companion(old_name))),
+            span,
+        };
+        self.facts.push(Prop {
+            kind: PropKind::Forall {
+                name: binder,
+                ty: any,
+                body: Box::new(iff),
+            },
+            span,
+        });
     }
 
     /// Verifies a callable contract at a call site: preconditions become
@@ -4978,6 +5150,10 @@ impl<'a> Lowerer<'a> {
                     format!("${method_name}{}", index + 1)
                 };
                 if self.register_lambda_companion(arg, &companion_name, span) {
+                    lambda_renames.push((name.clone(), companion_name));
+                }
+            } else if let ExprKindAst::Var(source) = &arg.kind {
+                if let Some(companion_name) = self.local_companion(source) {
                     lambda_renames.push((name.clone(), companion_name));
                 }
             }
@@ -6583,6 +6759,21 @@ impl<'a> Lowerer<'a> {
                     scope.insert(decl.name.clone(), fields);
                 }
             }
+            if let ExprKindAst::Lambda { .. } = &decl.value.kind {
+                let companion_name = decl.name.clone();
+                self.register_lambda_companion(&decl.value, &companion_name, decl.span);
+                self.set_local_companion(&decl.name, companion_name);
+            } else if let ExprKindAst::Var(source) = &decl.value.kind {
+                let companion = self
+                    .local_companion(source)
+                    .or_else(|| self.resolve_sig(source).map(|sig| sig.root_key.clone()));
+                if let Some(companion) = companion {
+                    if companion != decl.name {
+                        self.register_companion_alias(&decl.name, &companion, decl.span);
+                    }
+                    self.set_local_companion(&decl.name, companion);
+                }
+            }
         }
         self.hir.add_expr(
             ExprKind::VarDecl {
@@ -7275,6 +7466,7 @@ impl<'a> Lowerer<'a> {
         let saved_facts = self.facts.clone();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
+        self.local_companions.push(BTreeMap::new());
         self.local_field_contracts.push(BTreeMap::new());
 
         // Local functions are hoisted so siblings can be mutually recursive.
@@ -7777,6 +7969,7 @@ impl<'a> Lowerer<'a> {
 
         self.ext_scopes.pop();
         self.local_contracts.pop();
+        self.local_companions.pop();
         self.local_field_contracts.pop();
         self.last_facts = self.facts.clone();
         self.locals = saved;
@@ -9180,6 +9373,22 @@ fn bind_pattern_has_type(part: &BindPatternAst) -> bool {
         BindPatternAst::Tuple { parts, ty } => {
             ty.is_some() || parts.iter().any(bind_pattern_has_type)
         }
+    }
+}
+
+fn prop_mentions_companion(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::Companion { .. } => true,
+        PropKind::And(lhs, rhs)
+        | PropKind::Or(lhs, rhs)
+        | PropKind::Implies(lhs, rhs)
+        | PropKind::Iff(lhs, rhs) => prop_mentions_companion(lhs) || prop_mentions_companion(rhs),
+        PropKind::Not(inner) => prop_mentions_companion(inner),
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => prop_mentions_companion(body),
+        _ => false,
     }
 }
 

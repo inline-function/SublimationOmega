@@ -1,0 +1,9 @@
+fun alwaysFalse(n: Nat): Bool<$ = False> = False
+
+fun bad(n: Nat): Null<
+    alwaysFalse<n> → alwaysFalse(n) = True
+> {}
+
+fun main(): IO[Null] {
+    print("ok")
+}

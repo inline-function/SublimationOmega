@@ -1,0 +1,32 @@
+struct Nil
+struct Cons[T](head: T, tail: List[T])
+type List[T] = Nil | Cons[T]
+
+fun listLength[T](xs: List[T]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + listLength(t)
+}
+
+fun listMap[T, U](xs: List[T], f: (T) => U): List[U] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> Cons(f(h), listMap(t, f))
+}
+
+fun listFilter[T](xs: List[T], keep: (T) => Bool): List[T] = when(xs) {
+    Nil -> Nil
+    is Cons(h, t) -> if (keep(h)) Cons(h, listFilter(t, keep)) else listFilter(t, keep)
+}
+
+@theorem
+fun filterLengthBound[T](): Null<
+    ∀ xs. (xs : List[T]) → ∀ keep. (keep : (T) => Bool) → listLength(listFilter(xs, keep)) <= listLength(xs)
+> {}
+
+@theorem
+fun mapLengthBound[T, U](): Null<
+    ∀ xs. (xs : List[T]) → ∀ f. (f : (T) => U) → listLength(listMap(xs, f)) = listLength(xs)
+> {}
+
+fun main(): IO[Null] {
+    print("ok")
+}
