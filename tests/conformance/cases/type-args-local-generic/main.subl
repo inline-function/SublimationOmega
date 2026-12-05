@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    fun id[T](x: T): T = x
+    print(id[Str]("ok"))
+}

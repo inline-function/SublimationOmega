@@ -1,0 +1,4 @@
+fun main(): IO[Null] = do {
+    fun id(x: Nat): Nat = x
+    print(toStr(id[Nat](1)))
+}

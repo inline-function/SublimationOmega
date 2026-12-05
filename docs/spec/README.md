@@ -121,6 +121,8 @@
 - trait 值携带 witness；`Show | Eq` 上转时收集所有满足成员的 witness
 - witness 构造时检查扩展契约与成员契约的兼容性：成员前件蕴含扩展前件，扩展后件蕴含成员后件；失败报 `E-WITNESS-CONTRACT`
 - trait 成员可声明前件/后件；通过类型参数字典分发或具体 witness 调用时验证前件、注入后件并收窄返回类型
+- 泛型 trait 类型可写作 `Container[T]`，成员参数/返回类型与 witness 契约按 trait 类型实参替换
+- 非泛型函数与内建函数不接受类型实参，报 `E-ARITY`
 - `when` 按声明顺序首个匹配；`is Show` 检查 witness 集合
 - 联合类型没有成员方法，必须先 `when` / `if (v is T)` 收窄
 

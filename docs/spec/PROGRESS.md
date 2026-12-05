@@ -210,6 +210,8 @@
 - [x] 局部扩展函数同样支持前件/后件
 - [x] 多 witness 与首个匹配
 - [x] trait 成员前件/后件：字典分发（`DictCall`）与具体 trait 接收者调用均验证前件、注入后件并收窄返回类型
+- [x] 泛型 trait 类型 `Container[T]`：成员参数/返回与 witness 契约按 trait 类型实参替换
+- [x] 非泛型调用携带类型实参报 `E-ARITY`（内建与局部函数）
 - [x] trait witness 与实现扩展契约的兼容性检查（成员前件 ⇒ 扩展前件，扩展后件 ⇒ 成员后件），失败报 `E-WITNESS-CONTRACT`
 - [x] HKT 类型构造子与 `trait T[F[_]]` 已从源码层移除（报 `E-HKT-UNSUPPORTED`）
 - [ ] 隐式上转

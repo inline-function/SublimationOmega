@@ -1,0 +1,14 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Number(value: Nat)
+
+fun Number.get(): Nat = 5
+
+fun use(c: Container[Nat]): Nat = c.get()
+
+fun main(): IO[Null] = do {
+    var n = Number(0)
+    print(toStr(use(n)))
+}

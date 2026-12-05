@@ -1279,11 +1279,20 @@ fn resolve_type_in(
                         .with_span(ast.span),
                     );
                 }
-            } else if types.trait_def(def).is_some() {
-                diags.push(
-                    Diagnostic::error("E-GENERICS-UNSUPPORTED", "泛型 trait 类型暂不支持")
+            } else if let Some(trait_def) = types.trait_def(def) {
+                if trait_def.type_params.len() != resolved_args.len() {
+                    diags.push(
+                        Diagnostic::error(
+                            "E-GENERIC-ARITY",
+                            format!(
+                                "trait 类型 `{name}` 期望 {} 个类型实参，实际 {} 个",
+                                trait_def.type_params.len(),
+                                resolved_args.len()
+                            ),
+                        )
                         .with_span(ast.span),
-                );
+                    );
+                }
             }
 
             types.intern(Type::Named {
@@ -1306,7 +1315,7 @@ struct Lowerer<'a> {
     ext_scopes: Vec<Vec<ExtSig>>,
     local_contracts: Vec<BTreeMap<String, LocalContract>>,
     do_depth: usize,
-    checked_witnesses: BTreeSet<(DefId, DefId)>,
+    checked_witnesses: BTreeSet<(DefId, DefId, TypeId, Vec<TypeId>)>,
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
@@ -2518,18 +2527,13 @@ impl<'a> Lowerer<'a> {
             return result;
         }
 
-        let local_forall = self
-            .locals
-            .get(callee)
-            .map(|ty| matches!(self.types.get(*ty), Type::Forall { .. }))
-            .unwrap_or(false);
-        if !type_args.is_empty() && !local_forall {
-            self.diags.push(
-                Diagnostic::error("E-GENERICS-UNSUPPORTED", "该调用不接受类型实参").with_span(span),
-            );
-        }
-
         if let Some(builtin) = self.builtins.get(callee).cloned() {
+            if !type_args.is_empty() {
+                self.diags.push(
+                    Diagnostic::error("E-ARITY", format!("内建函数 `{callee}` 不接受类型实参"))
+                        .with_span(span),
+                );
+            }
             let mut arg_ids: Vec<ExprId> = args
                 .iter()
                 .enumerate()
@@ -2631,6 +2635,15 @@ impl<'a> Lowerer<'a> {
             }
 
             if let Type::Fun { params, .. } = self.types.get(ty).clone() {
+                if !type_args.is_empty() {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-ARITY",
+                            format!("`{callee}` 不是泛型函数，不接受类型实参"),
+                        )
+                        .with_span(span),
+                    );
+                }
                 let arg_ids: Vec<ExprId> = args
                     .iter()
                     .enumerate()
@@ -2960,7 +2973,7 @@ impl<'a> Lowerer<'a> {
             return self.error_expr(span);
         };
 
-        match self.trait_extensions(concrete, &trait_def, span) {
+        match self.trait_extensions(concrete, &trait_def, &BTreeMap::new(), span) {
             Some(extensions) => self.hir.add_expr(
                 ExprKind::DictLit {
                     trait_def: dict.trait_id,
@@ -4377,18 +4390,32 @@ impl<'a> Lowerer<'a> {
                 );
                 return self.error_expr(span);
             };
+            let trait_subst: BTreeMap<u32, TypeId> = match self.types.get(receiver_ty).clone() {
+                Type::Named { def, args } if def == trait_def.id => args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| (index as u32, *arg))
+                    .collect(),
+                _ => BTreeMap::new(),
+            };
+            let params: Vec<TypeId> = member
+                .params
+                .iter()
+                .map(|ty| self.substitute(*ty, &trait_subst))
+                .collect();
+            let ret = self.substitute(member.ret, &trait_subst);
             let ret = self.apply_contract(
                 &member.pre,
                 &member.post,
                 &member.param_names,
                 Some(receiver),
                 args,
-                &BTreeMap::new(),
-                member.ret,
+                &trait_subst,
+                ret,
                 span,
                 &format!("{}::{}", trait_def.name, method),
             );
-            self.coerce_args(&mut arg_ids, &member.params, span);
+            self.coerce_args(&mut arg_ids, &params, span);
             return self.hir.add_expr(
                 ExprKind::MethodCall {
                     receiver: receiver_id,
@@ -4602,9 +4629,16 @@ impl<'a> Lowerer<'a> {
         member: &TraitMember,
         ext: &ExtSig,
         actual: TypeId,
+        trait_args: &BTreeMap<u32, TypeId>,
         span: subl_ir::Span,
     ) {
-        if !self.checked_witnesses.insert((trait_def.id, ext.def)) {
+        let args_key: Vec<TypeId> = (0..trait_def.type_params.len())
+            .filter_map(|index| trait_args.get(&(index as u32)).copied())
+            .collect();
+        if !self
+            .checked_witnesses
+            .insert((trait_def.id, ext.def, actual, args_key))
+        {
             return;
         }
 
@@ -4631,16 +4665,19 @@ impl<'a> Lowerer<'a> {
         }
         for (index, name) in member.param_names.iter().enumerate().skip(1) {
             if let Some(ty) = member.params.get(index - 1) {
+                let ty = self.substitute(*ty, trait_args);
                 facts.push(Prop {
                     kind: PropKind::TypeOf {
                         term: Term::Var(name.clone()),
-                        ty: *ty,
+                        ty,
                     },
                     span,
                 });
             }
         }
-        facts.extend(member.pre.clone());
+        for premise in &member.pre {
+            facts.push(self.substitute_prop_types(premise, trait_args));
+        }
 
         let ext_name = self.symbols.get(ext.def).name.clone();
         let contract = format!("{}::{}", trait_def.name, member.name);
@@ -4678,7 +4715,8 @@ impl<'a> Lowerer<'a> {
         }
         let mut post_failed = false;
         for member_post in &member.post {
-            let goal = subst_self(member_post, Some(&result));
+            let member_post = self.substitute_prop_types(member_post, trait_args);
+            let goal = subst_self(&member_post, Some(&result));
             if !verify_goal(
                 self.types,
                 self.certificates,
@@ -4705,13 +4743,15 @@ impl<'a> Lowerer<'a> {
         &mut self,
         actual: TypeId,
         def: &TraitDef,
+        trait_args: &BTreeMap<u32, TypeId>,
         span: subl_ir::Span,
     ) -> Option<Vec<DefId>> {
         let mut extensions = Vec::new();
 
         for parent in def.parents.clone() {
             let parent_def = self.types.trait_def(parent).cloned()?;
-            let parent_extensions = self.trait_extensions(actual, &parent_def, span)?;
+            let parent_extensions =
+                self.trait_extensions(actual, &parent_def, &BTreeMap::new(), span)?;
             extensions.extend(parent_extensions);
         }
 
@@ -4724,7 +4764,9 @@ impl<'a> Lowerer<'a> {
             match found {
                 LookupResult::Found(ext_def) => {
                     if let Some(ext_sig) = self.find_extension(ext_def).cloned() {
-                        self.check_witness_contract(def, member, &ext_sig, actual, span);
+                        self.check_witness_contract(
+                            def, member, &ext_sig, actual, trait_args, span,
+                        );
                     }
                     extensions.push(ext_def);
                 }
@@ -4804,6 +4846,13 @@ impl<'a> Lowerer<'a> {
         if let Some(trait_def) = self.types.trait_of_type(expected).cloned() {
             if let Some(actual_trait) = self.types.trait_of_type(actual) {
                 if actual_trait.id == trait_def.id {
+                    if is_subtype(self.types, actual, expected) {
+                        return value;
+                    }
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "trait 类型实参不匹配")
+                            .with_span(span),
+                    );
                     return value;
                 }
                 self.diags
@@ -4811,7 +4860,15 @@ impl<'a> Lowerer<'a> {
                 return value;
             }
 
-            if let Some(extensions) = self.trait_extensions(actual, &trait_def, span) {
+            let trait_args: BTreeMap<u32, TypeId> = match self.types.get(expected).clone() {
+                Type::Named { def, args } if def == trait_def.id => args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| (index as u32, *arg))
+                    .collect(),
+                _ => BTreeMap::new(),
+            };
+            if let Some(extensions) = self.trait_extensions(actual, &trait_def, &trait_args, span) {
                 return self.hir.add_expr(
                     ExprKind::ToTrait {
                         value,

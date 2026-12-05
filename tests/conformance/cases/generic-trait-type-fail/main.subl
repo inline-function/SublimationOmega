@@ -1,0 +1,14 @@
+trait Container[T] {
+    fun get(): T
+}
+
+struct Text(value: Str)
+
+fun Text.get(): Str = "x"
+
+fun bad(c: Container[Str]): Nat = c.get()
+
+fun main(): IO[Null] = do {
+    var t = Text("a")
+    print(toStr(bad(t)))
+}
