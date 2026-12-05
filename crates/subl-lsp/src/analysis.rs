@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
-use anyhow::{bail, Result};
 use lsp_types::{
     Diagnostic as LspDiagnostic, DiagnosticSeverity, DocumentSymbol, NumberOrString, Position,
     Range, SelectionRange, SemanticToken, SemanticTokens, SymbolKind as LspSymbolKind, Url,
@@ -17,6 +17,7 @@ use subl_ir::{
 };
 
 use crate::documents::{DocumentStore, LineIndex, TextDocument};
+use crate::incremental::ParseCache;
 use crate::uri::{normalize_path, path_key, path_to_uri, source_absolute};
 
 // ---------------------------------------------------------------------------
@@ -85,15 +86,47 @@ pub struct AnalysisResult {
 
 struct CachedAnalysis {
     result: AnalysisResult,
+    signature: Option<[u8; 32]>,
+    manifest: Option<UnitManifest>,
+    /// True when the last invalidation came from an editor document change, so
+    /// the on-disk file set is still assumed unchanged and the signature can be
+    /// recomputed from the manifest plus buffer overlays.
+    document_dirty: bool,
     stale: bool,
 }
 
+#[derive(Clone, Debug)]
+struct FileManifest {
+    relative: String,
+    module: String,
+    script: bool,
+    hash: [u8; 32],
+}
+
+#[derive(Clone, Debug)]
+struct UnitManifest {
+    files: Vec<FileManifest>,
+    mounts: Vec<String>,
+    trusted: Vec<String>,
+}
+
+/// Project-wide analysis cache with a file-level parse cache.
+///
+/// - A unit is only re-lowered when its content signature changes (so no-op or
+///   comment-reverting edits keep the previous IR).
+/// - When a project does change, files whose `(id, content hash)` still match a
+///   cached parse product skip lexing and parsing entirely.
 #[derive(Default)]
 pub struct AnalysisHost {
     cache: HashMap<UnitKey, CachedAnalysis>,
+    parse_cache: ParseCache,
 }
 
 impl AnalysisHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn ensure(&mut self, unit: &UnitKey, docs: &DocumentStore) -> AnalysisResult {
         let needs_compile = self
             .cache
@@ -101,17 +134,63 @@ impl AnalysisHost {
             .map(|cached| cached.stale)
             .unwrap_or(true);
 
-        if needs_compile {
-            let result = compile_unit(unit, docs);
-            self.cache.insert(
-                unit.clone(),
-                CachedAnalysis {
-                    result,
-                    stale: false,
-                },
-            );
+        if !needs_compile {
+            return self.cached_result(unit);
         }
 
+        let start = Instant::now();
+        if let Some(result) = self.fast_signature_reuse(unit, docs) {
+            let micros = start.elapsed().as_micros();
+            self.parse_cache.stats.signature_reuses += 1;
+            self.parse_cache.stats.last_compile_micros = micros;
+            if let Some(cached) = self.cache.get_mut(unit) {
+                cached.stale = false;
+                cached.document_dirty = false;
+            }
+            if self.parse_cache.timing {
+                eprintln!("subl-lsp: analysis {unit:?} {micros}us fast-signature-reuse");
+            }
+            return result;
+        }
+
+        let previous = self.cache.get(unit).and_then(|cached| cached.signature);
+        let (result, signature, manifest) = self.compile(unit, docs, previous);
+        let micros = start.elapsed().as_micros();
+        self.parse_cache.stats.last_compile_micros = micros;
+        if self.parse_cache.timing {
+            eprintln!(
+                "subl-lsp: analysis {unit:?} {}us {}",
+                micros,
+                self.parse_cache.stats.report()
+            );
+        }
+        self.cache.insert(
+            unit.clone(),
+            CachedAnalysis {
+                result: result.clone(),
+                signature,
+                manifest,
+                document_dirty: false,
+                stale: false,
+            },
+        );
+        result
+    }
+
+    fn fast_signature_reuse(&self, unit: &UnitKey, docs: &DocumentStore) -> Option<AnalysisResult> {
+        let cached = self.cache.get(unit)?;
+        if !cached.document_dirty {
+            return None;
+        }
+        let UnitKey::Project { root } = unit else {
+            return None;
+        };
+        let manifest = cached.manifest.as_ref()?;
+        let signature = manifest_signature(root, manifest, docs);
+        (Some(signature) == cached.signature).then(|| cached.result.clone())
+    }
+
+    fn cached_result(&self, unit: &UnitKey) -> AnalysisResult {
         self.cache
             .get(unit)
             .map(|cached| cached.result.clone())
@@ -121,10 +200,179 @@ impl AnalysisHost {
             })
     }
 
+    fn compile(
+        &mut self,
+        unit: &UnitKey,
+        docs: &DocumentStore,
+        previous: Option<[u8; 32]>,
+    ) -> (AnalysisResult, Option<[u8; 32]>, Option<UnitManifest>) {
+        match unit {
+            UnitKey::Project { root } => self.compile_project(root, docs, previous),
+            UnitKey::Single { file } => {
+                let (result, signature) = self.compile_single(file, docs, previous);
+                (result, signature, None)
+            }
+        }
+    }
+
+    fn compile_project(
+        &mut self,
+        root: &Path,
+        docs: &DocumentStore,
+        previous: Option<[u8; 32]>,
+    ) -> (AnalysisResult, Option<[u8; 32]>, Option<UnitManifest>) {
+        let mut project = match project::load_project(root) {
+            Ok(project) => project,
+            Err(error) => {
+                return (
+                    AnalysisResult {
+                        ir: None,
+                        error: Some(format!("{error:#}")),
+                    },
+                    None,
+                    None,
+                )
+            }
+        };
+        let overlay = docs.project_overlay(root);
+        for file in &mut project.files {
+            if let Some(text) = overlay.get(&file.relative) {
+                file.text = text.clone();
+            }
+        }
+        if project.files.is_empty() {
+            return (
+                AnalysisResult {
+                    ir: None,
+                    error: Some(format!("{} 下没有 .subl 文件", root.display())),
+                },
+                None,
+                None,
+            );
+        }
+
+        let (signature, manifest) = project_signature(root, &project);
+        if previous == Some(signature) {
+            self.parse_cache.stats.signature_reuses += 1;
+            if let Some(cached) = self.cache.get(&UnitKey::Project {
+                root: normalize_path(root),
+            }) {
+                return (cached.result.clone(), Some(signature), Some(manifest));
+            }
+        }
+
+        self.parse_cache.stats.units_compiled += 1;
+        let (result, lower_micros) =
+            compile_project_with_cache(project, signature, &mut self.parse_cache);
+        self.parse_cache.stats.last_lower_micros = lower_micros;
+        self.parse_cache.stats.total_lower_micros += lower_micros;
+        (result, Some(signature), Some(manifest))
+    }
+
+    fn compile_single(
+        &mut self,
+        file: &Path,
+        docs: &DocumentStore,
+        previous: Option<[u8; 32]>,
+    ) -> (AnalysisResult, Option<[u8; 32]>) {
+        let text = match docs.text_for_path(file) {
+            Some(text) => text.to_string(),
+            None => match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(error) => {
+                    return (
+                        AnalysisResult {
+                            ir: None,
+                            error: Some(format!("读取 {} 失败: {error}", file.display())),
+                        },
+                        None,
+                    )
+                }
+            },
+        };
+        let signature = single_signature(&text);
+        if previous == Some(signature) {
+            self.parse_cache.stats.signature_reuses += 1;
+            if let Some(cached) = self.cache.get(&UnitKey::Single {
+                file: normalize_path(file),
+            }) {
+                return (cached.result.clone(), Some(signature));
+            }
+        }
+
+        self.parse_cache.stats.units_compiled += 1;
+        let script = file
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension == "subs")
+            .unwrap_or(false);
+        let parsed = self.parse_cache.parse_file(FileId(0), &text, script);
+        let syntax = Syntax {
+            tokens: parsed.tokens,
+            nodes: parsed.nodes,
+            root: parsed.root,
+        };
+        let mut modules = Modules::single("");
+        modules.modules[0].files.push(FileId(0));
+        let source_hash = *blake3::hash(text.as_bytes()).as_bytes();
+        let start = Instant::now();
+        let ir = lower::lower(
+            source_hash,
+            {
+                let mut sources = Sources::default();
+                sources.add(
+                    file.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("input.subl"),
+                    &text,
+                );
+                sources
+            },
+            syntax,
+            parsed.ast,
+            modules,
+            BTreeSet::new(),
+            parsed.diags,
+        );
+        let lower_micros = start.elapsed().as_micros();
+        self.parse_cache.stats.lowerings += 1;
+        self.parse_cache.stats.last_lower_micros = lower_micros;
+        self.parse_cache.stats.total_lower_micros += lower_micros;
+        (
+            AnalysisResult {
+                ir: Some(Arc::new(ir)),
+                error: None,
+            },
+            Some(signature),
+        )
+    }
+
     pub fn invalidate_path(&mut self, path: &Path) {
+        let is_settings = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name == ".settings")
+            .unwrap_or(false);
+        for (unit, cached) in &mut self.cache {
+            let affected = if is_settings {
+                unit.contains(path) || path.starts_with(unit.root())
+            } else {
+                unit.contains(path)
+            };
+            if affected {
+                cached.stale = true;
+                cached.document_dirty = false;
+            }
+        }
+    }
+
+    /// Invalidate from an editor buffer change: the on-disk file set is assumed
+    /// unchanged, enabling a manifest-only signature check.
+    pub fn invalidate_document(&mut self, path: &Path) {
         for (unit, cached) in &mut self.cache {
             if unit.contains(path) {
                 cached.stale = true;
+                cached.document_dirty = true;
             }
         }
     }
@@ -132,7 +380,20 @@ impl AnalysisHost {
     pub fn invalidate_all(&mut self) {
         for cached in self.cache.values_mut() {
             cached.stale = true;
+            cached.document_dirty = false;
         }
+    }
+
+    pub fn stats(&self) -> &crate::incremental::AnalysisStats {
+        &self.parse_cache.stats
+    }
+
+    pub fn reset_stats(&mut self) {
+        self.parse_cache.stats = crate::incremental::AnalysisStats::default();
+    }
+
+    pub fn parse_cache_len(&self) -> usize {
+        self.parse_cache.len()
     }
 
     pub fn cached_units(&self) -> impl Iterator<Item = (&UnitKey, &Arc<IrFile>)> {
@@ -142,68 +403,73 @@ impl AnalysisHost {
     }
 }
 
-fn compile_unit(unit: &UnitKey, docs: &DocumentStore) -> AnalysisResult {
-    match unit {
-        UnitKey::Project { root } => {
-            let overlay = docs.project_overlay(root);
-            match compile_project_with_overlay(root, &overlay) {
-                Ok(ir) => AnalysisResult {
-                    ir: Some(Arc::new(ir)),
-                    error: None,
-                },
-                Err(error) => AnalysisResult {
-                    ir: None,
-                    error: Some(format!("{error:#}")),
-                },
-            }
-        }
-        UnitKey::Single { file } => {
-            let text = match docs.text_for_path(file) {
-                Some(text) => text.to_string(),
-                None => match std::fs::read_to_string(file) {
-                    Ok(text) => text,
-                    Err(error) => {
-                        return AnalysisResult {
-                            ir: None,
-                            error: Some(format!("读取 {} 失败: {error}", file.display())),
-                        };
-                    }
-                },
-            };
-            let name = file
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("input.subl");
-            match subl_frontend::compile_source(name, &text) {
-                Ok(ir) => AnalysisResult {
-                    ir: Some(Arc::new(ir)),
-                    error: None,
-                },
-                Err(error) => AnalysisResult {
-                    ir: None,
-                    error: Some(format!("{error:#}")),
-                },
-            }
-        }
-    }
+fn single_signature(text: &str) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"subl-lsp-single-v1\0");
+    hasher.update(text.as_bytes());
+    *hasher.finalize().as_bytes()
 }
 
-/// Assemble a project from in-memory file contents.
-///
-/// This mirrors `subl_frontend::compile_project` (the compiler crate does not
-/// currently expose an overlay-aware entry point) while reusing its public
-/// lexer, parser and lowering APIs.
-fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>) -> Result<IrFile> {
-    let mut project = project::load_project(root)?;
-    for file in &mut project.files {
-        if let Some(text) = overlay.get(&file.relative) {
-            file.text = text.clone();
-        }
-    }
-    if project.files.is_empty() {
-        bail!("{} 下没有 .subl 文件", root.display());
-    }
+fn project_signature(root: &Path, project: &project::Project) -> ([u8; 32], UnitManifest) {
+    let mut files: Vec<&project::ProjectFile> = project.files.iter().collect();
+    files.sort_by(|left, right| left.relative.cmp(&right.relative));
+    let files = files
+        .into_iter()
+        .map(|file| FileManifest {
+            relative: file.relative.clone(),
+            module: file.module.clone(),
+            script: file.script,
+            hash: *blake3::hash(file.text.as_bytes()).as_bytes(),
+        })
+        .collect::<Vec<_>>();
+    let manifest = UnitManifest {
+        files,
+        mounts: project.mounts.clone(),
+        trusted: project.trusted.iter().cloned().collect(),
+    };
+    let signature = manifest_signature(root, &manifest, &DocumentStore::default());
+    (signature, manifest)
+}
 
+fn manifest_signature(root: &Path, manifest: &UnitManifest, docs: &DocumentStore) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"subl-lsp-project-v2\0");
+    let overlay = docs.project_overlay(root);
+    for file in &manifest.files {
+        hasher.update(file.relative.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(file.module.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&[u8::from(file.script)]);
+        let hash = overlay
+            .get(&file.relative)
+            .map(|text| *blake3::hash(text.as_bytes()).as_bytes())
+            .unwrap_or(file.hash);
+        hasher.update(&hash);
+        hasher.update(b"\0");
+    }
+    for mount in &manifest.mounts {
+        hasher.update(b"mount\0");
+        hasher.update(mount.as_bytes());
+        hasher.update(b"\0");
+    }
+    for trusted in &manifest.trusted {
+        hasher.update(b"trusted\0");
+        hasher.update(trusted.as_bytes());
+        hasher.update(b"\0");
+    }
+    hasher.update(b"settings\0");
+    if let Ok(text) = std::fs::read(root.join(".settings")) {
+        hasher.update(&text);
+    }
+    *hasher.finalize().as_bytes()
+}
+
+fn compile_project_with_cache(
+    project: project::Project,
+    signature: [u8; 32],
+    cache: &mut ParseCache,
+) -> (AnalysisResult, u128) {
     let mut sources = Sources::default();
     let mut ast = parser::Ast::default();
     let mut nodes: Vec<CstNode> = Vec::new();
@@ -211,7 +477,7 @@ fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>)
     let mut root_nodes: Vec<NodeId> = Vec::new();
     let mut diags = Vec::new();
     let mut module_files: BTreeMap<String, Vec<FileId>> = BTreeMap::new();
-    let mut hasher = blake3::Hasher::new();
+    let parse_start = Instant::now();
 
     for file in &project.files {
         let file_id = sources.add(&file.relative, &file.text);
@@ -220,17 +486,7 @@ fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>)
             .or_default()
             .push(file_id);
 
-        hasher.update(file.relative.as_bytes());
-        hasher.update(b"\0");
-        hasher.update(file.text.as_bytes());
-        hasher.update(b"\0");
-
-        let lexed = lexer::lex(file_id, &file.text);
-        let parsed = if file.script {
-            parser::parse_script(file_id, lexed.tokens, lexed.diags)
-        } else {
-            parser::parse(file_id, lexed.tokens, lexed.diags)
-        };
+        let parsed = cache.parse_file(file_id, &file.text, file.script);
 
         let node_offset = nodes.len() as u32;
         let token_offset = tokens.len() as u32;
@@ -275,6 +531,7 @@ fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>)
         ast.axioms.extend(file_ast.axioms);
         diags.extend(parsed.diags);
     }
+    cache.stats.last_parse_micros = parse_start.elapsed().as_micros();
 
     let root_id = NodeId(nodes.len() as u32);
     nodes.push(CstNode {
@@ -329,8 +586,9 @@ fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>)
         });
     }
 
-    let source_hash = *hasher.finalize().as_bytes();
-    Ok(lower::lower(
+    let source_hash = signature;
+    let lower_start = Instant::now();
+    let ir = lower::lower(
         source_hash,
         sources,
         syntax,
@@ -338,7 +596,16 @@ fn compile_project_with_overlay(root: &Path, overlay: &BTreeMap<String, String>)
         modules,
         project.trusted,
         diags,
-    ))
+    );
+    let lower_micros = lower_start.elapsed().as_micros();
+    cache.stats.lowerings += 1;
+    (
+        AnalysisResult {
+            ir: Some(Arc::new(ir)),
+            error: None,
+        },
+        lower_micros,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -741,6 +1008,11 @@ fn find_fun(ir: &IrFile, id: DefId) -> Option<&FunDef> {
         subl_ir::Def::Fun(fun) if fun.id == id => Some(fun),
         _ => None,
     })
+}
+
+/// Public accessor used by type-aware feature handlers.
+pub fn fun_def(ir: &IrFile, id: DefId) -> Option<&FunDef> {
+    find_fun(ir, id)
 }
 
 /// A display signature plus one label per parameter.
@@ -1851,6 +2123,8 @@ pub fn inlay_hints(
     let start = doc.offset_at(range.start);
     let end = doc.offset_at(range.end);
 
+    let within = |span: Span| (span.end as usize) >= start && (span.start as usize) <= end;
+
     for var in vars_in_text(path, &doc.text) {
         if var.has_type {
             continue;
@@ -1864,7 +2138,7 @@ pub fn inlay_hints(
         let Some(token) = find_name_token(&ir.syntax.tokens, var_span, &var.name) else {
             continue;
         };
-        if (token.span.end as usize) < start || (token.span.start as usize) > end {
+        if !within(token.span) {
             continue;
         }
         let ty = format_type(ir, expr.ty, type_params);
@@ -1879,6 +2153,138 @@ pub fn inlay_hints(
             data: None,
         });
     }
+
+    // Parameter-name and constructor-field hints at call sites.
+    let mut seen = HashSet::new();
+    for expr in &ir.hir.exprs {
+        if expr.span.file != file || !within(expr.span) {
+            continue;
+        }
+        let (params, args): (Vec<String>, Vec<(usize, subl_ir::ExprId)>) = match &expr.kind {
+            subl_ir::ExprKind::Call {
+                callee: subl_ir::Callee::Def(def),
+                args,
+            } => {
+                let Some(fun) = fun_def(ir, *def) else {
+                    continue;
+                };
+                let names: Vec<String> = fun.params.iter().map(|p| p.name.clone()).collect();
+                let skip = usize::from(names.first().map(String::as_str) == Some("self"));
+                (
+                    names,
+                    args.iter()
+                        .enumerate()
+                        .map(|(index, arg)| (skip + index, *arg))
+                        .collect(),
+                )
+            }
+            subl_ir::ExprKind::MethodCall {
+                args, resolution, ..
+            } => {
+                let def = match resolution {
+                    subl_ir::MethodResolution::Extension(def)
+                    | subl_ir::MethodResolution::Trait(def) => *def,
+                };
+                let Some(fun) = fun_def(ir, def) else {
+                    continue;
+                };
+                let names: Vec<String> = fun.params.iter().map(|p| p.name.clone()).collect();
+                (
+                    names,
+                    args.iter()
+                        .enumerate()
+                        .map(|(index, arg)| (1 + index, *arg))
+                        .collect(),
+                )
+            }
+            subl_ir::ExprKind::Struct { def, args } => {
+                let Some(decl) = ir.types.struct_def(*def) else {
+                    continue;
+                };
+                let names: Vec<String> = decl.fields.iter().map(|f| f.name.clone()).collect();
+                (
+                    names,
+                    args.iter()
+                        .enumerate()
+                        .map(|(index, arg)| (index, *arg))
+                        .collect(),
+                )
+            }
+            _ => continue,
+        };
+        for (param_index, arg) in args {
+            let Some(param_name) = params.get(param_index) else {
+                continue;
+            };
+            let Some(arg_expr) = ir.hir.exprs.get(arg.index()) else {
+                continue;
+            };
+            if let subl_ir::ExprKind::Var(name) = &arg_expr.kind {
+                if name == param_name {
+                    continue;
+                }
+            }
+            let position = doc.position_at(arg_expr.span.start as usize);
+            if !seen.insert((position.line, position.character, param_name.clone())) {
+                continue;
+            }
+            hints.push(lsp_types::InlayHint {
+                position,
+                label: lsp_types::InlayHintLabel::String(format!("{param_name}:")),
+                kind: Some(lsp_types::InlayHintKind::PARAMETER),
+                text_edits: None,
+                tooltip: None,
+                padding_left: None,
+                padding_right: Some(false),
+                data: None,
+            });
+        }
+    }
+
+    // `$n` / `$` contract-parameter mapping.
+    for token in &ir.syntax.tokens {
+        if token.span.file != file || !within(token.span) {
+            continue;
+        }
+        let index = match token.kind {
+            subl_ir::TokenKind::DollarIndex(index) => index as usize,
+            subl_ir::TokenKind::Dollar => 1,
+            _ => continue,
+        };
+        if index == 0 {
+            continue;
+        }
+        let Some(fun) = ir.hir.defs.iter().find_map(|def| match def {
+            subl_ir::Def::Fun(fun)
+                if fun.span.file == file
+                    && fun.span.start <= token.span.start
+                    && token.span.end <= fun.span.end =>
+            {
+                Some(fun)
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(param) = fun.params.get(index - 1) else {
+            continue;
+        };
+        let position = doc.position_at(token.span.end as usize);
+        if !seen.insert((position.line, position.character, param.name.clone())) {
+            continue;
+        }
+        hints.push(lsp_types::InlayHint {
+            position,
+            label: lsp_types::InlayHintLabel::String(format!(" → {}", param.name)),
+            kind: Some(lsp_types::InlayHintKind::PARAMETER),
+            text_edits: None,
+            tooltip: None,
+            padding_left: None,
+            padding_right: Some(false),
+            data: None,
+        });
+    }
+
     hints.sort_by_key(|hint| (hint.position.line, hint.position.character));
     hints
 }
@@ -1968,5 +2374,121 @@ pub fn lsp_symbol_kind(kind: SymbolKind) -> LspSymbolKind {
         SymbolKind::Trait => LspSymbolKind::INTERFACE,
         SymbolKind::Axiom | SymbolKind::Theorem => LspSymbolKind::CONSTANT,
         _ => LspSymbolKind::VARIABLE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn make_project(files: usize) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join(".settings"), "// test project\n").expect("settings");
+        for index in 0..files {
+            let source = format!(
+                "fun f{index}(x: Nat, y: Nat): Nat = x + y\n\nfun g{index}(): Nat = f{index}({index}, {index})\n"
+            );
+            std::fs::write(dir.path().join(format!("m{index}.subl")), source)
+                .expect("write source");
+        }
+        dir
+    }
+
+    #[test]
+    fn parse_cache_reuses_unchanged_files_and_skips_noop_compiles() {
+        let dir = make_project(12);
+        let unit = UnitKey::Project {
+            root: normalize_path(dir.path()),
+        };
+        let mut docs = DocumentStore::default();
+        let mut host = AnalysisHost::new();
+
+        let start = Instant::now();
+        let cold = host.ensure(&unit, &docs);
+        let cold_micros = start.elapsed().as_micros();
+        assert!(cold.error.is_none(), "cold error: {:?}", cold.error);
+        assert_eq!(host.stats().parses, 12);
+        assert_eq!(host.stats().parse_hits, 0);
+        assert_eq!(host.stats().lowerings, 1);
+
+        // Unchanged unit: no compile at all.
+        let _ = host.ensure(&unit, &docs);
+        assert_eq!(host.stats().lowerings, 1);
+
+        // Simulate an incremental edit of one file via an overlay.
+        let edited_path = dir.path().join("m3.subl");
+        let uri = crate::uri::path_to_uri(&edited_path).expect("uri");
+        docs.open(
+            uri.clone(),
+            "subl".to_string(),
+            1,
+            "fun f3(x: Nat, y: Nat): Nat = x + y + 1\n\nfun g3(): Nat = f3(3, 3)\n".to_string(),
+        );
+        host.invalidate_path(&edited_path);
+        let start = Instant::now();
+        let warm = host.ensure(&unit, &docs);
+        let warm_micros = start.elapsed().as_micros();
+        assert!(warm.error.is_none(), "warm error: {:?}", warm.error);
+        assert_eq!(host.stats().parses, 13, "only the edited file reparsed");
+        assert_eq!(host.stats().parse_hits, 11, "other files reused");
+        assert_eq!(host.stats().lowerings, 2);
+
+        // A no-op edit (same text, new version) reuses the previous IR.
+        docs.open(
+            uri,
+            "subl".to_string(),
+            2,
+            "fun f3(x: Nat, y: Nat): Nat = x + y + 1\n\nfun g3(): Nat = f3(3, 3)\n".to_string(),
+        );
+        host.invalidate_document(&edited_path);
+        let start = Instant::now();
+        let reused = host.ensure(&unit, &docs);
+        let noop_micros = start.elapsed().as_micros();
+        assert!(reused.error.is_none());
+        assert_eq!(host.stats().lowerings, 2, "no-op edit skips lowering");
+        assert!(host.stats().signature_reuses >= 1);
+
+        eprintln!(
+            "incremental latency: cold={cold_micros}us one-file-edit={warm_micros}us noop={noop_micros}us {}",
+            host.stats().report()
+        );
+        assert!(warm_micros < cold_micros, "warm compile should be faster");
+        assert!(noop_micros < warm_micros, "no-op compile should be fastest");
+    }
+
+    #[test]
+    fn cached_ir_matches_full_recompile_after_edit() {
+        let dir = make_project(3);
+        let unit = UnitKey::Project {
+            root: normalize_path(dir.path()),
+        };
+        let mut docs = DocumentStore::default();
+        let mut host = AnalysisHost::new();
+        let first = host.ensure(&unit, &docs);
+        assert!(first.ir.is_some());
+
+        let path = dir.path().join("m1.subl");
+        let uri = crate::uri::path_to_uri(&path).expect("uri");
+        docs.open(
+            uri,
+            "subl".to_string(),
+            1,
+            "fun f1(x: Nat): Nat = x + 42\n".to_string(),
+        );
+        host.invalidate_path(&path);
+        let second = host.ensure(&unit, &docs);
+        let second = second.ir.expect("cached ir");
+        std::fs::write(&path, "fun f1(x: Nat): Nat = x + 42\n").expect("write edit");
+        let direct = subl_frontend::compile_project(dir.path()).expect("direct compile");
+        assert_eq!(second.hir, direct.hir);
+        assert_eq!(second.types, direct.types);
+        assert_eq!(second.syntax, direct.syntax);
+        assert_eq!(second.symbols, direct.symbols);
+        assert_eq!(second.diags, direct.diags);
+        assert_eq!(second.modules, direct.modules);
+        assert_eq!(second.proofs, direct.proofs);
+        assert_eq!(second.scopes, direct.scopes);
+        assert_eq!(second.resolutions, direct.resolutions);
     }
 }

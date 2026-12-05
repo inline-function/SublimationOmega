@@ -17,7 +17,17 @@ use crate::analysis::{
     source_file, symbol_at, symbol_at_position, SymbolInfo,
 };
 use crate::documents::TextDocument;
+use crate::locals::{self, LocalModel};
 use crate::uri::path_to_uri;
+
+fn local_model(doc: &TextDocument) -> LocalModel {
+    locals::build(
+        doc.path
+            .as_deref()
+            .unwrap_or_else(|| std::path::Path::new("untitled.subl")),
+        &doc.text,
+    )
+}
 
 pub fn hover(ir: &IrFile, unit: &UnitKey, doc: &TextDocument, position: Position) -> Option<Hover> {
     let offset = doc.offset_at(position);
@@ -33,6 +43,22 @@ pub fn hover(ir: &IrFile, unit: &UnitKey, doc: &TextDocument, position: Position
     });
     let token_range =
         token.map(|token| doc.range_of(token.span.start as usize, token.span.end as usize));
+
+    let model = local_model(doc);
+    if let Ok(Some(target)) = model.target_at(offset) {
+        let detail = model
+            .bindings
+            .get(target.binding)
+            .map(|binding| binding.detail.clone())
+            .unwrap_or_else(|| target.name.clone());
+        return Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: format!("```subl\n{}\n```", detail),
+            }),
+            range: Some(doc.range_of(target.decl.start as usize, target.decl.end as usize)),
+        });
+    }
 
     if let Some(symbol) = symbol_at(ir, unit, doc, offset) {
         let span = decl_name_span(ir, &symbol);
@@ -87,6 +113,19 @@ pub fn definition(
     doc: &TextDocument,
     position: Position,
 ) -> Option<GotoDefinitionResponse> {
+    let offset = doc.offset_at(position);
+    let model = local_model(doc);
+    match model.target_at(offset) {
+        Ok(Some(target)) => {
+            let range = doc.range_of(target.decl.start as usize, target.decl.end as usize);
+            return Some(GotoDefinitionResponse::Scalar(lsp_types::Location {
+                uri: doc.uri.clone(),
+                range,
+            }));
+        }
+        Ok(None) => {}
+        Err(_) => return None,
+    }
     let symbol = symbol_at_position(ir, unit, doc, position)?;
     declaration_location(ir, unit, &symbol).map(GotoDefinitionResponse::Scalar)
 }
@@ -98,12 +137,36 @@ pub fn references(
     position: Position,
     include_declaration: bool,
 ) -> Vec<lsp_types::Location> {
+    let offset = doc.offset_at(position);
+    let model = local_model(doc);
+    match model.target_at(offset) {
+        Ok(Some(target)) => {
+            let mut locations = Vec::new();
+            for span in &target.spans {
+                if !include_declaration && *span == target.decl {
+                    continue;
+                }
+                locations.push(lsp_types::Location {
+                    uri: doc.uri.clone(),
+                    range: doc.range_of(span.start as usize, span.end as usize),
+                });
+            }
+            return locations;
+        }
+        Ok(None) => {}
+        Err(_) => return Vec::new(),
+    }
+
     let Some(symbol) = symbol_at_position(ir, unit, doc, position) else {
         return Vec::new();
     };
     let declaration = decl_name_span(ir, &symbol);
+    let local_spans = local_span_set(&model);
     let mut locations = Vec::new();
     for span in occurrences(ir, &symbol.simple, include_declaration, Some(declaration)) {
+        if local_spans.contains(&(span.file.0, span.start, span.end)) {
+            continue;
+        }
         let Some(uri) = crate::analysis::source_uri(ir, unit, span.file) else {
             continue;
         };
@@ -115,8 +178,127 @@ pub fn references(
     locations
 }
 
+fn local_span_set(model: &LocalModel) -> HashSet<(u32, u32, u32)> {
+    let mut spans = HashSet::new();
+    for binding in &model.bindings {
+        spans.insert((binding.decl.file.0, binding.decl.start, binding.decl.end));
+    }
+    for reference in &model.references {
+        spans.insert((
+            reference.span.file.0,
+            reference.span.start,
+            reference.span.end,
+        ));
+    }
+    spans
+}
+
 pub fn document_symbol(doc: &TextDocument) -> DocumentSymbolResponse {
     DocumentSymbolResponse::Nested(document_symbols(doc))
+}
+
+pub fn type_definition(
+    ir: &IrFile,
+    unit: &UnitKey,
+    doc: &TextDocument,
+    position: Position,
+) -> Option<GotoDefinitionResponse> {
+    let offset = doc.offset_at(position);
+    let model = local_model(doc);
+    let mut type_name: Option<String> = None;
+    if let Ok(Some(target)) = model.target_at(offset) {
+        if let Some(binding) = model.bindings.get(target.binding) {
+            if let Some((_, ty)) = binding.detail.split_once(':') {
+                type_name = Some(ty.trim().to_string());
+            }
+        }
+    }
+    let ty = if let Some(name) = type_name {
+        crate::typeinfo::resolve_type_name(ir, &name)
+    } else {
+        doc.path
+            .as_ref()
+            .and_then(|path| source_file(ir, unit, path))
+            .and_then(|file| crate::analysis::expr_type_at(ir, file, offset))
+            .map(|(ty, _)| ty)
+    }?;
+
+    let target_def = match ir.types.get(ty) {
+        subl_ir::Type::Named { def, .. } => Some(*def),
+        subl_ir::Type::Union(members) => {
+            members
+                .iter()
+                .find_map(|member| match ir.types.get(*member) {
+                    subl_ir::Type::Named { def, .. } => Some(*def),
+                    _ => None,
+                })
+        }
+        subl_ir::Type::Io(inner) => match ir.types.get(*inner) {
+            subl_ir::Type::Named { def, .. } => Some(*def),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    let symbol = build_symbols(ir)
+        .into_iter()
+        .find(|symbol| symbol.def == target_def)?;
+    declaration_location(ir, unit, &symbol).map(GotoDefinitionResponse::Scalar)
+}
+
+pub fn document_highlight(
+    ir: &IrFile,
+    unit: &UnitKey,
+    doc: &TextDocument,
+    position: Position,
+) -> Vec<lsp_types::DocumentHighlight> {
+    use lsp_types::{DocumentHighlight, DocumentHighlightKind};
+    let offset = doc.offset_at(position);
+    let mut highlights = Vec::new();
+    let model = local_model(doc);
+    match model.target_at(offset) {
+        Ok(Some(target)) => {
+            for span in &target.spans {
+                let kind = if *span == target.decl {
+                    DocumentHighlightKind::WRITE
+                } else {
+                    DocumentHighlightKind::READ
+                };
+                highlights.push(DocumentHighlight {
+                    range: doc.range_of(span.start as usize, span.end as usize),
+                    kind: Some(kind),
+                });
+            }
+            return highlights;
+        }
+        Ok(None) => {}
+        Err(_) => return highlights,
+    }
+
+    let Some(symbol) = symbol_at_position(ir, unit, doc, position) else {
+        return highlights;
+    };
+    let Some(path) = doc.path.as_ref() else {
+        return highlights;
+    };
+    let Some(file) = source_file(ir, unit, path) else {
+        return highlights;
+    };
+    let declaration = decl_name_span(ir, &symbol);
+    for span in occurrences(ir, &symbol.simple, true, Some(declaration)) {
+        if span.file != file {
+            continue;
+        }
+        let kind = if span == decl_name_span(ir, &symbol) {
+            DocumentHighlightKind::WRITE
+        } else {
+            DocumentHighlightKind::READ
+        };
+        highlights.push(DocumentHighlight {
+            range: doc.range_of(span.start as usize, span.end as usize),
+            kind: Some(kind),
+        });
+    }
+    highlights
 }
 
 pub fn workspace_symbols(ir: &IrFile, unit: &UnitKey, query: &str) -> Vec<SymbolInformation> {
@@ -158,10 +340,122 @@ pub fn completion(
     position: Position,
 ) -> CompletionResponse {
     let offset = doc.offset_at(position);
-    let (prefix, _) = completion_prefix(&doc.text, offset);
+    let (prefix, prefix_start) = completion_prefix(&doc.text, offset);
     let lowered = prefix.to_lowercase();
     let mut items = Vec::new();
     let mut seen = HashSet::new();
+    let path = doc
+        .path
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("untitled.subl"));
+
+    let before = doc.text[..prefix_start].trim_end();
+    let dot_mode = before.ends_with('.') && !before.ends_with("..");
+    let module_mode = before.ends_with("::");
+    let file = doc
+        .path
+        .as_ref()
+        .and_then(|path| source_file(ir, _unit, path));
+
+    if module_mode {
+        let module = module_path_before(before);
+        if let Some(file) = file {
+            let _ = file;
+        }
+        for info in ir.symbols.defs.iter() {
+            let Some(rest) = info.name.strip_prefix(&format!("{module}.")) else {
+                continue;
+            };
+            if rest.contains('.') || rest.is_empty() {
+                continue;
+            }
+            if !lowered.is_empty() && !rest.to_lowercase().starts_with(&lowered) {
+                continue;
+            }
+            if !seen.insert(rest.to_string()) {
+                continue;
+            }
+            items.push(CompletionItem {
+                label: rest.to_string(),
+                kind: Some(completion_kind(info.kind)),
+                detail: Some(info.name.clone()),
+                insert_text: Some(rest.to_string()),
+                sort_text: Some(format!("0{rest}")),
+                ..CompletionItem::default()
+            });
+        }
+        items.truncate(1000);
+        return CompletionResponse::Array(items);
+    }
+
+    if dot_mode {
+        let dot = doc.text[..prefix_start].trim_end().len().saturating_sub(1);
+        let prev_end = {
+            let lexed = subl_frontend::lexer::lex(subl_ir::FileId(0), &doc.text);
+            lexed
+                .tokens
+                .iter()
+                .filter(|token| {
+                    !subl_ir::Syntax::is_trivia(token) && token.span.end as usize <= dot
+                })
+                .map(|token| token.span.end as usize)
+                .max()
+        };
+        if let (Some(file), Some(prev_end)) = (file, prev_end) {
+            if let Some((ty, _)) =
+                crate::analysis::expr_type_at(ir, file, prev_end.saturating_sub(1))
+            {
+                for field in crate::typeinfo::fields_of(ir, ty) {
+                    if !lowered.is_empty() && !field.name.to_lowercase().starts_with(&lowered) {
+                        continue;
+                    }
+                    if !seen.insert(field.name.clone()) {
+                        continue;
+                    }
+                    items.push(CompletionItem {
+                        label: field.name.clone(),
+                        kind: Some(CompletionItemKind::FIELD),
+                        detail: Some(field.detail),
+                        insert_text: Some(field.name.clone()),
+                        sort_text: Some(format!("0{}", field.name)),
+                        ..CompletionItem::default()
+                    });
+                }
+                for method in crate::typeinfo::methods_of(ir, ty) {
+                    if !lowered.is_empty() && !method.name.to_lowercase().starts_with(&lowered) {
+                        continue;
+                    }
+                    if !seen.insert(method.name.clone()) {
+                        continue;
+                    }
+                    items.push(CompletionItem {
+                        label: method.name.clone(),
+                        kind: Some(CompletionItemKind::METHOD),
+                        detail: Some(method.detail),
+                        insert_text: Some(method.name.clone()),
+                        sort_text: Some(format!(
+                            "{}{}",
+                            if method.trait_member { "1" } else { "0" },
+                            method.name
+                        )),
+                        ..CompletionItem::default()
+                    });
+                }
+            }
+        }
+        items.truncate(1000);
+        return CompletionResponse::Array(items);
+    }
+
+    let expected = crate::typeinfo::expected_type(ir, &path, &doc.text, offset);
+    let allowed_constructors: Vec<String> = expected
+        .map(|ty| {
+            crate::typeinfo::constructors_of(ir, ty)
+                .into_iter()
+                .map(|constructor| constructor.name)
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut symbols = build_symbols(ir);
     symbols.sort_by(|left, right| left.simple.cmp(&right.simple));
@@ -169,36 +463,80 @@ pub fn completion(
         if !lowered.is_empty() && !symbol.simple.to_lowercase().starts_with(&lowered) {
             continue;
         }
+        if expected.is_some()
+            && !allowed_constructors.is_empty()
+            && matches!(symbol.kind, SymbolKind::Struct | SymbolKind::Union)
+            && !allowed_constructors
+                .iter()
+                .any(|name| name == &symbol.simple)
+        {
+            continue;
+        }
         if !seen.insert(symbol.simple.clone()) {
             continue;
         }
+        let expected_match = expected
+            .and_then(|ty| {
+                let kind = ir.symbols.defs.get(symbol.def.index())?.kind;
+                (kind == SymbolKind::Fun)
+                    .then(|| crate::analysis::fun_def(ir, symbol.def))
+                    .flatten()
+                    .map(|fun| fun.ret == ty)
+                    .or_else(|| (ir.types.type_of_def(symbol.def) == Some(ty)).then_some(true))
+            })
+            .unwrap_or(false);
         items.push(CompletionItem {
             label: symbol.simple.clone(),
             kind: Some(completion_kind(symbol.kind)),
             detail: Some(symbol.detail.clone()),
             insert_text: Some(symbol.simple.clone()),
-            sort_text: Some(format!("0{}", symbol.simple)),
+            sort_text: Some(format!(
+                "{}{}",
+                if expected_match { "0" } else { "1" },
+                symbol.simple
+            )),
             ..CompletionItem::default()
         });
     }
 
-    let path = doc
-        .path
-        .as_deref()
-        .unwrap_or_else(|| std::path::Path::new("untitled.subl"));
-    for local in locals_in_text(path, &doc.text) {
-        if !lowered.is_empty() && !local.name.to_lowercase().starts_with(&lowered) {
+    if let Some(ty) = expected {
+        for constructor in crate::typeinfo::constructors_of(ir, ty) {
+            if !lowered.is_empty() && !constructor.name.to_lowercase().starts_with(&lowered) {
+                continue;
+            }
+            if !seen.insert(constructor.name.clone()) {
+                continue;
+            }
+            items.push(CompletionItem {
+                label: constructor.name.clone(),
+                kind: Some(CompletionItemKind::STRUCT),
+                detail: Some(constructor.detail),
+                insert_text: Some(constructor.name.clone()),
+                sort_text: Some(format!("0{}", constructor.name)),
+                ..CompletionItem::default()
+            });
+        }
+    }
+
+    let model = local_model(doc);
+    for binding in model.bindings_in_scope(offset as u32) {
+        if !lowered.is_empty() && !binding.name.to_lowercase().starts_with(&lowered) {
             continue;
         }
-        if !seen.insert(local.name.clone()) {
+        if !seen.insert(binding.name.clone()) {
             continue;
         }
         items.push(CompletionItem {
-            label: local.name.clone(),
-            kind: Some(CompletionItemKind::VARIABLE),
-            detail: Some(local.detail),
-            sort_text: Some(format!("1{}", local.name)),
-            insert_text: Some(local.name),
+            label: binding.name.clone(),
+            kind: Some(match binding.kind {
+                crate::locals::LocalKind::Param | crate::locals::LocalKind::LambdaParam => {
+                    CompletionItemKind::VARIABLE
+                }
+                _ => CompletionItemKind::VARIABLE,
+            }),
+            detail: Some(binding.detail.clone()),
+            sort_text: Some(format!("0{}", binding.name)),
+            insert_text: Some(binding.name.clone()),
             ..CompletionItem::default()
         });
     }
@@ -220,7 +558,7 @@ pub fn completion(
             kind: Some(CompletionItemKind::KEYWORD),
             detail: Some("keyword".to_string()),
             insert_text: Some((*keyword).to_string()),
-            sort_text: Some(format!("2{keyword}")),
+            sort_text: Some(format!("3{keyword}")),
             ..CompletionItem::default()
         });
     }
@@ -229,7 +567,25 @@ pub fn completion(
     CompletionResponse::Array(items)
 }
 
-fn completion_prefix(text: &str, offset: usize) -> (String, String) {
+fn module_path_before(text: &str) -> String {
+    let mut end = text.len();
+    // drop the trailing `::`
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let trimmed = text[..end].trim_end();
+    let trimmed = trimmed.strip_suffix("::").unwrap_or(trimmed);
+    let start = trimmed
+        .char_indices()
+        .rev()
+        .take_while(|(_, ch)| ch.is_alphanumeric() || *ch == '_' || *ch == ':' || *ch == '.')
+        .map(|(index, _)| index)
+        .last()
+        .unwrap_or(trimmed.len());
+    trimmed[start..].trim_matches(':').to_string()
+}
+
+fn completion_prefix(text: &str, offset: usize) -> (String, usize) {
     let mut offset = offset.min(text.len());
     while offset > 0 && !text.is_char_boundary(offset) {
         offset -= 1;
@@ -242,10 +598,7 @@ fn completion_prefix(text: &str, offset: usize) -> (String, String) {
         .map(|(index, _)| index)
         .last()
         .unwrap_or(offset);
-    (
-        text[start..offset].to_string(),
-        text[start..offset].to_string(),
-    )
+    (text[start..offset].to_string(), start)
 }
 
 fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -269,14 +622,22 @@ pub fn signature_help(
     let offset = doc.offset_at(position);
     let lexed = subl_frontend::lexer::lex(subl_ir::FileId(0), &doc.text);
     let (callee, commas) = enclosing_call(&lexed.tokens, offset)?;
-    let symbol = build_symbols(ir)
-        .into_iter()
+    let symbols = build_symbols(ir);
+    let symbol = symbols
+        .iter()
         .filter(|symbol| symbol.simple == callee)
         .min_by_key(|symbol| match symbol.kind {
             SymbolKind::Fun => 0,
-            _ => 1,
-        })?;
-    let (label, parameters) = signature_info(ir, &symbol)?;
+            SymbolKind::Struct => 1,
+            _ => 2,
+        });
+    let (label, parameters) = match symbol {
+        Some(symbol) => match signature_info(ir, symbol) {
+            Some((label, parameters)) => (label, parameters),
+            None => constructor_signature(ir, symbol)?,
+        },
+        None => return None,
+    };
     let parameter_infos: Vec<ParameterInformation> = parameters
         .iter()
         .map(|parameter| ParameterInformation {
@@ -306,12 +667,44 @@ pub fn signature_help(
     })
 }
 
+fn constructor_signature(ir: &IrFile, symbol: &SymbolInfo) -> Option<(String, Vec<String>)> {
+    if symbol.kind != SymbolKind::Struct {
+        return None;
+    }
+    let decl = ir.types.struct_def(symbol.def)?;
+    let parameters = decl
+        .fields
+        .iter()
+        .map(|field| {
+            format!(
+                "{}: {}",
+                field.name,
+                format_type(ir, field.ty, &decl.type_params)
+            )
+        })
+        .collect::<Vec<_>>();
+    let label = format!("struct {}({})", decl.name, parameters.join(", "));
+    Some((label, parameters))
+}
+
 pub fn prepare_rename(
     ir: &IrFile,
     unit: &UnitKey,
     doc: &TextDocument,
     position: Position,
 ) -> Option<PrepareRenameResponse> {
+    let offset = doc.offset_at(position);
+    let model = local_model(doc);
+    match model.target_at(offset) {
+        Ok(Some(target)) => {
+            return Some(PrepareRenameResponse::RangeWithPlaceholder {
+                range: doc.range_of(target.decl.start as usize, target.decl.end as usize),
+                placeholder: target.name,
+            });
+        }
+        Ok(None) => {}
+        Err(_) => return None,
+    }
     let symbol = symbol_at_position(ir, unit, doc, position)?;
     let span = decl_name_span(ir, &symbol);
     Some(PrepareRenameResponse::RangeWithPlaceholder {
@@ -330,11 +723,54 @@ pub fn rename(
     if !is_valid_identifier(new_name) {
         return Err(format!("`{new_name}` 不是合法的标识符"));
     }
+    let offset = doc.offset_at(position);
+    let model = local_model(doc);
+    match model.target_at(offset) {
+        Ok(Some(target)) => {
+            if target.name == new_name {
+                return Ok(WorkspaceEdit {
+                    changes: Some(HashMap::new()),
+                    document_changes: None,
+                    change_annotations: None,
+                });
+            }
+            if let Some(conflict) = model.rename_conflict(target.binding, new_name) {
+                return Err(conflict);
+            }
+            let edits = target
+                .spans
+                .iter()
+                .map(|span| {
+                    TextEdit::new(
+                        doc.range_of(span.start as usize, span.end as usize),
+                        new_name.to_string(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if edits.is_empty() {
+                return Err("没有找到局部引用".to_string());
+            }
+            let mut changes = HashMap::new();
+            changes.insert(doc.uri.clone(), edits);
+            return Ok(WorkspaceEdit {
+                changes: Some(changes),
+                document_changes: None,
+                change_annotations: None,
+            });
+        }
+        Ok(None) => {}
+        Err(message) => return Err(message),
+    }
+
     let symbol = symbol_at_position(ir, unit, doc, position)
         .ok_or_else(|| "光标处没有可重命名的符号".to_string())?;
     let declaration = decl_name_span(ir, &symbol);
+    let local_spans = local_span_set(&model);
     let mut changes: HashMap<lsp_types::Url, Vec<TextEdit>> = HashMap::new();
     for span in occurrences(ir, &symbol.simple, true, Some(declaration)) {
+        if local_spans.contains(&(span.file.0, span.start, span.end)) {
+            continue;
+        }
         let Some(uri) = crate::analysis::source_uri(ir, unit, span.file) else {
             continue;
         };

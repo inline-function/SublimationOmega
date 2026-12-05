@@ -7,8 +7,11 @@
 pub mod analysis;
 pub mod documents;
 pub mod handlers;
+pub mod incremental;
+pub mod locals;
 pub mod server;
 pub mod transport;
+pub mod typeinfo;
 pub mod uri;
 
 pub use server::Server;

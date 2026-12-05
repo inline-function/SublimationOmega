@@ -1,27 +1,36 @@
 //! Server state, capability advertisement and JSON-RPC dispatch.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lsp_types::{
-    CodeActionOptions, CodeActionParams, CodeActionProviderCapability, CompletionOptions,
-    CompletionParams, DidChangeConfigurationParams, DidChangeTextDocumentParams,
-    DidChangeWatchedFilesParams, DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentFormattingParams, DocumentSymbolParams, FoldingRangeParams,
-    GotoDefinitionParams, HoverParams, InitializeParams, InitializeResult, InlayHintOptions,
-    InlayHintParams, InlayHintServerCapabilities, OneOf, PositionEncodingKind,
-    PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams, RenameOptions, RenameParams,
-    SelectionRangeParams, SelectionRangeProviderCapability, SemanticTokensFullOptions,
-    SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
+    CallHierarchyIncomingCallsParams, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
+    CallHierarchyServerCapability, CodeActionOptions, CodeActionParams,
+    CodeActionProviderCapability, CodeLensOptions, CodeLensParams, CompletionOptions,
+    CompletionParams, DiagnosticOptions, DiagnosticServerCapabilities,
+    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+    DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentDiagnosticParams, DocumentDiagnosticReport, DocumentDiagnosticReportKind,
+    DocumentDiagnosticReportResult, DocumentFormattingParams, DocumentHighlightParams,
+    DocumentRangeFormattingParams, DocumentSymbolParams, FoldingRangeParams,
+    FullDocumentDiagnosticReport, GotoDefinitionParams, HoverParams, InitializeParams,
+    InitializeResult, InlayHintOptions, InlayHintParams, InlayHintServerCapabilities, OneOf,
+    PositionEncodingKind, PrepareRenameResponse, PublishDiagnosticsParams, ReferenceParams,
+    RelatedFullDocumentDiagnosticReport, RelatedUnchangedDocumentDiagnosticReport, RenameOptions,
+    RenameParams, SelectionRangeParams, SelectionRangeProviderCapability,
+    SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions, SemanticTokensParams,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SignatureHelpOptions,
     SignatureHelpParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, Url, WorkspaceFoldersServerCapabilities,
-    WorkspaceServerCapabilities, WorkspaceSymbolParams,
+    TextDocumentSyncSaveOptions, TypeDefinitionProviderCapability,
+    UnchangedDocumentDiagnosticReport, Url, WorkspaceDiagnosticParams, WorkspaceDiagnosticReport,
+    WorkspaceDiagnosticReportResult, WorkspaceDocumentDiagnosticReport,
+    WorkspaceFoldersServerCapabilities, WorkspaceFullDocumentDiagnosticReport,
+    WorkspaceServerCapabilities, WorkspaceSymbolParams, WorkspaceUnchangedDocumentDiagnosticReport,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{json, Value};
 use subl_ir::IrFile;
 
 use crate::analysis::{
@@ -47,6 +56,7 @@ pub struct Server<R: BufRead, W: Write> {
     published: BTreeSet<String>,
     config: Value,
     exit_code: i32,
+    next_request_id: i64,
 }
 
 impl<R: BufRead, W: Write> Server<R, W> {
@@ -63,6 +73,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
             published: BTreeSet::new(),
             config: Value::Null,
             exit_code: 0,
+            next_request_id: 0,
         }
     }
 
@@ -117,6 +128,29 @@ impl<R: BufRead, W: Write> Server<R, W> {
         self.send(Message::response_err(id, error))
     }
 
+    fn send_client_request(&mut self, method: &str, params: Value) -> io::Result<()> {
+        self.next_request_id += 1;
+        let id = json!(format!("subl-{}", self.next_request_id));
+        self.send(Message::request(id, method, Some(params)))
+    }
+
+    fn format_on_save(&self) -> bool {
+        self.config
+            .get("formatOnSave")
+            .and_then(Value::as_bool)
+            .or_else(|| {
+                self.config
+                    .pointer("/subl/formatOnSave")
+                    .and_then(Value::as_bool)
+            })
+            .or_else(|| {
+                self.config
+                    .pointer("/sublimation/formatOnSave")
+                    .and_then(Value::as_bool)
+            })
+            .unwrap_or(false)
+    }
+
     fn handle_request(&mut self, id: Value, method: &str, params: Option<Value>) -> io::Result<()> {
         if !self.initialized && method != "initialize" {
             return self.send_error(
@@ -165,6 +199,29 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let ir = self.ir_for(&unit)?;
                 let doc = self.document(&uri)?;
                 to_value(handlers::definition(ir.as_ref(), &unit, doc, position))
+            }
+            "textDocument/typeDefinition" => {
+                let params: GotoDefinitionParams = parse_params(params)?;
+                let uri = params.text_document_position_params.text_document.uri;
+                let position = params.text_document_position_params.position;
+                let unit = self.unit_for_uri(&uri)?;
+                let ir = self.ir_for(&unit)?;
+                let doc = self.document(&uri)?;
+                to_value(handlers::type_definition(ir.as_ref(), &unit, doc, position))
+            }
+            "textDocument/documentHighlight" => {
+                let params: DocumentHighlightParams = parse_params(params)?;
+                let uri = params.text_document_position_params.text_document.uri;
+                let position = params.text_document_position_params.position;
+                let unit = self.unit_for_uri(&uri)?;
+                let ir = self.ir_for(&unit)?;
+                let doc = self.document(&uri)?;
+                to_value(handlers::document_highlight(
+                    ir.as_ref(),
+                    &unit,
+                    doc,
+                    position,
+                ))
             }
             "textDocument/references" => {
                 let params: ReferenceParams = parse_params(params)?;
@@ -252,6 +309,52 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let doc = self.document(&uri)?;
                 to_value(handlers::formatting(doc))
             }
+            "textDocument/rangeFormatting" => {
+                let params: DocumentRangeFormattingParams = parse_params(params)?;
+                let uri = params.text_document.uri;
+                let range = params.range;
+                let doc = self.document(&uri)?;
+                to_value(handlers::range_formatting(doc, range))
+            }
+            "textDocument/codeLens" => {
+                let params: CodeLensParams = parse_params(params)?;
+                let uri = params.text_document.uri;
+                let unit = self.unit_for_uri(&uri)?;
+                let ir = self.ir_for(&unit)?;
+                let doc = self.document(&uri)?;
+                let compile_micros = self.analysis.stats().last_compile_micros;
+                to_value(handlers::code_lenses(
+                    ir.as_ref(),
+                    &unit,
+                    doc,
+                    compile_micros,
+                ))
+            }
+            "textDocument/prepareCallHierarchy" => {
+                let params: CallHierarchyPrepareParams = parse_params(params)?;
+                let uri = params.text_document_position_params.text_document.uri;
+                let position = params.text_document_position_params.position;
+                let unit = self.unit_for_uri(&uri)?;
+                let ir = self.ir_for(&unit)?;
+                let doc = self.document(&uri)?;
+                to_value(handlers::call_prepare(ir.as_ref(), &unit, doc, position))
+            }
+            "callHierarchy/incomingCalls" => {
+                let params: CallHierarchyIncomingCallsParams = parse_params(params)?;
+                let path = uri_to_path(&params.item.uri)
+                    .ok_or_else(|| RpcError::new(INVALID_PARAMS, "call item has no file path"))?;
+                let unit = crate::analysis::unit_for_path(&path, &self.workspace_roots);
+                let ir = self.ir_for(&unit)?;
+                to_value(handlers::call_incoming(ir.as_ref(), &unit, &params.item))
+            }
+            "callHierarchy/outgoingCalls" => {
+                let params: CallHierarchyOutgoingCallsParams = parse_params(params)?;
+                let path = uri_to_path(&params.item.uri)
+                    .ok_or_else(|| RpcError::new(INVALID_PARAMS, "call item has no file path"))?;
+                let unit = crate::analysis::unit_for_path(&path, &self.workspace_roots);
+                let ir = self.ir_for(&unit)?;
+                to_value(handlers::call_outgoing(ir.as_ref(), &unit, &params.item))
+            }
             "textDocument/semanticTokens/full" => {
                 let params: SemanticTokensParams = parse_params(params)?;
                 let uri = params.text_document.uri;
@@ -290,6 +393,15 @@ impl<R: BufRead, W: Write> Server<R, W> {
                     doc,
                     &positions,
                 ))
+            }
+            "textDocument/diagnostic" => {
+                let params: DocumentDiagnosticParams = parse_params(params)?;
+                let uri = params.text_document.uri;
+                to_value(self.document_diagnostic(uri, params.previous_result_id)?)
+            }
+            "workspace/diagnostic" => {
+                let params: WorkspaceDiagnosticParams = parse_params(params)?;
+                to_value(self.workspace_diagnostic(&params)?)
             }
             "workspace/executeCommand" => Ok(Value::Null),
             _ => Err(RpcError::new(
@@ -355,7 +467,24 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 self.exit_code = if self.shutdown_requested { 0 } else { 1 };
                 return Ok(false);
             }
-            "initialized" => {}
+            "initialized" => {
+                // Ask the client to watch settings and mount metadata plus source
+                // files so project topology changes invalidate correctly.
+                let params = json!({
+                    "registrations": [{
+                        "id": "subl-watch",
+                        "method": "workspace/didChangeWatchedFiles",
+                        "registerOptions": {
+                            "watchers": [
+                                { "globPattern": "**/.settings" },
+                                { "globPattern": "**/*.subl" },
+                                { "globPattern": "**/*.subs" }
+                            ]
+                        }
+                    }]
+                });
+                self.send_client_request("client/registerCapability", params)?;
+            }
             "$/cancelRequest" => {
                 if let Some(Value::Object(map)) = params {
                     if let Some(id) = map.get("id") {
@@ -368,7 +497,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
                     let item = params.text_document;
                     self.docs
                         .open(item.uri.clone(), item.language_id, item.version, item.text);
-                    self.invalidate_uri(&item.uri);
+                    self.invalidate_document_uri(&item.uri);
                     self.publish_uri(&item.uri)?;
                 }
             }
@@ -380,7 +509,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
                     if let Some(doc) = self.docs.get_mut(&uri) {
                         doc.apply_changes(version, &changes);
                     }
-                    self.invalidate_uri(&uri);
+                    self.invalidate_document_uri(&uri);
                     self.publish_uri(&uri)?;
                 }
             }
@@ -404,8 +533,27 @@ impl<R: BufRead, W: Write> Server<R, W> {
                             doc.index = crate::documents::LineIndex::new(&doc.text);
                         }
                     }
-                    self.invalidate_uri(&uri);
+                    self.invalidate_document_uri(&uri);
                     self.publish_uri(&uri)?;
+                    if self.format_on_save() {
+                        let edits = self
+                            .docs
+                            .get(&uri)
+                            .and_then(handlers::formatting)
+                            .unwrap_or_default();
+                        if !edits.is_empty() {
+                            let mut changes = serde_json::Map::new();
+                            changes.insert(
+                                uri.to_string(),
+                                serde_json::to_value(edits).unwrap_or(Value::Null),
+                            );
+                            let params = json!({
+                                "label": "subl: format on save",
+                                "edit": { "changes": Value::Object(changes) }
+                            });
+                            self.send_client_request("workspace/applyEdit", params)?;
+                        }
+                    }
                 }
             }
             "workspace/didChangeConfiguration" => {
@@ -431,9 +579,26 @@ impl<R: BufRead, W: Write> Server<R, W> {
             }
             "workspace/didChangeWatchedFiles" => {
                 if let Ok(params) = parse_params::<DidChangeWatchedFilesParams>(params) {
+                    let mut settings_changed = false;
                     for change in params.changes {
                         if let Some(path) = uri_to_path(&change.uri) {
+                            if path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .map(|name| name == ".settings")
+                                .unwrap_or(false)
+                            {
+                                settings_changed = true;
+                            }
                             self.analysis.invalidate_path(&path);
+                        }
+                    }
+                    if settings_changed {
+                        self.analysis.invalidate_all();
+                        let uris: Vec<Url> = self.docs.iter().map(|doc| doc.uri.clone()).collect();
+                        for uri in uris {
+                            self.invalidate_uri(&uri);
+                            self.publish_uri(&uri)?;
                         }
                     }
                 }
@@ -475,6 +640,12 @@ impl<R: BufRead, W: Write> Server<R, W> {
     fn invalidate_uri(&mut self, uri: &Url) {
         if let Some(path) = uri_to_path(uri) {
             self.analysis.invalidate_path(&path);
+        }
+    }
+
+    fn invalidate_document_uri(&mut self, uri: &Url) {
+        if let Some(path) = uri_to_path(uri) {
+            self.analysis.invalidate_document(&path);
         }
     }
 
@@ -534,6 +705,135 @@ impl<R: BufRead, W: Write> Server<R, W> {
         self.send(Message::notification(
             "textDocument/publishDiagnostics",
             serde_json::to_value(params).ok(),
+        ))
+    }
+
+    fn document_diagnostic(
+        &mut self,
+        uri: Url,
+        previous_result_id: Option<String>,
+    ) -> Result<DocumentDiagnosticReportResult, RpcError> {
+        let unit = self.unit_for_uri(&uri)?;
+        let version = self.document(&uri)?.version;
+        let (diagnostics, ir) = match self.ir_for(&unit) {
+            Ok(ir) => {
+                let doc = self.document(&uri)?;
+                (diagnostics_for_document(ir.as_ref(), &unit, doc), Some(ir))
+            }
+            Err(error) => (vec![compile_error_diagnostic(&error.message)], None),
+        };
+        let result_id = diagnostic_result_id(version, &diagnostics);
+        if previous_result_id.as_deref() == Some(result_id.as_str()) {
+            return Ok(DocumentDiagnosticReportResult::Report(
+                DocumentDiagnosticReport::Unchanged(RelatedUnchangedDocumentDiagnosticReport {
+                    related_documents: None,
+                    unchanged_document_diagnostic_report: UnchangedDocumentDiagnosticReport {
+                        result_id,
+                    },
+                }),
+            ));
+        }
+
+        let mut related: HashMap<Url, DocumentDiagnosticReportKind> = HashMap::new();
+        if let Some(ir) = &ir {
+            let others: Vec<(Url, i32)> = self
+                .docs
+                .iter()
+                .filter(|doc| {
+                    doc.uri != uri
+                        && doc
+                            .path
+                            .as_ref()
+                            .map(|path| unit.contains(path))
+                            .unwrap_or(false)
+                })
+                .map(|doc| (doc.uri.clone(), doc.version))
+                .collect();
+            for (other_uri, other_version) in others {
+                let Some(other_doc) = self.docs.get(&other_uri) else {
+                    continue;
+                };
+                let items = diagnostics_for_document(ir.as_ref(), &unit, other_doc);
+                let id = diagnostic_result_id(other_version, &items);
+                related.insert(
+                    other_uri,
+                    DocumentDiagnosticReportKind::Full(FullDocumentDiagnosticReport {
+                        result_id: Some(id),
+                        items,
+                    }),
+                );
+            }
+        }
+
+        Ok(DocumentDiagnosticReportResult::Report(
+            DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
+                related_documents: if related.is_empty() {
+                    None
+                } else {
+                    Some(related)
+                },
+                full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                    result_id: Some(result_id),
+                    items: diagnostics,
+                },
+            }),
+        ))
+    }
+
+    fn workspace_diagnostic(
+        &mut self,
+        params: &WorkspaceDiagnosticParams,
+    ) -> Result<WorkspaceDiagnosticReportResult, RpcError> {
+        let previous: HashMap<&Url, &str> = params
+            .previous_result_ids
+            .iter()
+            .map(|entry| (&entry.uri, entry.value.as_str()))
+            .collect();
+        let documents: Vec<(Url, i32)> = self
+            .docs
+            .iter()
+            .map(|doc| (doc.uri.clone(), doc.version))
+            .collect();
+        let mut items = Vec::new();
+        for (uri, version) in documents {
+            let unit = match self.unit_for_uri(&uri) {
+                Ok(unit) => unit,
+                Err(_) => continue,
+            };
+            let diagnostics = match self.ir_for(&unit) {
+                Ok(ir) => {
+                    let doc = self.document(&uri)?;
+                    diagnostics_for_document(ir.as_ref(), &unit, doc)
+                }
+                Err(error) => vec![compile_error_diagnostic(&error.message)],
+            };
+            let result_id = diagnostic_result_id(version, &diagnostics);
+            let id64 = version as i64;
+            if previous.get(&uri).copied() == Some(result_id.as_str()) {
+                items.push(WorkspaceDocumentDiagnosticReport::Unchanged(
+                    WorkspaceUnchangedDocumentDiagnosticReport {
+                        uri,
+                        version: Some(id64),
+                        unchanged_document_diagnostic_report: UnchangedDocumentDiagnosticReport {
+                            result_id,
+                        },
+                    },
+                ));
+            } else {
+                items.push(WorkspaceDocumentDiagnosticReport::Full(
+                    WorkspaceFullDocumentDiagnosticReport {
+                        uri,
+                        version: Some(id64),
+                        full_document_diagnostic_report: FullDocumentDiagnosticReport {
+                            result_id: Some(result_id),
+                            items: diagnostics,
+                        },
+                    },
+                ));
+            }
+        }
+        Ok(WorkspaceDiagnosticReportResult::Report(
+            WorkspaceDiagnosticReport { items },
         ))
     }
 
@@ -602,6 +902,14 @@ fn to_value<T: serde::Serialize>(value: T) -> Result<Value, RpcError> {
         .map_err(|error| RpcError::new(INTERNAL_ERROR, format!("serialization failed: {error}")))
 }
 
+fn diagnostic_result_id(version: i32, diagnostics: &[lsp_types::Diagnostic]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"subl-diag-v1\0");
+    hasher.update(version.to_le_bytes().as_slice());
+    hasher.update(format!("{diagnostics:?}").as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
 fn collect_source_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > 8 || out.len() > 500 {
         return;
@@ -655,15 +963,25 @@ fn server_capabilities() -> ServerCapabilities {
             work_done_progress_options: Default::default(),
         }),
         definition_provider: Some(OneOf::Left(true)),
+        type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+        document_highlight_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
+        code_lens_provider: Some(CodeLensOptions {
+            resolve_provider: Some(false),
+        }),
+        call_hierarchy_provider: Some(CallHierarchyServerCapability::Simple(true)),
         workspace_symbol_provider: Some(OneOf::Left(true)),
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
-            code_action_kinds: Some(vec![lsp_types::CodeActionKind::QUICKFIX]),
+            code_action_kinds: Some(vec![
+                lsp_types::CodeActionKind::QUICKFIX,
+                lsp_types::CodeActionKind::REFACTOR,
+            ]),
             work_done_progress_options: Default::default(),
             resolve_provider: Some(false),
         })),
         document_formatting_provider: Some(OneOf::Left(true)),
+        document_range_formatting_provider: Some(OneOf::Left(true)),
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: Default::default(),
@@ -692,6 +1010,12 @@ fn server_capabilities() -> ServerCapabilities {
             },
         ))),
         folding_range_provider: Some(lsp_types::FoldingRangeProviderCapability::Simple(true)),
+        diagnostic_provider: Some(DiagnosticServerCapabilities::Options(DiagnosticOptions {
+            identifier: Some("subl".to_string()),
+            inter_file_dependencies: true,
+            workspace_diagnostics: true,
+            work_done_progress_options: Default::default(),
+        })),
         workspace: Some(WorkspaceServerCapabilities {
             workspace_folders: Some(WorkspaceFoldersServerCapabilities {
                 supported: Some(true),
@@ -720,6 +1044,12 @@ mod tests {
         assert!(capabilities.inlay_hint_provider.is_some());
         assert!(capabilities.folding_range_provider.is_some());
         assert!(capabilities.selection_range_provider.is_some());
+        assert!(capabilities.type_definition_provider.is_some());
+        assert!(capabilities.document_highlight_provider.is_some());
+        assert!(capabilities.code_lens_provider.is_some());
+        assert!(capabilities.document_range_formatting_provider.is_some());
+        assert!(capabilities.diagnostic_provider.is_some());
+        assert!(capabilities.call_hierarchy_provider.is_some());
     }
 
     #[test]
