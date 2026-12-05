@@ -286,10 +286,28 @@ fn collect_term(term: &Term, out: &mut Vec<Term>) {
             collect_term(lhs, out);
             collect_term(rhs, out);
         }
+        Term::App { func, args } => {
+            collect_term(func, out);
+            for arg in args {
+                collect_term(arg, out);
+            }
+        }
+        Term::Field { receiver, .. } => collect_term(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_term(cond, out);
+            collect_term(then_branch, out);
+            collect_term(else_branch, out);
+        }
+        Term::Lambda { body, .. } => collect_term(body, out),
         Term::Nat(_)
         | Term::Rat(_, _)
         | Term::Str(_)
         | Term::Bool(_)
+        | Term::Null
         | Term::Var(_)
         | Term::SelfValue => {}
     }
@@ -405,7 +423,41 @@ fn subst_named_term(term: &Term, name: &str, replacement: &Term) -> Term {
         | Term::Rat(_, _)
         | Term::Str(_)
         | Term::Bool(_)
+        | Term::Null
         | Term::SelfValue => term.clone(),
+        Term::App { func, args } => Term::App {
+            func: Box::new(subst_named_term(func, name, replacement)),
+            args: args
+                .iter()
+                .map(|arg| subst_named_term(arg, name, replacement))
+                .collect(),
+        },
+        Term::Field {
+            receiver,
+            name: field,
+        } => Term::Field {
+            receiver: Box::new(subst_named_term(receiver, name, replacement)),
+            name: field.clone(),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Term::If {
+            cond: Box::new(subst_named_term(cond, name, replacement)),
+            then_branch: Box::new(subst_named_term(then_branch, name, replacement)),
+            else_branch: Box::new(subst_named_term(else_branch, name, replacement)),
+        },
+        Term::Lambda { params, body } => {
+            if params.iter().any(|param| param == name) {
+                term.clone()
+            } else {
+                Term::Lambda {
+                    params: params.clone(),
+                    body: Box::new(subst_named_term(body, name, replacement)),
+                }
+            }
+        }
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_named_term(lhs, name, replacement)),
             Box::new(subst_named_term(rhs, name, replacement)),
@@ -602,30 +654,306 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
     }
 }
 
+fn normalize_term(term: &Term) -> Term {
+    match term {
+        Term::Add(lhs, rhs) => {
+            let lhs = normalize_term(lhs);
+            let rhs = normalize_term(rhs);
+            fold_nat_binop(&lhs, &rhs, BinFold::Add)
+        }
+        Term::Sub(lhs, rhs) => {
+            let lhs = normalize_term(lhs);
+            let rhs = normalize_term(rhs);
+            fold_nat_binop(&lhs, &rhs, BinFold::Sub)
+        }
+        Term::Mul(lhs, rhs) => {
+            let lhs = normalize_term(lhs);
+            let rhs = normalize_term(rhs);
+            fold_nat_binop(&lhs, &rhs, BinFold::Mul)
+        }
+        Term::Div(lhs, rhs) => {
+            let lhs = normalize_term(lhs);
+            let rhs = normalize_term(rhs);
+            fold_nat_binop(&lhs, &rhs, BinFold::Div)
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond = normalize_term(cond);
+            match &cond {
+                Term::Bool(true) => normalize_term(then_branch),
+                Term::Bool(false) => normalize_term(else_branch),
+                _ => Term::If {
+                    cond: Box::new(cond),
+                    then_branch: Box::new(normalize_term(then_branch)),
+                    else_branch: Box::new(normalize_term(else_branch)),
+                },
+            }
+        }
+        Term::App { func, args } => Term::App {
+            func: Box::new(normalize_term(func)),
+            args: args.iter().map(normalize_term).collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(normalize_term(receiver)),
+            name: name.clone(),
+        },
+        Term::Lambda { params, body } => Term::Lambda {
+            params: params.clone(),
+            body: Box::new(normalize_term(body)),
+        },
+        _ => term.clone(),
+    }
+}
+
+enum BinFold {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+fn fold_nat_binop(lhs: &Term, rhs: &Term, fold: BinFold) -> Term {
+    if let (Term::Nat(left), Term::Nat(right)) = (lhs, rhs) {
+        let folded = match fold {
+            BinFold::Add => left.checked_add(*right),
+            BinFold::Sub => left.checked_sub(*right),
+            BinFold::Mul => left.checked_mul(*right),
+            BinFold::Div => {
+                if *right != 0 && left % right == 0 {
+                    Some(left / right)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(value) = folded {
+            return Term::Nat(value);
+        }
+    }
+    match fold {
+        BinFold::Add => Term::Add(Box::new(lhs.clone()), Box::new(rhs.clone())),
+        BinFold::Sub => Term::Sub(Box::new(lhs.clone()), Box::new(rhs.clone())),
+        BinFold::Mul => Term::Mul(Box::new(lhs.clone()), Box::new(rhs.clone())),
+        BinFold::Div => Term::Div(Box::new(lhs.clone()), Box::new(rhs.clone())),
+    }
+}
+
+fn normalize_prop(prop: &Prop) -> Prop {
+    Prop {
+        kind: match &prop.kind {
+            PropKind::Atom(name) => PropKind::Atom(name.clone()),
+            PropKind::True => PropKind::True,
+            PropKind::False => PropKind::False,
+            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+                op: *op,
+                lhs: normalize_term(lhs),
+                rhs: normalize_term(rhs),
+            },
+            PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+                term: normalize_term(term),
+                ty: *ty,
+            },
+            PropKind::And(lhs, rhs) => {
+                PropKind::And(Box::new(normalize_prop(lhs)), Box::new(normalize_prop(rhs)))
+            }
+            PropKind::Or(lhs, rhs) => {
+                PropKind::Or(Box::new(normalize_prop(lhs)), Box::new(normalize_prop(rhs)))
+            }
+            PropKind::Implies(lhs, rhs) => {
+                PropKind::Implies(Box::new(normalize_prop(lhs)), Box::new(normalize_prop(rhs)))
+            }
+            PropKind::Iff(lhs, rhs) => {
+                PropKind::Iff(Box::new(normalize_prop(lhs)), Box::new(normalize_prop(rhs)))
+            }
+            PropKind::Not(inner) => PropKind::Not(Box::new(normalize_prop(inner))),
+            PropKind::Forall { name, ty, body } => PropKind::Forall {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(normalize_prop(body)),
+            },
+            PropKind::Exists { name, ty, body } => PropKind::Exists {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(normalize_prop(body)),
+            },
+            PropKind::ForallProp { name, body } => PropKind::ForallProp {
+                name: name.clone(),
+                body: Box::new(normalize_prop(body)),
+            },
+            PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+                name: name.clone(),
+                body: Box::new(normalize_prop(body)),
+            },
+            PropKind::Companion {
+                name,
+                type_args,
+                args,
+            } => PropKind::Companion {
+                name: name.clone(),
+                type_args: type_args.clone(),
+                args: args.iter().map(normalize_term).collect(),
+            },
+            PropKind::Custom { name, args } => PropKind::Custom {
+                name: name.clone(),
+                args: args.iter().map(normalize_term).collect(),
+            },
+        },
+        span: prop.span,
+    }
+}
+
+fn collect_equalities(facts: &[Prop]) -> Vec<(Term, Term)> {
+    facts
+        .iter()
+        .filter_map(|fact| match &fact.kind {
+            PropKind::Rel {
+                op: RelOp::Eq,
+                lhs,
+                rhs,
+            } => {
+                let lhs = normalize_term(lhs);
+                let rhs = normalize_term(rhs);
+                if lhs == rhs {
+                    None
+                } else {
+                    Some((lhs, rhs))
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
+    if *fuel == 0 {
+        return term.clone();
+    }
+    let rebuilt = match term {
+        Term::Add(lhs, rhs) => {
+            let lhs = rewrite_term(lhs, eqs, fuel);
+            let rhs = rewrite_term(rhs, eqs, fuel);
+            fold_nat_binop(&lhs, &rhs, BinFold::Add)
+        }
+        Term::Sub(lhs, rhs) => {
+            let lhs = rewrite_term(lhs, eqs, fuel);
+            let rhs = rewrite_term(rhs, eqs, fuel);
+            fold_nat_binop(&lhs, &rhs, BinFold::Sub)
+        }
+        Term::Mul(lhs, rhs) => {
+            let lhs = rewrite_term(lhs, eqs, fuel);
+            let rhs = rewrite_term(rhs, eqs, fuel);
+            fold_nat_binop(&lhs, &rhs, BinFold::Mul)
+        }
+        Term::Div(lhs, rhs) => {
+            let lhs = rewrite_term(lhs, eqs, fuel);
+            let rhs = rewrite_term(rhs, eqs, fuel);
+            fold_nat_binop(&lhs, &rhs, BinFold::Div)
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond = rewrite_term(cond, eqs, fuel);
+            let then_branch = rewrite_term(then_branch, eqs, fuel);
+            let else_branch = rewrite_term(else_branch, eqs, fuel);
+            normalize_term(&Term::If {
+                cond: Box::new(cond),
+                then_branch: Box::new(then_branch),
+                else_branch: Box::new(else_branch),
+            })
+        }
+        Term::App { func, args } => Term::App {
+            func: Box::new(rewrite_term(func, eqs, fuel)),
+            args: args
+                .iter()
+                .map(|arg| rewrite_term(arg, eqs, fuel))
+                .collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(rewrite_term(receiver, eqs, fuel)),
+            name: name.clone(),
+        },
+        Term::Lambda { params, body } => Term::Lambda {
+            params: params.clone(),
+            body: Box::new(rewrite_term(body, eqs, fuel)),
+        },
+        _ => term.clone(),
+    };
+    for (lhs, rhs) in eqs {
+        if rebuilt == *lhs && rebuilt != *rhs {
+            if *fuel == 0 {
+                break;
+            }
+            *fuel -= 1;
+            return rewrite_term(rhs, eqs, fuel);
+        }
+    }
+    rebuilt
+}
+
 fn prove_rel(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
-    let goal = subst_self(goal, self_term);
-    let mut expanded = facts.to_vec();
-    expanded.extend(instantiate_quantified_facts(facts, &goal));
+    let goal = normalize_prop(&subst_self(goal, self_term));
+    let mut expanded: Vec<Prop> = facts
+        .iter()
+        .map(|fact| normalize_prop(&subst_self(fact, self_term)))
+        .collect();
+    for _ in 0..3 {
+        let before = expanded.len();
+        for instance in instantiate_quantified_facts(&expanded, &goal) {
+            let instance = normalize_prop(&instance);
+            if !expanded.iter().any(|fact| fact.kind == instance.kind) {
+                expanded.push(instance);
+            }
+        }
+        if expanded.len() == before {
+            break;
+        }
+    }
 
     if integer_contradiction(&expanded, self_term).is_some() {
         return true;
     }
 
+    let PropKind::Rel { op, lhs, rhs } = &goal.kind else {
+        for fact in &expanded {
+            if fact.kind == goal.kind {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    let eqs = collect_equalities(&expanded);
+    let mut fuel = 256;
+    let lhs = rewrite_term(lhs, &eqs, &mut fuel);
+    let rhs = rewrite_term(rhs, &eqs, &mut fuel);
+    if *op == RelOp::Eq && lhs == rhs {
+        return true;
+    }
+
+    let rewritten = Prop {
+        kind: PropKind::Rel {
+            op: *op,
+            lhs: lhs.clone(),
+            rhs: rhs.clone(),
+        },
+        span: goal.span,
+    };
     for fact in &expanded {
-        if subst_self(fact, self_term).kind == goal.kind {
+        if fact.kind == rewritten.kind {
             return true;
         }
     }
 
-    let PropKind::Rel { op, lhs, rhs } = &goal.kind else {
-        return false;
-    };
-
     let bounds = collect_bounds(&expanded, self_term);
-    if check_relation(*op, lhs, rhs, &bounds) {
+    if check_relation(*op, &lhs, &rhs, &bounds) {
         return true;
     }
-    prove_linear(*op, lhs, rhs, &expanded)
+    prove_linear(*op, &lhs, &rhs, &expanded)
 }
 
 fn facts_inconsistent(facts: &[Prop], self_term: Option<&Term>) -> bool {
@@ -903,6 +1231,34 @@ fn integer_contradiction(facts: &[Prop], self_term: Option<&Term>) -> Option<Vec
     bounded_integer_contradiction(&atoms)
 }
 
+fn is_arithmetic_term(term: &Term) -> bool {
+    match term {
+        Term::Nat(_) | Term::Rat(_, _) | Term::Var(_) | Term::SelfValue => true,
+        Term::Add(lhs, rhs) | Term::Sub(lhs, rhs) | Term::Mul(lhs, rhs) | Term::Div(lhs, rhs) => {
+            is_arithmetic_term(lhs) && is_arithmetic_term(rhs)
+        }
+        Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::App { .. }
+        | Term::Field { .. }
+        | Term::If { .. }
+        | Term::Lambda { .. } => false,
+    }
+}
+
+fn is_arithmetic_prop(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::True | PropKind::False => true,
+        PropKind::Rel { lhs, rhs, .. } => is_arithmetic_term(lhs) && is_arithmetic_term(rhs),
+        PropKind::And(lhs, rhs) | PropKind::Or(lhs, rhs) => {
+            is_arithmetic_prop(lhs) && is_arithmetic_prop(rhs)
+        }
+        PropKind::Not(inner) => is_arithmetic_prop(inner),
+        _ => false,
+    }
+}
+
 fn floor_div(numerator: i128, denominator: i128) -> i128 {
     let quotient = numerator / denominator;
     let remainder = numerator % denominator;
@@ -981,7 +1337,12 @@ fn collect_bounds_from_facts(atoms: &[Prop]) -> BTreeMap<String, BoundsPair> {
 }
 
 fn bounded_integer_contradiction(atoms: &[Prop]) -> Option<Vec<FarkasProof>> {
-    let bounds = collect_bounds_from_facts(atoms);
+    let atoms: Vec<Prop> = atoms
+        .iter()
+        .filter(|atom| is_arithmetic_prop(atom))
+        .cloned()
+        .collect();
+    let bounds = collect_bounds_from_facts(&atoms);
     let mut variables = Vec::new();
     let mut volume: i128 = 1;
     for (name, (lower, upper)) in &bounds {
@@ -1003,7 +1364,7 @@ fn bounded_integer_contradiction(atoms: &[Prop]) -> Option<Vec<FarkasProof>> {
 
     let mut assignment = BTreeMap::new();
     let mut proofs = Vec::new();
-    let all_violated = enumerate_assignments(atoms, &variables, 0, &mut assignment, &mut proofs)?;
+    let all_violated = enumerate_assignments(&atoms, &variables, 0, &mut assignment, &mut proofs)?;
     if all_violated {
         Some(proofs)
     } else {
@@ -1111,7 +1472,17 @@ pub fn linarith_prove(
 fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
     match term {
         Term::Nat(value) => Some(*value as i128),
-        Term::Str(_) | Term::Bool(_) => None,
+        Term::Str(_) | Term::Bool(_) | Term::Null => None,
+        Term::App { .. } | Term::Field { .. } | Term::Lambda { .. } => None,
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => match cond.as_ref() {
+            Term::Bool(true) => eval_term(then_branch, assignment),
+            Term::Bool(false) => eval_term(else_branch, assignment),
+            _ => None,
+        },
         Term::Rat(numerator, denominator) => {
             if *denominator != 0 && *numerator % *denominator == 0 {
                 Some((*numerator / *denominator) as i128)
@@ -1713,7 +2084,17 @@ impl RationalLinear {
 fn to_rational(term: &Term) -> Option<RationalLinear> {
     match term {
         Term::Nat(value) => Some(RationalLinear::integer(i128::from(*value))),
-        Term::Str(_) | Term::Bool(_) => None,
+        Term::Str(_) | Term::Bool(_) | Term::Null => None,
+        Term::App { .. } | Term::Field { .. } | Term::Lambda { .. } => None,
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => match cond.as_ref() {
+            Term::Bool(true) => to_rational(then_branch),
+            Term::Bool(false) => to_rational(else_branch),
+            _ => None,
+        },
         Term::Rat(numerator, denominator) => Some(RationalLinear {
             coeffs: BTreeMap::new(),
             constant: Fraction::new(i128::from(*numerator), i128::from(*denominator))?,
@@ -1883,8 +2264,30 @@ pub fn subst_term(term: &Term, self_term: &Term) -> Term {
         Term::Nat(value) => Term::Nat(*value),
         Term::Str(value) => Term::Str(value.clone()),
         Term::Bool(value) => Term::Bool(*value),
+        Term::Null => Term::Null,
         Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
         Term::Var(name) => Term::Var(name.clone()),
+        Term::App { func, args } => Term::App {
+            func: Box::new(subst_term(func, self_term)),
+            args: args.iter().map(|arg| subst_term(arg, self_term)).collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(subst_term(receiver, self_term)),
+            name: name.clone(),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Term::If {
+            cond: Box::new(subst_term(cond, self_term)),
+            then_branch: Box::new(subst_term(then_branch, self_term)),
+            else_branch: Box::new(subst_term(else_branch, self_term)),
+        },
+        Term::Lambda { params, body } => Term::Lambda {
+            params: params.clone(),
+            body: Box::new(subst_term(body, self_term)),
+        },
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term(lhs, self_term)),
             Box::new(subst_term(rhs, self_term)),
@@ -1911,7 +2314,35 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
         Term::Nat(value) => Term::Nat(*value),
         Term::Str(value) => Term::Str(value.clone()),
         Term::Bool(value) => Term::Bool(*value),
+        Term::Null => Term::Null,
         Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
+        Term::App { func, args } => Term::App {
+            func: Box::new(subst_term_with(func, map)),
+            args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(subst_term_with(receiver, map)),
+            name: name.clone(),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Term::If {
+            cond: Box::new(subst_term_with(cond, map)),
+            then_branch: Box::new(subst_term_with(then_branch, map)),
+            else_branch: Box::new(subst_term_with(else_branch, map)),
+        },
+        Term::Lambda { params, body } => {
+            let mut inner = map.clone();
+            for param in params {
+                inner.remove(param);
+            }
+            Term::Lambda {
+                params: params.clone(),
+                body: Box::new(subst_term_with(body, &inner)),
+            }
+        }
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term_with(lhs, map)),
             Box::new(subst_term_with(rhs, map)),

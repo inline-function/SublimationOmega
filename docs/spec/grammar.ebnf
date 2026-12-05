@@ -132,6 +132,9 @@ propAtom       = "¬" propAtom
 customProp     = ident "<" [ expr { "," expr } [ "," ] ] ">" ;
 opSymbol       = ? any non-ASCII symbol that is not a reserved token ? ;
 relation       = expr ( "=" | "≠" | "<" | "≤" | ">" | "≥" | ":" ) expr ;
+propExpr       = propPrimary { "." ident [ "(" [ propArgList ] ")" ] } ;
+propPrimary    = literal | ident [ "(" [ propArgList ] ")" ] | "(" propExpr ")" | "$" ;
+propArgList    = propExpr { "," propExpr } [ "," ] ;
 
 (* ── lexical ──────────────────────────────────────────────────── *)
 

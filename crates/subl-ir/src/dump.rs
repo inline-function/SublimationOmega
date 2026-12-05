@@ -684,6 +684,26 @@ pub fn term_text(term: &Term) -> String {
         Term::Str(value) => format!("{value:?}"),
         Term::Bool(value) => value.to_string(),
         Term::SelfValue => "$".to_string(),
+        Term::Null => "null".to_string(),
+        Term::App { func, args } => format!(
+            "{}({})",
+            term_text(func),
+            args.iter().map(term_text).collect::<Vec<_>>().join(", ")
+        ),
+        Term::Field { receiver, name } => format!("{}.{}", term_text(receiver), name),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => format!(
+            "if ({}) {} else {}",
+            term_text(cond),
+            term_text(then_branch),
+            term_text(else_branch)
+        ),
+        Term::Lambda { params, body } => {
+            format!("{{ {} => {} }}", params.join(", "), term_text(body))
+        }
         Term::Add(lhs, rhs) => format!("({} + {})", term_text(lhs), term_text(rhs)),
         Term::Sub(lhs, rhs) => format!("({} - {})", term_text(lhs), term_text(rhs)),
         Term::Mul(lhs, rhs) => format!("({} * {})", term_text(lhs), term_text(rhs)),

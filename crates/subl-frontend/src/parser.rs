@@ -2359,6 +2359,33 @@ impl Parser {
         Some(lhs)
     }
 
+    fn parse_prop_call_args(&mut self) -> Option<Vec<ExprAst>> {
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::LParen),
+            "E-PARSE-EXPECTED-LPAREN",
+            "实参列表后期望 `(`",
+        ) {
+            return None;
+        }
+        let mut args = Vec::new();
+        if !self.at(|kind| matches!(kind, TokenKind::RParen)) {
+            loop {
+                args.push(self.parse_prop_expr()?);
+                if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+            }
+        }
+        if !self.expect(
+            |kind| matches!(kind, TokenKind::RParen),
+            "E-PARSE-EXPECTED-RPAREN",
+            "实参列表后期望 `)`",
+        ) {
+            return None;
+        }
+        Some(args)
+    }
+
     fn parse_prop_primary(&mut self) -> Option<ExprAst> {
         self.skip_trivia();
         let token = self.tokens.get(self.pos)?.clone();
@@ -2409,10 +2436,57 @@ impl Parser {
             }
             TokenKind::Ident(name) => {
                 self.pos += 1;
-                Some(ExprAst {
-                    kind: ExprKindAst::Var(name),
+                let mut name = name;
+                while self.eat(|kind| matches!(kind, TokenKind::ColonColon)) {
+                    let (segment, _, _) = self.parse_ident()?;
+                    name.push_str("::");
+                    name.push_str(&segment);
+                }
+                let mut expr = ExprAst {
+                    kind: ExprKindAst::Var(name.clone()),
                     span: token.span,
-                })
+                };
+                let mut callee = Some(name);
+                loop {
+                    self.skip_trivia();
+                    if self.at(|kind| matches!(kind, TokenKind::LParen)) {
+                        let args = self.parse_prop_call_args()?;
+                        let call = callee.take()?;
+                        expr = ExprAst {
+                            kind: ExprKindAst::Call {
+                                callee: call,
+                                type_args: Vec::new(),
+                                args,
+                            },
+                            span: token.span,
+                        };
+                    } else if self.eat(|kind| matches!(kind, TokenKind::Dot)) {
+                        let (member, _, _) = self.parse_ident()?;
+                        callee = None;
+                        if self.at(|kind| matches!(kind, TokenKind::LParen)) {
+                            let args = self.parse_prop_call_args()?;
+                            expr = ExprAst {
+                                kind: ExprKindAst::MethodCall {
+                                    receiver: Box::new(expr),
+                                    method: member,
+                                    args,
+                                },
+                                span: token.span,
+                            };
+                        } else {
+                            expr = ExprAst {
+                                kind: ExprKindAst::Field {
+                                    receiver: Box::new(expr),
+                                    name: member,
+                                },
+                                span: token.span,
+                            };
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                Some(expr)
             }
             TokenKind::Dollar => {
                 self.pos += 1;

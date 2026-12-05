@@ -1,0 +1,8 @@
+fun blocky(n: Nat): Nat {
+    n + 1
+}
+
+fun main(): IO[Null] {
+    ∴ blocky(2) = 3
+    print("x")
+}

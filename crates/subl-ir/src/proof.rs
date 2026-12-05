@@ -107,12 +107,36 @@ pub enum Term {
     Rat(i64, i64),
     Str(String),
     Bool(bool),
+    Null,
     Var(String),
     SelfValue,
     Add(Box<Term>, Box<Term>),
     Sub(Box<Term>, Box<Term>),
     Mul(Box<Term>, Box<Term>),
     Div(Box<Term>, Box<Term>),
+    /// Structural function application. The callee is a term so that both
+    /// named functions and function-valued variables can be represented.
+    App {
+        func: Box<Term>,
+        args: Vec<Term>,
+    },
+    /// Field projection on a structured term.
+    Field {
+        receiver: Box<Term>,
+        name: String,
+    },
+    /// Branching expression. Conditions are structural terms, never evaluated
+    /// unless the prover can justify it.
+    If {
+        cond: Box<Term>,
+        then_branch: Box<Term>,
+        else_branch: Box<Term>,
+    },
+    /// Lambda value. Parameters are names; the body is a single expression.
+    Lambda {
+        params: Vec<String>,
+        body: Box<Term>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

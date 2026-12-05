@@ -827,6 +827,60 @@ pub fn lower(
         })
         .collect();
 
+    // ── Natural definitions ──
+    // A single-expression `=` body denotes a structural expression. Such
+    // functions get a definitional equality fact, e.g.
+    //   fun f(n: Nat) = n + 1
+    // yields `∀ n. f(n) = n + 1`. Block bodies and `when` matches do not.
+    for fun in &ast.funs {
+        if !fun.module.is_empty()
+            || fun.is_root
+            || fun.is_theorem
+            || fun.receiver.is_some()
+            || !fun.type_params.is_empty()
+            || matches!(fun.body.kind, ExprKindAst::Block(_))
+            || fun.params.iter().any(|param| param.name == "_")
+        {
+            continue;
+        }
+        let Some(body) = term_of_ast(&fun.body) else {
+            continue;
+        };
+        let Some(sig) = sigs.get(&qualified(&fun.module, &fun.name)) else {
+            continue;
+        };
+        let args: Vec<Term> = fun
+            .params
+            .iter()
+            .map(|param| Term::Var(param.name.clone()))
+            .collect();
+        let head = Term::App {
+            func: Box::new(Term::Var(fun.name.clone())),
+            args,
+        };
+        let mut prop = Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: head,
+                rhs: body,
+            },
+            span: fun.span,
+        };
+        for (param, ty) in fun.params.iter().zip(sig.params.iter()).rev() {
+            prop = Prop {
+                kind: PropKind::Forall {
+                    name: param.name.clone(),
+                    ty: *ty,
+                    body: Box::new(prop),
+                },
+                span: fun.span,
+            };
+        }
+        if !global_facts.iter().any(|fact| fact.kind == prop.kind) {
+            global_facts.push(prop);
+        }
+    }
+
     let mut entry = None;
     {
         let mut lowerer = Lowerer {
@@ -2430,9 +2484,12 @@ impl<'a> Lowerer<'a> {
             Term::Var(name) => {
                 Term::Var(renaming.get(name).cloned().unwrap_or_else(|| name.clone()))
             }
-            Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::SelfValue => {
-                term.clone()
-            }
+            Term::Nat(_)
+            | Term::Rat(_, _)
+            | Term::Str(_)
+            | Term::Bool(_)
+            | Term::Null
+            | Term::SelfValue => term.clone(),
             Term::Add(lhs, rhs) => Term::Add(
                 Box::new(Self::rename_term_with(lhs, renaming)),
                 Box::new(Self::rename_term_with(rhs, renaming)),
@@ -2449,6 +2506,36 @@ impl<'a> Lowerer<'a> {
                 Box::new(Self::rename_term_with(lhs, renaming)),
                 Box::new(Self::rename_term_with(rhs, renaming)),
             ),
+            Term::App { func, args } => Term::App {
+                func: Box::new(Self::rename_term_with(func, renaming)),
+                args: args
+                    .iter()
+                    .map(|arg| Self::rename_term_with(arg, renaming))
+                    .collect(),
+            },
+            Term::Field { receiver, name } => Term::Field {
+                receiver: Box::new(Self::rename_term_with(receiver, renaming)),
+                name: name.clone(),
+            },
+            Term::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => Term::If {
+                cond: Box::new(Self::rename_term_with(cond, renaming)),
+                then_branch: Box::new(Self::rename_term_with(then_branch, renaming)),
+                else_branch: Box::new(Self::rename_term_with(else_branch, renaming)),
+            },
+            Term::Lambda { params, body } => {
+                let mut inner = renaming.clone();
+                for param in params {
+                    inner.remove(param);
+                }
+                Term::Lambda {
+                    params: params.clone(),
+                    body: Box::new(Self::rename_term_with(body, &inner)),
+                }
+            }
         }
     }
 
@@ -2615,12 +2702,74 @@ impl<'a> Lowerer<'a> {
                 left_n == right_n && left_d == right_d
             }
             (Term::SelfValue, Term::SelfValue) => true,
+            (Term::Null, Term::Null) => true,
             (Term::Add(left_a, left_b), Term::Add(right_a, right_b))
             | (Term::Sub(left_a, left_b), Term::Sub(right_a, right_b))
             | (Term::Mul(left_a, left_b), Term::Mul(right_a, right_b))
             | (Term::Div(left_a, left_b), Term::Div(right_a, right_b)) => {
                 Self::term_alpha_eq(left_a, right_a, bound)
                     && Self::term_alpha_eq(left_b, right_b, bound)
+            }
+            (
+                Term::App {
+                    func: left_func,
+                    args: left_args,
+                },
+                Term::App {
+                    func: right_func,
+                    args: right_args,
+                },
+            ) => {
+                Self::term_alpha_eq(left_func, right_func, bound)
+                    && left_args.len() == right_args.len()
+                    && left_args
+                        .iter()
+                        .zip(right_args.iter())
+                        .all(|(left, right)| Self::term_alpha_eq(left, right, bound))
+            }
+            (
+                Term::Field {
+                    receiver: left_receiver,
+                    name: left_name,
+                },
+                Term::Field {
+                    receiver: right_receiver,
+                    name: right_name,
+                },
+            ) => {
+                left_name == right_name && Self::term_alpha_eq(left_receiver, right_receiver, bound)
+            }
+            (
+                Term::If {
+                    cond: left_cond,
+                    then_branch: left_then,
+                    else_branch: left_else,
+                },
+                Term::If {
+                    cond: right_cond,
+                    then_branch: right_then,
+                    else_branch: right_else,
+                },
+            ) => {
+                Self::term_alpha_eq(left_cond, right_cond, bound)
+                    && Self::term_alpha_eq(left_then, right_then, bound)
+                    && Self::term_alpha_eq(left_else, right_else, bound)
+            }
+            (
+                Term::Lambda {
+                    params: left_params,
+                    body: left_body,
+                },
+                Term::Lambda {
+                    params: right_params,
+                    body: right_body,
+                },
+            ) if left_params.len() == right_params.len() => {
+                let mut inner = bound.clone();
+                for (left, right) in left_params.iter().zip(right_params.iter()) {
+                    inner.insert(left.clone(), right.clone());
+                }
+                Self::term_alpha_eq(left_body, right_body, &inner)
             }
             _ => false,
         }
@@ -5048,7 +5197,56 @@ fn term_of_ast(ast: &ExprAst) -> Option<Term> {
             Some(Term::Rat(numerator, denominator))
         }
         ExprKindAst::Var(name) => Some(Term::Var(name.clone())),
+        ExprKindAst::Null => Some(Term::Null),
         ExprKindAst::Dollar => Some(Term::SelfValue),
+        ExprKindAst::Call { callee, args, .. } => {
+            let mut lowered = Vec::new();
+            for arg in args {
+                lowered.push(term_of_ast(arg)?);
+            }
+            Some(Term::App {
+                func: Box::new(Term::Var(callee.clone())),
+                args: lowered,
+            })
+        }
+        ExprKindAst::FunRef { callee, .. } => Some(Term::Var(callee.clone())),
+        ExprKindAst::Field { receiver, name } => Some(Term::Field {
+            receiver: Box::new(term_of_ast(receiver)?),
+            name: name.clone(),
+        }),
+        ExprKindAst::MethodCall {
+            receiver,
+            method,
+            args,
+        } => {
+            let mut lowered = vec![term_of_ast(receiver)?];
+            for arg in args {
+                lowered.push(term_of_ast(arg)?);
+            }
+            Some(Term::App {
+                func: Box::new(Term::Var(method.clone())),
+                args: lowered,
+            })
+        }
+        ExprKindAst::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let else_branch = match else_branch {
+                Some(branch) => term_of_ast(branch)?,
+                None => Term::Null,
+            };
+            Some(Term::If {
+                cond: Box::new(term_of_ast(cond)?),
+                then_branch: Box::new(term_of_ast(then_branch)?),
+                else_branch: Box::new(else_branch),
+            })
+        }
+        ExprKindAst::Lambda { params, body, .. } => Some(Term::Lambda {
+            params: params.iter().map(|param| param.name.clone()).collect(),
+            body: Box::new(term_of_ast(body)?),
+        }),
         ExprKindAst::BinOp { op, lhs, rhs } => {
             let lhs = term_of_ast(lhs)?;
             let rhs = term_of_ast(rhs)?;

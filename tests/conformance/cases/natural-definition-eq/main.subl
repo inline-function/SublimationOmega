@@ -1,0 +1,10 @@
+fun inc(n: Nat): Nat = n + 1
+fun double(n: Nat): Nat = n + n
+fun inc2(n: Nat): Nat = inc(n) + 1
+
+fun main(): IO[Null] {
+    ∴ inc(2) = 3
+    ∴ double(3) = 6
+    ∴ inc2(2) = 4
+    print(toStr(inc2(2)))
+}
