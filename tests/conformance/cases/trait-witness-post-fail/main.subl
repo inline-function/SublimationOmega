@@ -1,0 +1,14 @@
+trait Guarded {
+    fun checked(n: Nat)<n > 0>: Nat<n > 1>
+}
+
+struct Box(value: Nat)
+
+fun Box.checked(n: Nat)<n > 0>: Nat<n > 0> = n
+
+fun use(g: Guarded): Nat = g.checked(2)
+
+fun main(): IO[Null] = do {
+    var b = Box(0)
+    print(toStr(use(b)))
+}

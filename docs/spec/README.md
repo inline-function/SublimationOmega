@@ -115,6 +115,7 @@
 - 不写 `impl`；可见扩展覆盖全部成员即满足
 - 无默认实现；默认行为写成 trait 类型上的全局扩展：`fun Show.showTwice(): Str`
 - trait 值携带 witness；`Show | Eq` 上转时收集所有满足成员的 witness
+- witness 构造时检查扩展契约与成员契约的兼容性：成员前件蕴含扩展前件，扩展后件蕴含成员后件；失败报 `E-WITNESS-CONTRACT`
 - trait 成员可声明前件/后件；通过类型参数字典分发或具体 witness 调用时验证前件、注入后件并收窄返回类型
 - `when` 按声明顺序首个匹配；`is Show` 检查 witness 集合
 - 联合类型没有成员方法，必须先 `when` / `if (v is T)` 收窄

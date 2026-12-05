@@ -94,7 +94,7 @@ use crate::parser::{
     TypeKindAst, VarDeclAst,
 };
 use crate::prove::{
-    farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with,
+    farkas_certificates, linarith_prove, prove_with_types, simp_prove, subst_prop_with, subst_self,
 };
 
 #[derive(Clone)]
@@ -1040,6 +1040,7 @@ pub fn lower(
             global_exts: &global_exts,
             ext_scopes: Vec::new(),
             do_depth: 0,
+            checked_witnesses: BTreeSet::new(),
             diags: &mut diags,
             str_ty,
             nat_ty,
@@ -1293,6 +1294,7 @@ struct Lowerer<'a> {
     global_exts: &'a [ExtSig],
     ext_scopes: Vec<Vec<ExtSig>>,
     do_depth: usize,
+    checked_witnesses: BTreeSet<(DefId, DefId)>,
     diags: &'a mut Vec<Diagnostic>,
     str_ty: TypeId,
     nat_ty: TypeId,
@@ -4269,6 +4271,111 @@ impl<'a> Lowerer<'a> {
         None
     }
 
+    fn check_witness_contract(
+        &mut self,
+        trait_def: &TraitDef,
+        member: &TraitMember,
+        ext: &ExtSig,
+        actual: TypeId,
+        span: subl_ir::Span,
+    ) {
+        if !self.checked_witnesses.insert((trait_def.id, ext.def)) {
+            return;
+        }
+
+        let mut ext_subst: BTreeMap<u32, TypeId> = BTreeMap::new();
+        unify_pattern(self.types, ext.receiver, actual, &mut ext_subst);
+
+        // Trait call sites only guarantee the member's names; rename the
+        // extension's `self`/parameters positionally onto them.
+        let mut renaming: BTreeMap<String, Term> = BTreeMap::new();
+        for (ext_name, member_name) in ext.param_names.iter().zip(member.param_names.iter()) {
+            renaming.insert(ext_name.clone(), Term::Var(member_name.clone()));
+        }
+        let result = Term::Var("__witness_result".to_string());
+
+        let mut facts: Vec<Prop> = Vec::new();
+        if let Some(self_name) = member.param_names.first() {
+            facts.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var(self_name.clone()),
+                    ty: actual,
+                },
+                span,
+            });
+        }
+        for (index, name) in member.param_names.iter().enumerate().skip(1) {
+            if let Some(ty) = member.params.get(index - 1) {
+                facts.push(Prop {
+                    kind: PropKind::TypeOf {
+                        term: Term::Var(name.clone()),
+                        ty: *ty,
+                    },
+                    span,
+                });
+            }
+        }
+        facts.extend(member.pre.clone());
+
+        let ext_name = self.symbols.get(ext.def).name.clone();
+        let contract = format!("{}::{}", trait_def.name, member.name);
+
+        let mut pre_failed = false;
+        for ext_pre in &ext.pre {
+            let ext_pre = self.substitute_prop_types(ext_pre, &ext_subst);
+            let ext_pre = subst_prop_with(&ext_pre, &renaming);
+            if !verify_goal(
+                self.types,
+                self.certificates,
+                &facts,
+                &ext_pre,
+                None,
+                self.nat_ty,
+            ) {
+                pre_failed = true;
+            }
+        }
+        if pre_failed {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-WITNESS-CONTRACT",
+                    format!("扩展函数 `{ext_name}` 的契约不满足 `{contract}` 的前件要求"),
+                )
+                .with_span(span),
+            );
+        }
+
+        let mut post_facts = facts.clone();
+        for ext_post in &ext.post {
+            let ext_post = self.substitute_prop_types(ext_post, &ext_subst);
+            let ext_post = subst_prop_with(&ext_post, &renaming);
+            post_facts.push(subst_self(&ext_post, Some(&result)));
+        }
+        let mut post_failed = false;
+        for member_post in &member.post {
+            let goal = subst_self(member_post, Some(&result));
+            if !verify_goal(
+                self.types,
+                self.certificates,
+                &post_facts,
+                &goal,
+                None,
+                self.nat_ty,
+            ) {
+                post_failed = true;
+            }
+        }
+        if post_failed {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-WITNESS-CONTRACT",
+                    format!("扩展函数 `{ext_name}` 的后件不足以证明 `{contract}` 的后件"),
+                )
+                .with_span(span),
+            );
+        }
+    }
+
     fn trait_extensions(
         &mut self,
         actual: TypeId,
@@ -4290,7 +4397,12 @@ impl<'a> Lowerer<'a> {
                 other => other,
             };
             match found {
-                LookupResult::Found(ext) => extensions.push(ext),
+                LookupResult::Found(ext_def) => {
+                    if let Some(ext_sig) = self.find_extension(ext_def).cloned() {
+                        self.check_witness_contract(def, member, &ext_sig, actual, span);
+                    }
+                    extensions.push(ext_def);
+                }
                 _ => return None,
             }
         }
