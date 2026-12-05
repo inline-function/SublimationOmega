@@ -1,128 +1,95 @@
-# 语法
+# 语法（简洁核心）
 
-## 顶层声明
-
-```text
-Program ::= { Struct | Union | Trait | Fun | Theorem | Axiom }
-
-Struct  ::= struct Ident [TypeParams] [ ( Field,* ) ] [ < Proposition > ]
-Field   ::= Ident : Type [ = Expr ]
-
-Union   ::= type Ident [TypeParams] = Type { | Type }
-
-Trait   ::= trait Ident [TypeParams] [ : Type,* ] { { FunSig } }
-FunSig  ::= fun Ident [TypeParams] ( Param,* ) [ < Proposition > ]
-             [ : Type [ < Proposition > ] ]
-
-Fun     ::= { Annotation } fun [TypeParams] [Receiver] Ident
-             [TypeParams] ( Param,* ) [ < Proposition > ]
-             [ : Type [ < Proposition > ] ]
-             ( = Expr | Block )
-
-Theorem ::= @theorem fun ...
-Axiom   ::= axiom Proposition
-Receiver ::= Type "." | "(" Type,* ")" "."
-Param    ::= [@list] Ident : Type [= Expr]
-```
-
-## 类型
+## 1. 类型
 
 ```text
-Type ::= TypeAtom { | TypeAtom }
-
-TypeAtom ::=
-    QualifiedIdent [TypeArgs]
-  | Primitive
-  | ( Type,* ) [< Proposition>] => Type [< Proposition>]
-  | Type . ( Type,* ) => Type
-  | ( Type,* )
-  | ( Type )
-
-Primitive ::= Nat | Int | Rat | Str | Bool | Null | Any | Nothing
-TypeArgs  ::= [ [Type,*] ]
+T ::= Nat
+    | Bool
+    | Unit
+    | (T, T)
+    | T -> T
+    | ListNat
+    | Any
+    | Nothing
 ```
 
-`forall`/rank-N/HKT 不在 v1 表面语法中。
+Lean 定义位于 `Sublimation/Typing.lean` 前的 `Sublimation/Syntax.lean`：
 
-## 表达式
+```lean
+inductive Ty
+  | nat | bool | unit
+  | tuple : Ty → Ty → Ty
+  | arrow : Ty → Ty → Ty
+  | listNat | any | nothing
+```
+
+## 2. 表达式
 
 ```text
-Expr ::=
-    if ( Expr ) Branch [else Branch]
-  | when ( Expr ) { { Arm } }
-  | do Block
-  | Lambda
-  | Block
-  | var Pattern [ : Type ] = Expr
-  | ProofChain
-  | Tuple
-  | Binary
-
-Lambda ::= { [TypeParams] [LambdaParams =>] [Expr] }
-LambdaParams ::= LambdaParam {, LambdaParam} [,]
-LambdaParam ::= Ident [: Type] | ( BindingList ) [: Type]
-
-Statement ::=
-    Var | BindVar | Fun | Theorem
-  | if [Proposition] Block [else Block]
-  | when [Proposition] { Proposition -> Block }
-  | ProofChain | Assert | AxiomStmt | Strategy | Witness | Expr
+e ::= x
+    | n | true | false | ()
+    | \x:T. e
+    | e e
+    | (e, e)
+    | nil
+    | cons e e
+    | matchList e e e
+    | if e then e else e
+    | let x:T = e in e
 ```
 
-## 模式
+Lean 内部使用 de Bruijn 索引：
+
+```lean
+inductive Expr
+  | var : Nat → Expr
+  | natLit : Nat → Expr
+  | boolLit : Bool → Expr
+  | unitLit : Expr
+  | lam : Ty → Expr → Expr
+  | app : Expr → Expr → Expr
+  | tuple : Expr → Expr → Expr
+  | nil : Expr
+  | cons : Expr → Expr → Expr
+  | matchList : Expr → Expr → Expr → Expr
+  | ite : Expr → Expr → Expr → Expr
+  | letE : Ty → Expr → Expr → Expr
+```
+
+约定：
+
+- `var 0` 是最内层绑定。
+- `matchList scrut nilBranch consBranch` 中，`consBranch` 的索引 0 是头，索引 1 是尾。
+- `letE T e body` 中，`body` 的索引 0 是 let 绑定变量。
+- lambda 与 let 都携带显式参数类型；核心不做类型推断。
+
+## 3. 上下文
 
 ```text
-Pattern ::=
-    Literal
-  | Ident [if Expr]
-  | is Type [ ( BindingList ) ]
-  | is ( BindingList )
-  | ( BindingList )
-  | else
-  | _
-
-BindingList ::= Ident [: Type] {, Ident [: Type]} [,]
+Γ ::= [] | T :: Γ
 ```
 
-约束：
+`Γ` 是类型栈，索引 0 为最内层。上下文查找：
 
-- 结构体 `is C(a, b)` 不写组件类型。
-- 元组 `is (a: T, b: U)` 写组件类型。
-- `var` / lambda 解构不写组件类型。
+```lean
+def Ctx.lookup : Ctx → Nat → Option Ty
+```
 
-## 命题
+## 4. 契约与伴生的表面记法
+
+前置条件 / 后置条件用 `< ... >` 书写：
 
 ```text
-Proposition ::=
-    Proposition (∧ | ∨ | → | ↔) PropositionAtom
-  | ¬ PropositionAtom
-  | ∀ Ident {, Ident} . Proposition
-  | ∃ Ident {, Ident} . Proposition
-  | ∀@ Ident . Proposition
-  | ∃@ Ident . Proposition
-  | < Proposition >
-  | CustomProposition
-  | Expr ( = | ≠ | < | ≤ | > | ≥ | : ) Expr
-  | ⊤ | ⊥
+f : (T*)<pre> => U<post>
 ```
 
-量词绑定不写类型；域写成前置条件：
-
-```text
-∀ n. (n : Nat) → P
-```
-
-## 契约
-
-- 前置条件 / 后置条件用 `< ... >` 书写。
 - `$` 是返回值内联引用。
 - `$n` 是第 n 个参数内联引用。
-- 后置条件中的 lambda 使用隐式参数 `$` 或显式参数。
+- `$filter` 是直接传给容器方法的匿名函数的伴生名。
+- 伴生命题写作 `f<args>`。
 
-## 受信公理
+文档层使用名字与 `$`/`$n`；Lean 核心用 `Contract.Ref` 与 `Contract.inlineEnv` 表示同样的绑定关系。
 
-```text
-axiom Proposition
-```
+## 5. 推迟的语法
 
-受信公理属于当前声明的信任集合 `Ax`，不参与语义证明。
+trait、泛型、union、`IO[T]`、模块、`when`、`var` 语句、模式收窄、完整 `Program` 语法均不在简洁核心中。

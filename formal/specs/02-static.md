@@ -1,216 +1,179 @@
-# 静态语义
-
-静态语义包含：作用域、绑定、声明良构性、typing、子类型、泛型、trait、模式收窄。
+# 静态语义（简洁核心）
 
 ## 1. 上下文
 
 ```text
-Γ ::= ∅ | Γ, x : T | Γ, T <: U | Γ, C
+Γ ::= [] | T :: Γ
 ```
 
-- `x : T`：变量绑定。
-- `T <: U`：子类型假设。
-- `C`：trait 约束/字典。
+`Γ` 是类型栈；索引 0 为最内层绑定。Lean 中 `Ctx := List Ty`，查找为 `Ctx.lookup`，并带有以下引理：
 
-## 2. 类型
+- `lookup_zero`
+- `lookup_succ`
+- `lookup_append_lt`
+- `lookup_append_ge`
+- `lookup_append_remove`
+- `lookup_append_remove_two`
 
-```text
-T ::= Nat | Int | Rat | Str | Bool | Null | Any | Nothing
-    | (T, U)
-    | Named D[T*]
-    | Union[T*]
-    | (T*) => T
-    | (T*)<pre> => T<post>
-    | Forall a*. T
-    | a
-    | Trait D[T*]
-    | IO[T]
-```
+这些引理服务于移位（shifting）与替换（substitution）。
 
-## 3. 子类型
+## 2. 子类型
 
- judgment：
+judgment：
 
 ```text
 Γ ⊢ T <: U
 ```
+
+核心片段中 `Γ` 不影响子类型，因此 Lean 写作 `Sub T U`。
 
 规则：
 
 ```text
-Γ ⊢ T <: T
+T <: T
 
-Γ ⊢ Nat <: Int      Γ ⊢ Int <: Rat
+T <: U    U <: V
+----------------
+T <: V
 
-Γ ⊢ T <: Any
-Γ ⊢ Nothing <: T
+T <: Any
 
-Γ ⊢ T1 <: U1   Γ ⊢ T2 <: U2
---------------------------------
-Γ ⊢ (T1, T2) <: (U1, U2)
+Nothing <: T
 
-Γ ⊢ Ti <: U
---------------------------
-Γ ⊢ Union[T1, ..., Tn] <: U
+A <: A'    B <: B'
+--------------------
+(A, B) <: (A', B')
 
-Γ ⊢ T <: Ui
---------------------------
-Γ ⊢ T <: Union[U1, ..., Un]
-
-Γ ⊢ U1 <: T1   Γ ⊢ T2 <: U2
---------------------------------
-Γ ⊢ (T1) => T2 <: (U1) => U2
-
-Γ ⊢ T <: U
---------------------------
-Γ ⊢ IO[T] <: IO[U]
-
-Γ ⊢ Trait D[T*] <: Trait E[U*]      (父 trait)
+A' <: A    B <: B'
+--------------------
+(A -> B) <: (A' -> B')
 ```
 
-泛型 variance：
+最后一条即函数参数逆变、返回值协变。
 
-- 协变：`T <: U => F[T] <: F[U]`
-- 逆变：`U <: T => F[T] <: F[U]`
-- 不变：`T <: U` 且 `U <: T`
+**不做**：trait 子类型、union 子类型、泛型 variance、`Nat <: Int <: Rat` 等完整数值塔。
 
-variance 由字段/成员位置推导。
+Lean 文件：`Sublimation/Subtyping.lean`。其中还提供：
 
-## 4. typing
+- `Sub.base_inv`：基础类型的超类型只能是自身或 `Nothing`
+- `Sub.nothing_inv`：`T <: Nothing` 推出 `T = Nothing`
+- `Sub.arrow_inv`：箭头类型的超类型反演
+- `Sub.arrow_arrow_inv`：函数子类型反演
 
- judgment：
+## 3. typing
+
+judgment：
 
 ```text
 Γ ⊢ e : T
 ```
 
-### 基础
+### 变量与字面量
 
 ```text
-Γ(x) = T
---------------
-Γ ⊢ x : T
+Γ[n] = T
+-----------
+Γ ⊢ var n : T
 
 Γ ⊢ n : Nat
-Γ ⊢ s : Str
-Γ ⊢ True : Bool
-Γ ⊢ False : Bool
-Γ ⊢ null : Null
+Γ ⊢ true : Bool
+Γ ⊢ false : Bool
+Γ ⊢ () : Unit
 ```
 
-### 构造子
+### 函数
 
 ```text
-Γ ⊢ ei : Ti
-----------------------------
-Γ ⊢ C(e*) : Named C[T*]
+Γ, T ⊢ body : U
+-------------------------
+Γ ⊢ (\x:T. body) : T -> U
+
+Γ ⊢ f : T -> U    Γ ⊢ a : T
+-----------------------------
+Γ ⊢ f a : U
 ```
 
-### 函数与调用
+### 元组、列表、匹配
 
 ```text
-Γ, x : T ⊢ e : U
-----------------------------
-Γ ⊢ (x : T) => e : (T) => U
+Γ ⊢ a : A    Γ ⊢ b : B
+-------------------------
+Γ ⊢ (a, b) : (A, B)
 
-Γ ⊢ f : (T*) => U
-Γ ⊢ ei : Ti
-----------------------------
-Γ ⊢ f(e*) : U
-```
+Γ ⊢ nil : ListNat
 
-契约函数类型在调用时：
+Γ ⊢ h : Nat    Γ ⊢ t : ListNat
+--------------------------------
+Γ ⊢ cons h t : ListNat
 
-- 检查前置条件。
-- 注入后置条件。
-
-### if / when
-
-```text
-Γ ⊢ c : Bool
+Γ ⊢ e : ListNat
 Γ ⊢ e1 : T
-Γ ⊢ e2 : T
---------------------
-Γ ⊢ if c e1 e2 : T
-
-Γ ⊢ s : T
-Γ, pattern : T ⊢ e_i : U
-...
---------------------
-Γ ⊢ when s { arms } : U
+Γ, Nat, ListNat ⊢ e2 : T
+--------------------------------
+Γ ⊢ matchList e e1 e2 : T
 ```
 
-### 泛型
+`cons` 分支中索引 0 为头（`Nat`），索引 1 为尾（`ListNat`）。
+
+### if / let
 
 ```text
-Γ, a ⊢ e : T
-----------------------
-Γ ⊢ e : Forall a. T
+Γ ⊢ c : Bool    Γ ⊢ t : T    Γ ⊢ e : T
+--------------------------------------
+Γ ⊢ if c then t else e : T
 
-Γ ⊢ f : Forall a. T
---------------------------
-Γ ⊢ f[U] : T[a := U]
-```
-
-### trait
-
-```text
-Γ ⊢ T : Trait D
-Γ ⊢ T <: Trait D
-```
-
-trait 约束：
-
-```text
-Γ, T : Trait D ⊢ e : U
-----------------------------
-Γ ⊢ e : U
-```
-
-字典/见证：
-
-```text
-Γ ⊢ witness(T, D) : Dict D
-```
-
-### 模式收窄
-
-```text
-Γ, x : C ⊢ e : T
-------------------------
-Γ ⊢ when (x) { is C -> e } : T
+Γ ⊢ e : T    Γ, T ⊢ body : U
+-----------------------------
+Γ ⊢ let x:T = e in body : U
 ```
 
 ### 子类型收窄
 
 ```text
-Γ ⊢ e : T      Γ ⊢ T <: U
---------------------------
+Γ ⊢ e : T    T <: U
+--------------------
 Γ ⊢ e : U
 ```
 
-## 5. 良构性
+Lean 文件：`Sublimation/Typing.lean`。
 
-- 所有类型名在作用域内可解析。
-- 泛型 arity 正确。
-- trait 约束的 trait 存在。
-- 契约中的变量在内联引用范围内。
-- 模式绑定不重复。
-- `when` 分支穷尽。
-- `is` 结构体解构不写组件类型；tuple 解构可写。
+## 4. 作用域与良构性
 
-## 6. 声明良构性
+核心的良构性要求：
 
-- `struct` 字段类型良构。
-- `type` 联合成员是可运行时判别的类型。
-- 别名无循环。
-- `fun` 的参数/返回/契约类型良构。
-- `@theorem` 的后置条件是命题。
-- `axiom` 命题良构。
+- 所有变量索引在上下文中可解析。
+- lambda 与 let 的参数类型是 `Ty`。
+- `matchList` 的 cons 分支只使用头（`Nat`）与尾（`ListNat`）两个绑定。
+- 子类型只连接 `Ty`，不涉及 trait 约束或泛型 arity。
 
-## 7. 静态语义与证明器的接口
+更完整的声明良构性（struct 字段、union 成员、trait 约束、模式穷尽）**推迟**。
 
-- typing 决定表达式的类型。
-- 契约的 `T` 是命题中的类型判断对象。
-- 伴生命题只依赖函数类型和契约，不依赖求值。
-- 受信公理集合 `Ax` 不参与 typing，只参与可证关系。
+## 5. 移位与替换
+
+为保证应用与列表匹配的动态语义，核心实现了：
+
+- `shiftAux` / `shiftN`：自由变量移位
+- `substAux` / `substTop`：单变量替换
+- `subst2Aux` / `substTwo`：双变量同时替换（用于 `matchList` 的 cons 分支）
+
+关键 typing 引理：
+
+```text
+HasType Γ e T → HasType (Δ ++ Γ) (shiftN |Δ| e) T
+
+HasType Γ s T →
+HasType (Δ ++ T :: Γ) body U →
+HasType (Δ ++ Γ) (substAux |Δ| s body) U
+
+HasType Γ s0 T0 → HasType Γ s1 T1 →
+HasType (T0 :: T1 :: Γ) body U →
+HasType Γ (substTwo s0 s1 body) U
+```
+
+这些引理是 preservation 的核心前置条件，均未使用 `sorry`。
+
+## 6. 与上下文系统的接口
+
+- typing 只决定表达式的类型，不检查前置/后置条件。
+- 契约与伴生命题是独立的语义层，见 `04-context.md`。
+- 受信公理不参与 typing，只参与可证关系。

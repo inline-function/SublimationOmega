@@ -3,6 +3,7 @@
 *.ir.txt
 /dist
 node_modules/
+formal/proofs/.lake/
 tests/conformance/cases/*/out/
 stdlib-tmp.txt
 *.log

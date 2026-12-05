@@ -1,138 +1,119 @@
-# 动态语义
+# 动态语义（简洁核心）
 
 ## 1. 值
 
 ```text
-v ::=
-    n | i | r | s | true | false | null
-  | (v, v)
-  | C(v*)
-  | closure Γ (x : T) => e
-  | dict witness
-  | ()
+v ::= n
+    | true | false
+    | ()
+    | \x:T. body
+    | (v, v)
+    | nil
+    | cons v v
 ```
 
-## 2. 环境
+Lean 中 `IsVal : Expr → Prop` 精确刻画这些形式。
+
+## 2. 小步归约
+
+judgment：
 
 ```text
-ρ ::= ∅ | ρ, x ↦ v
+e ⟶ e'
 ```
+
+核心规则：
+
+```text
+f ⟶ f'
+-------------
+f a ⟶ f' a
+
+a ⟶ a'
+-----------------
+v a ⟶ v a'        (v 是值)
+
+(\x:T. body) v ⟶ body[v/x]     (v 是值)
+
+a ⟶ a'                 b ⟶ b'
+------------            -----------------
+(a, b) ⟶ (a', b)        (v, b) ⟶ (v, b')
+
+h ⟶ h'                 t ⟶ t'
+--------------          -----------------
+cons h t ⟶ cons h' t    cons v t ⟶ cons v t'
+
+matchList nil e1 e2 ⟶ e1
+matchList (cons h t) e1 e2 ⟶ e2[h, t]
+
+e ⟶ e'
+-------------------------------
+matchList e e1 e2 ⟶ matchList e' e1 e2
+
+if true then t else e ⟶ t
+if false then t else e ⟶ e
+c ⟶ c'
+--------------------------
+if c then t else e ⟶ if c' then t else e
+
+e ⟶ e'
+---------------------------
+let x:T = e in body ⟶ let x:T = e' in body
+
+let x:T = v in body ⟶ body[v/x]     (v 是值)
+```
+
+Lean 文件：`Sublimation/Semantics.lean` 中的 `Step`。
 
 ## 3. big-step 求值
 
- judgment：
+judgment：
 
 ```text
-ρ ⊢ e ⇓ v
+e ⇓ v
 ```
 
-### 变量/字面量
+规则与上面的小程序对应：
 
-```text
-ρ(x) = v
-------------
-ρ ⊢ x ⇓ v
+- 字面量与 lambda 求值到自身。
+- 应用先求值函数到 lambda，再求值实参，再对替换后的 body 求值。
+- 元组、`nil`、`cons` 逐分量求值。
+- `matchList` 根据 scrutinee 求值到 `nil` 或 `cons` 选择分支。
+- `if` 根据条件选择分支。
+- `let` 求值绑定表达式，再对替换后的 body 求值。
 
-ρ ⊢ n ⇓ n
-ρ ⊢ s ⇓ s
-ρ ⊢ true ⇓ true
-ρ ⊢ false ⇓ false
-ρ ⊢ null ⇓ null
-```
+Lean 文件：`Sublimation/Semantics.lean` 中的 `Eval`。
 
-### 元组/构造子
-
-```text
-ρ ⊢ ei ⇓ vi
---------------------
-ρ ⊢ (e*) ⇓ (v*)
-
-ρ ⊢ ei ⇓ vi
---------------------
-ρ ⊢ C(e*) ⇓ C(v*)
-```
-
-### 函数/调用
-
-```text
-ρ ⊢ e ⇓ closure ρ' (x : T) => body
-ρ ⊢ arg ⇓ v
-ρ', x ↦ v ⊢ body ⇓ result
-------------------------------------
-ρ ⊢ e(arg) ⇓ result
-```
-
-### if
-
-```text
-ρ ⊢ c ⇓ true    ρ ⊢ e1 ⇓ v
-----------------------------
-ρ ⊢ if c e1 e2 ⇓ v
-
-ρ ⊢ c ⇓ false   ρ ⊢ e2 ⇓ v
-----------------------------
-ρ ⊢ if c e1 e2 ⇓ v
-```
-
-### when / 模式
-
-```text
-ρ ⊢ s ⇓ C(v*)
-ρ, pattern(C(v*)) ⊢ branch ⇓ v
---------------------------------
-ρ ⊢ when s { ... } ⇓ v
-```
-
-模式匹配生成绑定：
-
-```text
-match(C(v*), is C(x*)) = [x_i ↦ v_i]
-```
-
-### var / let
-
-```text
-ρ ⊢ e ⇓ v
-ρ, x ↦ v ⊢ body ⇓ result
---------------------------
-ρ ⊢ (var x = e; body) ⇓ result
-```
-
-### trait 分发
-
-```text
-ρ ⊢ receiver ⇓ v
-ρ ⊢ dict ⇓ d
-d.member(v) ⇓ result
---------------------------
-ρ ⊢ receiver.member(args) ⇓ result
-```
+`Eval.isVal` 证明 big-step 求值结果一定是值。
 
 ## 4. 契约的动态语义
 
-- 前置条件在调用前检查。
-- 后置条件在调用后检查。
+核心只形式化**语义层**，不把前置/后置条件变成运行时错误处理：
+
+- 前置条件在调用前必须成立。
+- 后置条件在调用后必须成立。
 - `$` 绑定返回值。
 - `$n` 绑定第 n 个实参。
+- 违反前置/后置条件表示程序不满足其规范，而不是新增运行时异常语义。
 
-契约不是运行时错误处理机制；在形式化中，违反前置/后置条件表示程序不满足其规范。
+具体定义见 `Sublimation/Contract.lean`。
 
 ## 5. 受信公理
 
-受信公理没有动态规则；它们只扩展可证关系的前提。
+受信公理没有动态规则；它们只扩展可证关系的前提。动态语义不依赖受信公理。
 
-## 6. IO
+## 6. 推迟
 
-`IO[T]` 在 v1 形式化中作为抽象 effect：
-
-```text
-ρ ⊢ action ⇓ io-result
-```
-
-不形式化真实文件系统、网络、并发运行时。
+- trait 分发、字典、扩展函数
+- `IO[T]` 与真实 IO/并发/文件系统
+- `when` 模式匹配与收窄
+- 完整 v1 的模块与顶层声明求值
 
 ## 7. 与类型健全性的接口
 
-- 值有类型 `v : T`。
-- 求值保持类型：`Γ ⊢ e : T` 且 `ρ ⊨ Γ` 且 `ρ ⊢ e ⇓ v`，则 `v : T`。
-- 进度：良类型封闭表达式要么是值，要么能继续求值。
+- `IsVal` 给出值的语法判定。
+- `progress`：封闭良类型表达式要么是值，要么能走一步。
+- `preservation`：一步归约保持类型。
+- `type_soundness`：封闭良类型表达式不会 stuck。
+
+详见 `05-metatheory.md`。
