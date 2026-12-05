@@ -55,6 +55,64 @@ SUBL_TIMING=1
 
 用于标准定理库，避免在大量全局事实下调用完整证明器。
 
+### 4. 事实栈改为长度检查点
+
+`lower` 中大量
+
+```text
+let saved = self.facts.clone();
+... push ...
+self.facts = saved;
+```
+
+改为记录 `facts.len()` 并在作用域结束时 `truncate`。每个 `when` 分支、`if`
+分支、lambda 和证明块不再深拷贝整个事实集合；函数入口也直接在已有全局事实上
+继续 push，结束时回到基线，而不是每个函数都 `global_facts.to_vec()`。
+
+实测 `stdlib-usage` 的 `lower bodies`：
+
+```text
+约 458ms → 约 264ms
+```
+
+### 5. 后件按合取拆分并优先命中事实
+
+`verify_goal` 现在：
+
+1. 先把 `And` 后件递归拆成独立子目标；
+2. 每个子目标先做忽略 span 的结构相等匹配，直接命中已有的 `axiom` 事实；
+3. 再尝试 `#ring` / `#simp` 的归一化快速路径；
+4. 最后才进入完整证明器与 Farkas 证书提取。
+
+这让 `filter` / `map` / `append` / `reverse` / `take` / `drop` 这类已经把后件写成
+`axiom` 的扩展不再对量词成员关系做完整搜索，也避免对已命中的事实运行线性算术
+证书提取。
+
+实测：
+
+```text
+扩展后件检查：约 12–47ms → 约 0.1–0.25ms
+算术定理后件：约 20ms   → 小于 0.1ms
+```
+
+### 6. 避免函数签名重复克隆
+
+函数体主循环直接借用 `&FunSig`，不再对每个函数执行
+`sigs.get(&key).cloned()`。
+
+### 7. 综合结果
+
+`tests/conformance/cases/stdlib-usage`（12 个文件，完整 stdlib）：
+
+```text
+lower bodies：约 458ms → 约 58ms
+lower 总计：  约 480ms → 约 61ms
+compile 总计：约 500ms → 约 88ms
+```
+
+阶段计时现在还会输出 `lower fn-loop` 与 `lower ext-loop`，便于区分普通函数与
+扩展函数的成本。
+
 ## 多线程边界
 
 当前安全收益最高的是：

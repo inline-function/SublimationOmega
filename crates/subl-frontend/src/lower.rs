@@ -72,7 +72,24 @@ fn verify_goal(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    if !prove_with_types(types, facts, goal, self_term, nat_ty) {
+    // Split conjunctions so each postcondition is checked independently. This
+    // lets a directly asserted fact short-circuit the general proof search and,
+    // importantly, avoids running linear-arithmetic certificate extraction over
+    // quantified membership facts that are already present verbatim.
+    if let PropKind::And(lhs, rhs) = &goal.kind {
+        return verify_goal(types, certificates, facts, lhs, self_term, nat_ty)
+            && verify_goal(types, certificates, facts, rhs, self_term, nat_ty);
+    }
+    if facts.iter().any(|fact| prop_eq_ignore_span(fact, goal)) {
+        return true;
+    }
+    // Cheap, sound normalization checks first: reflexive semiring identities and
+    // closed-term simplification do not need the fact-based proof search.
+    if ring_prove(goal) || simp_prove(goal) {
+        return true;
+    }
+    let proved = prove_with_types(types, facts, goal, self_term, nat_ty);
+    if !proved {
         return false;
     }
     if let Some(proofs) = farkas_certificates(facts, goal, self_term) {
@@ -94,8 +111,8 @@ use crate::parser::{
     PropAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
 };
 use crate::prove::{
-    farkas_certificates, linarith_prove, prove_with_types, ring_prove, simp_prove, subst_prop_with,
-    subst_self, subst_term, subst_term_with,
+    farkas_certificates, linarith_prove, prop_eq_ignore_span, prove_with_types, ring_prove,
+    simp_prove, subst_prop_with, subst_self, subst_term, subst_term_with,
 };
 
 #[derive(Clone)]
@@ -1328,7 +1345,7 @@ pub fn lower(
             type_params_map: BTreeMap::new(),
             props: &mut props,
             certificates: &mut certificates,
-            facts: Vec::new(),
+            facts: global_facts.clone(),
             last_facts: Vec::new(),
             global_facts: &global_facts,
             theorems: &theorem_forms,
@@ -1337,12 +1354,13 @@ pub fn lower(
         };
 
         if !unsupported {
+            let fn_loop_start = std::time::Instant::now();
             for fun in &ast.funs {
                 if fun.receiver.is_some() || fun.is_root {
                     continue;
                 }
                 let key = qualified(&fun.module, &fun.name);
-                let Some(sig) = sigs.get(&key).cloned() else {
+                let Some(sig) = sigs.get(&key) else {
                     continue;
                 };
                 if fun.module.is_empty() && fun.name == "main" {
@@ -1352,7 +1370,7 @@ pub fn lower(
                     continue;
                 }
                 let fn_start = timing.then(std::time::Instant::now);
-                lowerer.lower_function(fun, &sig);
+                lowerer.lower_function(fun, sig);
                 if let Some(start) = fn_start {
                     if start.elapsed() > std::time::Duration::from_millis(4) {
                         eprintln!(
@@ -1364,7 +1382,11 @@ pub fn lower(
                     }
                 }
             }
+            if timing {
+                eprintln!("lower fn-loop={:?}", fn_loop_start.elapsed());
+            }
 
+            let ext_loop_start = std::time::Instant::now();
             for (index, ext) in &pending_exts {
                 if ast.funs[*index].has_errors {
                     continue;
@@ -1381,6 +1403,9 @@ pub fn lower(
                         );
                     }
                 }
+            }
+            if timing {
+                eprintln!("lower ext-loop={:?}", ext_loop_start.elapsed());
             }
         }
     }
@@ -1683,20 +1708,18 @@ impl<'a> Lowerer<'a> {
                 .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
                 .collect(),
         );
-        let saved_facts = std::mem::replace(&mut self.facts, {
-            let mut initial = self.global_facts.to_vec();
-            for (param, ty) in fun.params.iter().zip(sig.params.iter()) {
-                initial.push(Prop {
-                    kind: PropKind::TypeOf {
-                        term: Term::Var(param.name.clone()),
-                        ty: *ty,
-                    },
-                    span: fun.span,
-                });
-            }
-            initial.extend(sig.pre.clone());
-            initial
-        });
+        let base_len = self.global_facts.len();
+        self.facts.truncate(base_len);
+        for (param, ty) in fun.params.iter().zip(sig.params.iter()) {
+            self.facts.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var(param.name.clone()),
+                    ty: *ty,
+                },
+                span: fun.span,
+            });
+        }
+        self.facts.extend(sig.pre.iter().cloned());
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
@@ -1788,7 +1811,7 @@ impl<'a> Lowerer<'a> {
         self.locals = saved_locals;
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
-        self.facts = saved_facts;
+        self.facts.truncate(base_len);
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
@@ -1807,27 +1830,25 @@ impl<'a> Lowerer<'a> {
                 .map(|(index, param)| (param.name.clone(), (index as u32, param.kind)))
                 .collect(),
         );
-        let saved_facts = std::mem::replace(&mut self.facts, {
-            let mut initial = self.global_facts.to_vec();
-            initial.push(Prop {
+        let saved_facts = std::mem::take(&mut self.facts);
+        self.facts.extend_from_slice(self.global_facts);
+        self.facts.push(Prop {
+            kind: PropKind::TypeOf {
+                term: Term::Var("self".to_string()),
+                ty: ext.receiver,
+            },
+            span: fun.span,
+        });
+        for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
+            self.facts.push(Prop {
                 kind: PropKind::TypeOf {
-                    term: Term::Var("self".to_string()),
-                    ty: ext.receiver,
+                    term: Term::Var(param.name.clone()),
+                    ty: *ty,
                 },
                 span: fun.span,
             });
-            for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
-                initial.push(Prop {
-                    kind: PropKind::TypeOf {
-                        term: Term::Var(param.name.clone()),
-                        ty: *ty,
-                    },
-                    span: fun.span,
-                });
-            }
-            initial.extend(ext.pre.clone());
-            initial
-        });
+        }
+        self.facts.extend(ext.pre.iter().cloned());
         let saved_module = std::mem::replace(&mut self.current_module, ext.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
@@ -4831,23 +4852,22 @@ impl<'a> Lowerer<'a> {
                 else_branch,
             } => {
                 let cond_prop = self.bool_prop(cond);
-                let saved = self.facts.clone();
+                let facts_mark = self.facts.len();
                 self.facts.push(cond_prop.clone());
                 self.check_post_body(then_branch, goals);
-                self.facts = saved;
+                self.facts.truncate(facts_mark);
 
                 if let Some(branch) = else_branch {
-                    let saved = self.facts.clone();
                     self.facts.push(Prop {
                         kind: PropKind::Not(Box::new(cond_prop)),
                         span: branch.span,
                     });
                     self.check_post_body(branch, goals);
-                    self.facts = saved;
+                    self.facts.truncate(facts_mark);
                 }
             }
             ExprKindAst::Block(stmts) => {
-                let saved = self.facts.clone();
+                let facts_mark = self.facts.len();
                 let mut checked_term = false;
                 for (index, stmt) in stmts.iter().enumerate() {
                     match stmt {
@@ -4916,7 +4936,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
-                self.facts = saved;
+                self.facts.truncate(facts_mark);
             }
             _ => {
                 let Some(term) = self.resolve_term(body) else {
@@ -5454,7 +5474,7 @@ impl<'a> Lowerer<'a> {
             },
         };
 
-        let saved_facts = self.facts.clone();
+        let facts_mark = self.facts.len();
         let saved_locals = self.locals.clone();
         let saved_names = self.local_names.clone();
         self.facts.push(cond_prop.clone());
@@ -5508,7 +5528,7 @@ impl<'a> Lowerer<'a> {
             )
         };
         let then_ty = self.type_of(then_id);
-        self.facts = saved_facts.clone();
+        self.facts.truncate(facts_mark);
         self.locals = saved_locals.clone();
         self.local_names = saved_names.clone();
 
@@ -5520,7 +5540,7 @@ impl<'a> Lowerer<'a> {
                 });
                 let else_id = self.expr_expected(branch, expected);
                 let else_id = self.align_to_expected(else_id, expected, span);
-                self.facts = saved_facts;
+                self.facts.truncate(facts_mark);
                 self.locals = saved_locals;
                 self.local_names = saved_names;
                 let else_ty = self.type_of(else_id);
@@ -5545,7 +5565,7 @@ impl<'a> Lowerer<'a> {
                 (Some(else_id), result_ty)
             }
             None => {
-                self.facts = saved_facts;
+                self.facts.truncate(facts_mark);
                 self.locals = saved_locals;
                 self.local_names = saved_names;
                 if !is_subtype(self.types, then_ty, self.null_ty) {
@@ -5592,23 +5612,22 @@ impl<'a> Lowerer<'a> {
         );
         let cond_prop = self.bool_prop(cond);
 
-        let saved = self.facts.clone();
+        let facts_mark = self.facts.len();
         self.facts.push(cond_prop.clone());
         let then_id = self.expr_expected(then_branch, expected);
         let then_id = self.align_to_expected(then_id, expected, span);
-        self.facts = saved;
+        self.facts.truncate(facts_mark);
         let then_ty = self.type_of(then_id);
 
         let (else_id, result_ty) = match else_branch {
             Some(branch) => {
-                let saved = self.facts.clone();
                 self.facts.push(Prop {
                     kind: PropKind::Not(Box::new(cond_prop)),
                     span: branch.span,
                 });
                 let else_id = self.expr_expected(branch, expected);
                 let else_id = self.align_to_expected(else_id, expected, span);
-                self.facts = saved;
+                self.facts.truncate(facts_mark);
                 let else_ty = self.type_of(else_id);
                 let result_ty = match expected {
                     Some(expected_ty)
@@ -7053,7 +7072,7 @@ impl<'a> Lowerer<'a> {
 
         let saved_locals = self.locals.clone();
         let saved_names = self.local_names.clone();
-        let saved_facts = self.facts.clone();
+        let facts_mark = self.facts.len();
         let mut lowered: Vec<Param> = Vec::new();
         let mut projections: Vec<ExprId> = Vec::new();
         let mut seen = BTreeSet::new();
@@ -7143,7 +7162,7 @@ impl<'a> Lowerer<'a> {
                 span,
             )
         };
-        self.facts = saved_facts;
+        self.facts.truncate(facts_mark);
         self.locals = saved_locals;
         self.local_names = saved_names;
 
@@ -7293,7 +7312,7 @@ impl<'a> Lowerer<'a> {
                     .insert(param.name.clone(), param.name.clone());
             }
         }
-        let saved_facts = self.facts.clone();
+        let facts_mark = self.facts.len();
         if let Some(contract) = contract {
             for param in &lowered {
                 self.facts.push(Prop {
@@ -7316,7 +7335,7 @@ impl<'a> Lowerer<'a> {
             None => body_id,
         };
         let ret = declared_ret.unwrap_or(body_ty);
-        self.facts = saved_facts;
+        self.facts.truncate(facts_mark);
         self.locals = saved;
         self.local_names = saved_local_names;
 
@@ -7500,7 +7519,7 @@ impl<'a> Lowerer<'a> {
     fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
         let saved = self.locals.clone();
         let saved_names = self.local_names.clone();
-        let saved_facts = self.facts.clone();
+        let facts_mark = self.facts.len();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
         self.local_companions.push(BTreeMap::new());
@@ -7655,12 +7674,12 @@ impl<'a> Lowerer<'a> {
                                 );
                             }
                         } else if let PropKind::Implies(required, result) = &form_prop.kind {
-                            let mut facts = self.facts.clone();
-                            facts.extend(premise_props.clone());
+                            let facts_mark = self.facts.len();
+                            self.facts.extend(premise_props.iter().cloned());
                             if !verify_goal(
                                 self.types,
                                 self.certificates,
-                                &facts,
+                                &self.facts,
                                 required,
                                 None,
                                 self.nat_ty,
@@ -7671,6 +7690,7 @@ impl<'a> Lowerer<'a> {
                                         .with_span(*prove_span),
                                 );
                             }
+                            self.facts.truncate(facts_mark);
                             if !Self::prop_eq_ignore_span(&conclusion_prop, result) {
                                 proven = false;
                                 self.diags.push(
@@ -7689,12 +7709,12 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     } else {
-                        let mut facts = self.facts.clone();
-                        facts.extend(premise_props.clone());
+                        let facts_mark = self.facts.len();
+                        self.facts.extend(premise_props.iter().cloned());
                         if !verify_goal(
                             self.types,
                             self.certificates,
-                            &facts,
+                            &self.facts,
                             &conclusion_prop,
                             None,
                             self.nat_ty,
@@ -7705,6 +7725,7 @@ impl<'a> Lowerer<'a> {
                                     .with_span(*prove_span),
                             );
                         }
+                        self.facts.truncate(facts_mark);
                     }
 
                     let form_id = form_prop
@@ -7769,23 +7790,22 @@ impl<'a> Lowerer<'a> {
                 } => {
                     let cond_prop = self.prop_from_ast(cond, *proof_span);
                     let cond_id = self.intern_prop(cond_prop.clone());
-                    let base = self.facts.clone();
+                    let base_mark = self.facts.len();
 
-                    self.facts = base.clone();
                     self.facts.push(cond_prop.clone());
                     let then_expr = self.lower_block(then_block, *proof_span);
-                    let then_facts = self.last_facts.clone();
+                    let then_facts = std::mem::take(&mut self.last_facts);
 
                     let (else_expr, else_facts) = if let Some(else_block) = else_block {
-                        self.facts = base.clone();
+                        self.facts.truncate(base_mark);
                         self.facts.push(Prop {
                             kind: PropKind::Not(Box::new(cond_prop.clone())),
                             span: *proof_span,
                         });
                         let expr = self.lower_block(else_block, *proof_span);
-                        (Some(expr), self.last_facts.clone())
+                        (Some(expr), std::mem::take(&mut self.last_facts))
                     } else {
-                        self.facts = base.clone();
+                        self.facts.truncate(base_mark);
                         self.facts.push(Prop {
                             kind: PropKind::Not(Box::new(cond_prop.clone())),
                             span: *proof_span,
@@ -7793,8 +7813,9 @@ impl<'a> Lowerer<'a> {
                         (None, self.facts.clone())
                     };
 
-                    self.facts = base.clone();
-                    let common = Self::common_props(&then_facts, &else_facts, &base);
+                    self.facts.truncate(base_mark);
+                    let common =
+                        Self::common_props(&then_facts, &else_facts, &self.facts[..base_mark]);
                     if common.is_empty() {
                         self.diags.push(Diagnostic {
                             code: "W-NO-COMMON-PROP".to_string(),
@@ -7804,7 +7825,7 @@ impl<'a> Lowerer<'a> {
                             notes: Vec::new(),
                         });
                     } else {
-                        self.facts.extend(common.clone());
+                        self.facts.extend(common.iter().cloned());
                     }
                     lowered.push(self.hir.add_expr(
                         ExprKind::ProofIf {
@@ -7824,30 +7845,35 @@ impl<'a> Lowerer<'a> {
                 } => {
                     let condition_prop = self.prop_from_ast(scrutinee, *proof_span);
                     let condition_id = self.intern_prop(condition_prop.clone());
-                    let base = self.facts.clone();
+                    let base_mark = self.facts.len();
                     let mut lowered_arms = Vec::new();
                     let mut common: Option<Vec<Prop>> = None;
                     for arm in arms {
                         let arm_prop = self.prop_from_ast(&arm.condition, arm.span);
                         let arm_id = self.intern_prop(arm_prop.clone());
-                        self.facts = base.clone();
+                        self.facts.truncate(base_mark);
                         self.facts.push(arm_prop);
                         let expr = self.lower_block(&arm.body, arm.span);
-                        let arm_facts = self.last_facts.clone();
+                        let arm_facts = std::mem::take(&mut self.last_facts);
                         common = Some(match common {
-                            None => arm_facts
-                                .into_iter()
-                                .filter(|prop| {
-                                    !base
-                                        .iter()
-                                        .any(|base_prop| Self::prop_eq_ignore_span(base_prop, prop))
-                                })
-                                .collect(),
-                            Some(previous) => Self::common_props(&previous, &arm_facts, &base),
+                            None => {
+                                let base = &self.facts[..base_mark];
+                                arm_facts
+                                    .into_iter()
+                                    .filter(|prop| {
+                                        !base.iter().any(|base_prop| {
+                                            Self::prop_eq_ignore_span(base_prop, prop)
+                                        })
+                                    })
+                                    .collect()
+                            }
+                            Some(previous) => {
+                                Self::common_props(&previous, &arm_facts, &self.facts[..base_mark])
+                            }
                         });
                         lowered_arms.push((arm_id, expr));
                     }
-                    self.facts = base.clone();
+                    self.facts.truncate(base_mark);
                     let common = common.unwrap_or_default();
                     if common.is_empty() {
                         self.diags.push(Diagnostic {
@@ -7858,7 +7884,7 @@ impl<'a> Lowerer<'a> {
                             notes: Vec::new(),
                         });
                     } else {
-                        self.facts.extend(common.clone());
+                        self.facts.extend(common.iter().cloned());
                     }
                     lowered.push(self.hir.add_expr(
                         ExprKind::ProofWhen {
@@ -8012,7 +8038,7 @@ impl<'a> Lowerer<'a> {
         self.last_facts = self.facts.clone();
         self.locals = saved;
         self.local_names = saved_names;
-        self.facts = saved_facts;
+        self.facts.truncate(facts_mark);
         self.hir.add_expr(
             ExprKind::Block {
                 stmts: lowered,
@@ -8146,7 +8172,7 @@ impl<'a> Lowerer<'a> {
         let mut lowered = Vec::new();
         let mut result_ty: Option<TypeId> = None;
         let mut body_types: Vec<TypeId> = Vec::new();
-        let outer_facts = self.facts.clone();
+        let outer_len = self.facts.len();
         let mut branch_props: Vec<Prop> = Vec::new();
         let mut type_coverage: Vec<TypeId> = Vec::new();
 
@@ -8185,7 +8211,7 @@ impl<'a> Lowerer<'a> {
                     type_coverage.push(scrutinee_ty);
                 }
             }
-            self.facts = outer_facts.clone();
+            self.facts.truncate(outer_len);
             for previous in &branch_props {
                 self.facts.push(Prop {
                     kind: PropKind::Not(Box::new(previous.clone())),
@@ -8352,7 +8378,7 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        self.facts = outer_facts.clone();
+        self.facts.truncate(outer_len);
         let mut exhaustive = has_wild;
         if !has_wild {
             exhaustive = match &union_members {
