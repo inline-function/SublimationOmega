@@ -72,13 +72,40 @@ fn verify_goal(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
+    verify_goal_with_strategy(None, types, certificates, facts, goal, self_term, nat_ty)
+}
+
+fn verify_goal_with_strategy(
+    strategy: Option<crate::prove2::Strategy>,
+    types: &TypeTable,
+    certificates: &mut Vec<FarkasCertificate>,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
     // Split conjunctions so each postcondition is checked independently. This
     // lets a directly asserted fact short-circuit the general proof search and,
     // importantly, avoids running linear-arithmetic certificate extraction over
     // quantified membership facts that are already present verbatim.
     if let PropKind::And(lhs, rhs) = &goal.kind {
-        return verify_goal(types, certificates, facts, lhs, self_term, nat_ty)
-            && verify_goal(types, certificates, facts, rhs, self_term, nat_ty);
+        return verify_goal_with_strategy(
+            strategy,
+            types,
+            certificates,
+            facts,
+            lhs,
+            self_term,
+            nat_ty,
+        ) && verify_goal_with_strategy(
+            strategy,
+            types,
+            certificates,
+            facts,
+            rhs,
+            self_term,
+            nat_ty,
+        );
     }
     // Postconditions mention `$`. Substitute the return term before the cheap
     // structural/ring checks so `<$ = a + b>` is discharged without entering
@@ -102,7 +129,17 @@ fn verify_goal(
     if ring_prove(fast_goal) || simp_prove(fast_goal) {
         return true;
     }
-    let proved = prove_with_types(types, facts, goal, self_term, nat_ty);
+    let proved = match strategy {
+        Some(strategy) => crate::prove2::prove_with_strategy(
+            strategy,
+            Some(types),
+            facts,
+            goal,
+            self_term,
+            nat_ty,
+        ),
+        None => prove_with_types(types, facts, goal, self_term, nat_ty),
+    };
     if !proved {
         return false;
     }
@@ -118,6 +155,62 @@ fn verify_goal(
         }
     }
     true
+}
+
+fn prop_mentions_self(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => false,
+        PropKind::Rel { lhs, rhs, .. } => term_mentions_self(lhs) || term_mentions_self(rhs),
+        PropKind::TypeOf { term, .. } => term_mentions_self(term),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => prop_mentions_self(left) || prop_mentions_self(right),
+        PropKind::Not(inner) => prop_mentions_self(inner),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            args.iter().any(term_mentions_self)
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => prop_mentions_self(body),
+    }
+}
+
+fn term_mentions_self(term: &Term) -> bool {
+    match term {
+        Term::Var(name) => name == "self",
+        Term::SelfValue => false,
+        Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::Null => false,
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => term_mentions_self(left) || term_mentions_self(right),
+        Term::App { func, args } => term_mentions_self(func) || args.iter().any(term_mentions_self),
+        Term::Field { receiver, .. } => term_mentions_self(receiver),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            term_mentions_self(cond)
+                || term_mentions_self(then_branch)
+                || term_mentions_self(else_branch)
+        }
+        Term::Lambda { body, .. } => term_mentions_self(body),
+        Term::Match { scrutinee, arms } => {
+            term_mentions_self(scrutinee)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(term_mentions_self)
+                        || term_mentions_self(&arm.body)
+                })
+        }
+    }
 }
 
 use crate::parser::{
@@ -264,6 +357,7 @@ fn lower_inner(
     trusted_modules: BTreeSet<String>,
     mut diags: Vec<Diagnostic>,
 ) -> IrFile {
+    crate::prove2::clear_proof_cache();
     let timing = std::env::var_os("SUBL_TIMING").is_some();
     let lower_start = std::time::Instant::now();
     let mut types = TypeTable::new();
@@ -1294,7 +1388,6 @@ fn lower_inner(
         if fun.is_root
             || fun.is_theorem
             || fun.receiver.is_some()
-            || matches!(fun.body.kind, ExprKindAst::Block(_))
             || fun.params.iter().any(|param| param.name == "_")
         {
             continue;
@@ -1314,7 +1407,11 @@ fn lower_inner(
             structs: &structs,
             locals: Some(&locals),
         };
-        let Some(body) = term_of_ast_with(&fun.body, Some(&names)) else {
+        let body = match &fun.body.kind {
+            ExprKindAst::Block(stmts) => term_of_natural_block(stmts, Some(&names)),
+            _ => term_of_ast_with(&fun.body, Some(&names)),
+        };
+        let Some(body) = body else {
             continue;
         };
         let args: Vec<Term> = fun
@@ -1790,6 +1887,15 @@ impl<'a> Lowerer<'a> {
         );
         let base_len = self.global_facts.len();
         self.facts.truncate(base_len);
+        if sig.pre.iter().any(prop_mentions_self) || sig.post.iter().any(prop_mentions_self) {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-SELF-OUTSIDE-EXTENSION",
+                    "`self` 只能用于扩展函数的接收者上下文",
+                )
+                .with_span(fun.span),
+            );
+        }
         for (param, ty) in fun.params.iter().zip(sig.params.iter()) {
             self.facts.push(Prop {
                 kind: PropKind::TypeOf {
@@ -8112,6 +8218,33 @@ impl<'a> Lowerer<'a> {
                             None,
                             self.nat_ty,
                         ),
+                        "forward" => verify_goal_with_strategy(
+                            Some(crate::prove2::Strategy::Forward),
+                            self.types,
+                            self.certificates,
+                            &self.facts,
+                            &prop,
+                            None,
+                            self.nat_ty,
+                        ),
+                        "backward" => verify_goal_with_strategy(
+                            Some(crate::prove2::Strategy::Backward),
+                            self.types,
+                            self.certificates,
+                            &self.facts,
+                            &prop,
+                            None,
+                            self.nat_ty,
+                        ),
+                        "resolution" => verify_goal_with_strategy(
+                            Some(crate::prove2::Strategy::Resolution),
+                            self.types,
+                            self.certificates,
+                            &self.facts,
+                            &prop,
+                            None,
+                            self.nat_ty,
+                        ),
                         _ => {
                             self.diags.push(
                                 Diagnostic::error(
@@ -9385,6 +9518,48 @@ fn term_pattern_of_ast(pattern: &PatternAst, names: Option<&TermNames>) -> Optio
         PatternAst::Str(value) => Some(TermPattern::Str(value.clone())),
         PatternAst::Bool(value) => Some(TermPattern::Bool(*value)),
     }
+}
+
+fn term_of_natural_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<Term> {
+    let mut locals: BTreeMap<String, Term> = BTreeMap::new();
+    let mut value = None;
+    for (index, stmt) in stmts.iter().enumerate() {
+        match stmt {
+            StmtAst::Expr(expr) if index + 1 == stmts.len() => {
+                let term = term_of_ast_with(expr, names)?;
+                value = Some(resolve_local_terms(&term, &locals));
+            }
+            StmtAst::Var(decl) => {
+                if decl.bind || decl.pattern.is_some() || decl.name == "_" {
+                    return None;
+                }
+                let term = term_of_ast_with(&decl.value, names)?;
+                let term = resolve_local_terms(&term, &locals);
+                locals.insert(decl.name.clone(), term);
+            }
+            StmtAst::Axiom { .. }
+            | StmtAst::Prove { .. }
+            | StmtAst::Assert { .. }
+            | StmtAst::IfProof { .. }
+            | StmtAst::WhenProof { .. }
+            | StmtAst::Strategy { .. }
+            | StmtAst::Witness { .. } => {}
+            _ => return None,
+        }
+    }
+    value
+}
+
+fn resolve_local_terms(term: &Term, locals: &BTreeMap<String, Term>) -> Term {
+    let mut current = term.clone();
+    for _ in 0..4 {
+        let next = subst_term_with(&current, locals);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
 }
 
 fn term_of_proof_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<Term> {

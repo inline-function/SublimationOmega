@@ -40,11 +40,52 @@ pub enum Strategy {
     Resolution,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ProofTask<'a> {
+    pub facts: &'a [Prop],
+    pub goal: &'a Prop,
+    pub strategy: Strategy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailureInfo {
+    pub strategy: Strategy,
+    pub facts: usize,
+    pub goal: String,
+    pub reason: &'static str,
+}
+
 thread_local! {
     static PROTECTED_TERMS: RefCell<Vec<Term>> = const { RefCell::new(Vec::new()) };
     static REWRITE_STEP_LIMIT: Cell<usize> = const { Cell::new(128) };
     static REWRITE_SIZE_LIMIT: Cell<usize> = const { Cell::new(512) };
     static ACTIVE_STRATEGY: Cell<Strategy> = const { Cell::new(Strategy::Auto) };
+    static PROOF_CACHE: RefCell<BTreeMap<String, bool>> = const { RefCell::new(BTreeMap::new()) };
+    static PROOF_CACHE_HITS: Cell<usize> = const { Cell::new(0) };
+    static PROOF_CACHE_MISSES: Cell<usize> = const { Cell::new(0) };
+    static LAST_FAILURE: RefCell<Option<FailureInfo>> = const { RefCell::new(None) };
+}
+
+pub fn clear_proof_cache() {
+    PROOF_CACHE.with(|cache| cache.borrow_mut().clear());
+    PROOF_CACHE_HITS.with(|hits| hits.set(0));
+    PROOF_CACHE_MISSES.with(|misses| misses.set(0));
+    LAST_FAILURE.with(|failure| *failure.borrow_mut() = None);
+}
+
+pub fn proof_cache_stats() -> (usize, usize) {
+    (
+        PROOF_CACHE_HITS.with(Cell::get),
+        PROOF_CACHE_MISSES.with(Cell::get),
+    )
+}
+
+pub fn last_failure() -> Option<FailureInfo> {
+    LAST_FAILURE.with(|failure| failure.borrow().clone())
+}
+
+fn record_failure(failure: FailureInfo) {
+    LAST_FAILURE.with(|slot| *slot.borrow_mut() = Some(failure));
 }
 
 fn current_strategy() -> Strategy {
@@ -2146,6 +2187,40 @@ fn literal_type(types: &TypeTable, term: &Term) -> Option<TypeId> {
 /// instantiate `x := 0`. The backward engine can discharge `TypeOf` through
 /// `type_prove`, but the other two engines cannot; synthesizing these units
 /// keeps the three engines on the same task.
+fn has_quantified_type_premise(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::Forall { body, .. } => contains_typeof(body),
+        PropKind::ForallProp { body, .. } | PropKind::ExistsProp { body, .. } => {
+            has_quantified_type_premise(body)
+        }
+        PropKind::Exists { body, .. } => has_quantified_type_premise(body),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            has_quantified_type_premise(left) || has_quantified_type_premise(right)
+        }
+        PropKind::Not(inner) => has_quantified_type_premise(inner),
+        _ => false,
+    }
+}
+
+fn contains_typeof(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::TypeOf { .. } => true,
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => contains_typeof(left) || contains_typeof(right),
+        PropKind::Not(inner)
+        | PropKind::Forall { body: inner, .. }
+        | PropKind::Exists { body: inner, .. }
+        | PropKind::ForallProp { body: inner, .. }
+        | PropKind::ExistsProp { body: inner, .. } => contains_typeof(inner),
+        _ => false,
+    }
+}
+
 fn synthesize_ground_type_facts(types: &TypeTable, facts: &[Prop], goal: &Prop) -> Vec<Prop> {
     let mut leaves = BTreeSet::new();
     for fact in facts {
@@ -2894,10 +2969,15 @@ fn prove_resolution_depth(
     }
 
     let mut facts = rewrite_companion_results(&facts);
-    if let Some(types) = types {
-        let type_facts = synthesize_ground_type_facts(types, &facts, &goal);
-        if !type_facts.is_empty() {
-            facts.extend(type_facts);
+    let strategy = current_strategy();
+    let needs_ground_types =
+        facts.iter().any(has_quantified_type_premise) || has_quantified_type_premise(&goal);
+    if needs_ground_types {
+        if let Some(types) = types {
+            let type_facts = synthesize_ground_type_facts(types, &facts, &goal);
+            if !type_facts.is_empty() {
+                facts.extend(type_facts);
+            }
         }
     }
     // Forward and backward chaining use the full rewritten fact set: relevance
@@ -2912,33 +2992,42 @@ fn prove_resolution_depth(
     }
 
     let mut fresh = 0u32;
+    let needs_fact_clauses = matches!(strategy, Strategy::Resolution | Strategy::Auto);
+    let needs_all_fact_clauses = matches!(strategy, Strategy::Forward | Strategy::Auto);
+    let needs_goal_clauses = !matches!(strategy, Strategy::Backward);
+
     let mut fact_clauses: Vec<Clause> = Vec::new();
-    for fact in &facts {
-        for clause in clausify_fact(fact, &mut fresh) {
-            if clause.is_empty() {
-                return true;
+    if needs_fact_clauses {
+        for fact in &facts {
+            for clause in clausify_fact(fact, &mut fresh) {
+                if clause.is_empty() {
+                    return true;
+                }
+                fact_clauses.push(clause);
             }
-            fact_clauses.push(clause);
         }
     }
     let mut all_fact_clauses: Vec<Clause> = Vec::new();
-    for fact in &all_facts {
-        for clause in clausify_fact(fact, &mut fresh) {
-            if clause.is_empty() {
-                return true;
+    if needs_all_fact_clauses {
+        for fact in &all_facts {
+            for clause in clausify_fact(fact, &mut fresh) {
+                if clause.is_empty() {
+                    return true;
+                }
+                all_fact_clauses.push(clause);
             }
-            all_fact_clauses.push(clause);
         }
     }
     let mut goal_clauses: Vec<Clause> = Vec::new();
-    for clause in clausify_goal(&goal, &mut fresh) {
-        if clause.is_empty() {
-            return true;
+    if needs_goal_clauses {
+        for clause in clausify_goal(&goal, &mut fresh) {
+            if clause.is_empty() {
+                return true;
+            }
+            goal_clauses.push(clause);
         }
-        goal_clauses.push(clause);
     }
 
-    let strategy = current_strategy();
     if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
         eprintln!(
             "[prover2] strategy={strategy:?} fact clauses={} goal clauses={}",
@@ -3028,7 +3117,7 @@ fn prove_resolution_depth(
     proved
 }
 
-fn prove_with_strategy(
+pub fn prove_with_strategy(
     strategy: Strategy,
     types: Option<&TypeTable>,
     facts: &[Prop],
@@ -3036,9 +3125,60 @@ fn prove_with_strategy(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    with_strategy(strategy, || {
+    let key = format!("{strategy:?}|{types:?}|{facts:?}|{:?}", goal.kind);
+    if let Some(cached) = PROOF_CACHE.with(|cache| cache.borrow().get(&key).copied()) {
+        PROOF_CACHE_HITS.with(|hits| hits.set(hits.get() + 1));
+        if cached {
+            LAST_FAILURE.with(|failure| *failure.borrow_mut() = None);
+        } else {
+            record_failure(FailureInfo {
+                strategy,
+                facts: facts.len(),
+                goal: format!("{:?}", goal.kind),
+                reason: "cached failure",
+            });
+        }
+        return cached;
+    }
+    PROOF_CACHE_MISSES.with(|misses| misses.set(misses.get() + 1));
+    LAST_FAILURE.with(|failure| *failure.borrow_mut() = None);
+    let result = with_strategy(strategy, || {
         prove_resolution_depth(types, facts, goal, self_term, nat_ty, 0)
-    })
+    });
+    if result {
+        LAST_FAILURE.with(|failure| *failure.borrow_mut() = None);
+    } else {
+        record_failure(FailureInfo {
+            strategy,
+            facts: facts.len(),
+            goal: format!("{:?}", goal.kind),
+            reason: "engines exhausted",
+        });
+    }
+    PROOF_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, result);
+    });
+    result
+}
+
+pub fn prove_task(
+    task: ProofTask<'_>,
+    types: Option<&TypeTable>,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    prove_with_strategy(
+        task.strategy,
+        types,
+        task.facts,
+        task.goal,
+        self_term,
+        nat_ty,
+    )
 }
 
 /// Default v2 entry point: theory rules, then forward chaining, backward
@@ -3509,5 +3649,34 @@ mod tests {
                 "strategy {strategy:?} failed on the Horn chain"
             );
         }
+    }
+
+    #[test]
+    fn proof_cache_and_failure_info_are_observable() {
+        clear_proof_cache();
+        let p = atom("p");
+        let q = atom("q");
+        assert!(prove(&[p.clone()], &p, None, TypeId(0)));
+        assert!(prove(&[p.clone()], &p, None, TypeId(0)));
+        let (hits, misses) = proof_cache_stats();
+        assert!(hits >= 1, "expected at least one cache hit");
+        assert!(misses >= 1, "expected at least one cache miss");
+
+        assert!(!prove(&[p.clone()], &q, None, TypeId(0)));
+        let failure = last_failure().expect("failure info");
+        assert_eq!(failure.strategy, Strategy::Auto);
+    }
+
+    #[test]
+    fn prove_task_entry_point_runs_the_selected_strategy() {
+        clear_proof_cache();
+        let p = atom("p");
+        let facts = [p.clone()];
+        let task = ProofTask {
+            facts: &facts,
+            goal: &p,
+            strategy: Strategy::Resolution,
+        };
+        assert!(prove_task(task, None, None, TypeId(0)));
     }
 }

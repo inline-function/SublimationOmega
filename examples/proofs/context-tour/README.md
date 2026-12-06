@@ -1,7 +1,7 @@
 # context-tour
 
 A single program that exercises the language → prover bridge and most of the
-prover v2 surface. It is intended as a smoke test: if a context feature or a
+prover v3 surface. It is intended as a smoke test: if a context feature or a
 core prover strategy regresses, `check` fails with an `E-*` diagnostic.
 
 ## Covered
@@ -22,11 +22,11 @@ core prover strategy regresses, `check` fails with an `E-*` diagnostic.
 | Proof branches | `if [rr] { ... } else { ... }`, `when [pp ∨ qq] ...` |
 | Propositional rules | `pp ∧ qq`, `pp ∨ qq`, `pp → pp` |
 | `is` narrowing | `when(t) { is Leaf ... is Node ... }` |
-| Definitional unfolding | `inc(2) = 3`, `double(3) = 6`, `treeSize(tree) = 3` |
+| Definitional unfolding | `inc(2) = 3`, `double(3) = 6`, block-body `compute(4) = 7` |
 | Theorem registration | `@theorem doublePositive` |
 | Theorem reuse | `∵ ∀ p. ... ∴ p + p > 0` |
 | Existential witness | `∴ ∃ k. (k : Nat) ∧ k + 1 = 2` |
-| Strategies | `#simp`, `#ring`, `#linarith`, `#auto`, `#peano` |
+| Strategies | `#simp`, `#ring`, `#linarith`, `#auto`, `#peano`, `#forward`, `#backward`, `#resolution` |
 | Linear arithmetic / Farkas | `aa <= bb`, `bb <= aa` ⊢ `aa = bb` |
 | Five-step chain | `P(0) → Q(0) → R(0) → S(0) → T(0) → U(0)` |
 | Quantifier instantiation | `∀ k. k >= 0` ⊢ `2 >= 0` |
@@ -67,19 +67,25 @@ The v3 prover keeps the same three engines but strengthens the search:
   not just closed-term simplification;
 - ground `TypeOf` units are synthesized, so forward chaining and resolution can
   instantiate `∀ x. (x : Nat) → ...` without an explicit `axiom 0 : Nat`;
+- pure block bodies get definitional equality facts, including local `var`
+  bindings;
+- forward chaining can demodulate with derived ground unit equalities;
 - forward chaining no longer replays the whole closure whenever a unit appears;
-- budgets are raised while the default `Auto` path keeps a quick first pass.
+- resolution and backward chaining use predicate/arity indexes;
+- resolution selects shorter clauses first and drops clauses subsumed by a unit;
+- budgets are raised while the default `Auto` path keeps a quick first pass;
+- `#forward` / `#backward` / `#resolution` are available as source strategies;
+- a bounded proof cache and `FailureInfo` are available to the scheduler.
 
 `crates/subl-frontend/tests/engine_chain.rs` checks a 40-link chain under
 forward chaining, backward chaining, resolution and Auto.
+`crates/subl-frontend/tests/equality_demodulation.rs` checks derived ground
+equality demodulation.
 
 ## Known boundaries
 
 These are not exercised as passing proofs because they are current limits:
 
 - arbitrary expression type facts (`x + 1 : Nat`);
-- definitional equality for block-body functions;
-- source-level `#forward` / `#backward` / `#resolution` (use `SUBL_PROVER`);
-- a dedicated scope diagnostic for `self` outside an extension;
-- `ProofTask` / `Obligation` / proof cache (the bridge is still `Vec<Prop>` +
-  `verify_goal`).
+- full obligational graph / fine-grained incremental proof cache;
+- full `paramodulation` / `superposition` beyond ground unit demodulation.

@@ -157,6 +157,9 @@ fun main(): IO[Null] = do {
     axiom ∀ k. T<k> → U<k>
     axiom P<0>
     ∴ U<0>
+    #forward[U<0>]
+    #backward[U<0>]
+    #resolution[U<0>]
 
     // `is` narrowing and recursive definitional unfolding.
     var tree = Node(Leaf(1), Leaf(2))

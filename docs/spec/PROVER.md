@@ -26,9 +26,15 @@ v3 保持三个引擎和既有证明能力，同时加强了搜索：
 - 定义重写之后继续用 facts 做算术，而不是只看闭项恒等式；
 - 自动合成 ground `TypeOf` 单元，前向链和归结不需要显式
   `axiom 0 : Nat` 就能实例化 `∀ x. (x : Nat) → ...`；
+- 纯表达式块体也生成定义等式，包括局部 `var` 绑定；
+- 前向链可以用派生出的 ground unit 等式做 demodulation；
 - 前向链不再在每次出现新 unit 时全量重放闭包；
+- 归结和后向链使用谓词/arity 索引；归结优先选择短子句并做 unit subsumption；
 - 提高显式引擎预算，`Auto` 仍保留快速首轮；
-- 回归测试覆盖 40 步命题链在 forward / backward / resolution / Auto 下通过。
+- 源码支持 `#forward` / `#backward` / `#resolution`；
+- 提供有界 proof cache、`ProofTask` 和 `FailureInfo`；
+- 回归测试覆盖 40 步命题链在 forward / backward / resolution / Auto 下通过，
+  以及派生 ground 等式的 demodulation。
 
 ## 语言 → 证明器桥
 

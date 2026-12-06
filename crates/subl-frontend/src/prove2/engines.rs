@@ -104,6 +104,325 @@ fn trace_enabled() -> bool {
     std::env::var_os("SUBL_PROOF_TRACE").is_some()
 }
 
+fn atom_head_key(prop: &Prop) -> String {
+    match &prop.kind {
+        PropKind::Atom(name) => format!("atom:{name}"),
+        PropKind::Rel { op, .. } => format!("rel:{op:?}"),
+        PropKind::TypeOf { .. } => "type".to_string(),
+        PropKind::Companion { name, args, .. } => format!("comp:{name}/{}", args.len()),
+        PropKind::Custom { name, args } => format!("custom:{name}/{}", args.len()),
+        PropKind::True => "true".to_string(),
+        PropKind::False => "false".to_string(),
+        _ => "prop".to_string(),
+    }
+}
+
+fn literal_head_key(literal: &Literal) -> String {
+    atom_head_key(&literal.atom)
+}
+
+fn clause_has_custom_atom(clause: &Clause) -> bool {
+    clause.literals.iter().any(|literal| {
+        matches!(
+            literal.atom.kind,
+            PropKind::Custom { .. } | PropKind::Companion { .. }
+        )
+    })
+}
+
+fn take_best_clause(queue: &mut Vec<Clause>) -> Option<Clause> {
+    let best = queue
+        .iter()
+        .enumerate()
+        .min_by_key(|(index, clause)| (clause.literals.len(), clause.key(), *index))
+        .map(|(index, _)| index)?;
+    Some(queue.swap_remove(best))
+}
+
+fn is_subsumed_by_unit(candidate: &Clause, active: &[Clause], queue: &[Clause]) -> bool {
+    if candidate.literals.len() < 2 {
+        return false;
+    }
+    active
+        .iter()
+        .chain(queue.iter())
+        .filter(|clause| clause.literals.len() == 1)
+        .any(|unit| {
+            let unit_literal = &unit.literals[0];
+            candidate.literals.iter().any(|literal| {
+                literal.positive == unit_literal.positive
+                    && prop_eq_ignore_span(&literal.atom, &unit_literal.atom)
+            })
+        })
+}
+
+fn term_has_uvar(term: &Term) -> bool {
+    match term {
+        Term::Var(name) => name.starts_with("__u"),
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::SelfValue => false,
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => term_has_uvar(left) || term_has_uvar(right),
+        Term::App { func, args } => term_has_uvar(func) || args.iter().any(term_has_uvar),
+        Term::Field { receiver, .. } => term_has_uvar(receiver),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => term_has_uvar(cond) || term_has_uvar(then_branch) || term_has_uvar(else_branch),
+        Term::Lambda { body, .. } => term_has_uvar(body),
+        Term::Match { scrutinee, arms } => {
+            term_has_uvar(scrutinee)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(term_has_uvar) || term_has_uvar(&arm.body)
+                })
+        }
+    }
+}
+
+fn replace_term_simple(term: &Term, from: &Term, to: &Term) -> Option<Term> {
+    if term == from {
+        return Some(to.clone());
+    }
+    match term {
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => None,
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right) => {
+            let left = replace_term_simple(left, from, to);
+            let right = replace_term_simple(right, from, to);
+            if left.is_none() && right.is_none() {
+                return None;
+            }
+            let left = left.unwrap_or_else(|| match term {
+                Term::Add(l, _) | Term::Sub(l, _) | Term::Mul(l, _) | Term::Div(l, _) => {
+                    l.as_ref().clone()
+                }
+                _ => unreachable!(),
+            });
+            let right = right.unwrap_or_else(|| match term {
+                Term::Add(_, r) | Term::Sub(_, r) | Term::Mul(_, r) | Term::Div(_, r) => {
+                    r.as_ref().clone()
+                }
+                _ => unreachable!(),
+            });
+            Some(match term {
+                Term::Add(_, _) => Term::Add(Box::new(left), Box::new(right)),
+                Term::Sub(_, _) => Term::Sub(Box::new(left), Box::new(right)),
+                Term::Mul(_, _) => Term::Mul(Box::new(left), Box::new(right)),
+                Term::Div(_, _) => Term::Div(Box::new(left), Box::new(right)),
+                _ => unreachable!(),
+            })
+        }
+        Term::Cmp { op, lhs, rhs } => {
+            let lhs = replace_term_simple(lhs, from, to)?;
+            let rhs = replace_term_simple(rhs, from, to)?;
+            Some(Term::Cmp {
+                op: *op,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            })
+        }
+        Term::App { func, args } => {
+            let func = replace_term_simple(func, from, to);
+            let mut changed = func.is_some();
+            let args: Vec<Term> = args
+                .iter()
+                .map(|arg| {
+                    let replaced = replace_term_simple(arg, from, to);
+                    changed |= replaced.is_some();
+                    replaced.unwrap_or_else(|| arg.clone())
+                })
+                .collect();
+            if !changed {
+                return None;
+            }
+            Some(Term::App {
+                func: Box::new(func.unwrap_or_else(|| match term {
+                    Term::App { func, .. } => func.as_ref().clone(),
+                    _ => unreachable!(),
+                })),
+                args,
+            })
+        }
+        Term::Field { receiver, name } => {
+            let receiver = replace_term_simple(receiver, from, to)?;
+            Some(Term::Field {
+                receiver: Box::new(receiver),
+                name: name.clone(),
+            })
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Some(Term::If {
+            cond: Box::new(replace_term_simple(cond, from, to)?),
+            then_branch: Box::new(replace_term_simple(then_branch, from, to)?),
+            else_branch: Box::new(replace_term_simple(else_branch, from, to)?),
+        }),
+        Term::Lambda { .. } | Term::Match { .. } => None,
+    }
+}
+
+fn replace_prop_simple(prop: &Prop, from: &Term, to: &Term) -> Option<Prop> {
+    let kind = match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => return None,
+        PropKind::Rel { op, lhs, rhs } => {
+            let lhs = replace_term_simple(lhs, from, to)?;
+            let rhs = replace_term_simple(rhs, from, to)?;
+            PropKind::Rel { op: *op, lhs, rhs }
+        }
+        PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+            term: replace_term_simple(term, from, to)?,
+            ty: *ty,
+        },
+        PropKind::Custom { name, args } => {
+            let mut changed = false;
+            let args: Vec<Term> = args
+                .iter()
+                .map(|arg| {
+                    let replaced = replace_term_simple(arg, from, to);
+                    changed |= replaced.is_some();
+                    replaced.unwrap_or_else(|| arg.clone())
+                })
+                .collect();
+            if !changed {
+                return None;
+            }
+            PropKind::Custom {
+                name: name.clone(),
+                args,
+            }
+        }
+        PropKind::Companion {
+            name,
+            type_args,
+            args,
+        } => {
+            let mut changed = false;
+            let args: Vec<Term> = args
+                .iter()
+                .map(|arg| {
+                    let replaced = replace_term_simple(arg, from, to);
+                    changed |= replaced.is_some();
+                    replaced.unwrap_or_else(|| arg.clone())
+                })
+                .collect();
+            if !changed {
+                return None;
+            }
+            PropKind::Companion {
+                name: name.clone(),
+                type_args: type_args.clone(),
+                args,
+            }
+        }
+        PropKind::And(left, right) => PropKind::And(
+            Box::new(replace_prop_simple(left, from, to)?),
+            Box::new(replace_prop_simple(right, from, to)?),
+        ),
+        PropKind::Or(left, right) => PropKind::Or(
+            Box::new(replace_prop_simple(left, from, to)?),
+            Box::new(replace_prop_simple(right, from, to)?),
+        ),
+        PropKind::Implies(left, right) => PropKind::Implies(
+            Box::new(replace_prop_simple(left, from, to)?),
+            Box::new(replace_prop_simple(right, from, to)?),
+        ),
+        PropKind::Iff(left, right) => PropKind::Iff(
+            Box::new(replace_prop_simple(left, from, to)?),
+            Box::new(replace_prop_simple(right, from, to)?),
+        ),
+        PropKind::Not(inner) => PropKind::Not(Box::new(replace_prop_simple(inner, from, to)?)),
+        PropKind::Forall { name, ty, body } => PropKind::Forall {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(replace_prop_simple(body, from, to)?),
+        },
+        PropKind::Exists { name, ty, body } => PropKind::Exists {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(replace_prop_simple(body, from, to)?),
+        },
+        PropKind::ForallProp { name, body } => PropKind::ForallProp {
+            name: name.clone(),
+            body: Box::new(replace_prop_simple(body, from, to)?),
+        },
+        PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+            name: name.clone(),
+            body: Box::new(replace_prop_simple(body, from, to)?),
+        },
+    };
+    Some(Prop {
+        kind,
+        span: prop.span,
+    })
+}
+
+fn rewrite_clause_simple(clause: &Clause, from: &Term, to: &Term) -> Option<Clause> {
+    let mut changed = false;
+    let literals: Vec<Literal> = clause
+        .literals
+        .iter()
+        .map(|literal| {
+            let atom = replace_prop_simple(&literal.atom, from, to);
+            changed |= atom.is_some();
+            Literal {
+                positive: literal.positive,
+                atom: atom.unwrap_or_else(|| literal.atom.clone()),
+            }
+        })
+        .collect();
+    if changed {
+        Clause::new(literals, clause.source)
+    } else {
+        None
+    }
+}
+
+fn collect_simple_demodulators(closure: &[Clause]) -> Vec<(Term, Term)> {
+    let mut demodulators = Vec::new();
+    for clause in closure {
+        if demodulators.len() >= 16 {
+            break;
+        }
+        if clause.literals.len() != 1 || !clause.literals[0].positive {
+            continue;
+        }
+        let PropKind::Rel {
+            op: subl_ir::RelOp::Eq,
+            lhs,
+            rhs,
+        } = &clause.literals[0].atom.kind
+        else {
+            continue;
+        };
+        if lhs != rhs && !term_has_uvar(lhs) && !term_has_uvar(rhs) {
+            demodulators.push((lhs.clone(), rhs.clone()));
+        }
+    }
+    demodulators
+}
+
 // ---------------------------------------------------------------------------
 // Resolution engine
 // ---------------------------------------------------------------------------
@@ -137,12 +456,22 @@ pub fn resolution_engine(
         queue.push(clause.clone());
     }
 
+    let mut active_index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, clause) in active.iter().enumerate() {
+        for literal in &clause.literals {
+            active_index
+                .entry(literal_head_key(literal))
+                .or_default()
+                .push(index);
+        }
+    }
+
     for step in 0..limits.max_steps {
         report.steps = step + 1;
         if active.len() + queue.len() > limits.max_clauses {
             break;
         }
-        let Some(clause) = queue.pop() else {
+        let Some(clause) = take_best_clause(&mut queue) else {
             break;
         };
         if clause.is_empty() {
@@ -153,14 +482,22 @@ pub fn resolution_engine(
             continue;
         }
 
-        for other in &active {
+        let mut candidates = BTreeSet::new();
+        for literal in &clause.literals {
+            if let Some(indices) = active_index.get(&literal_head_key(literal)) {
+                candidates.extend(indices.iter().copied());
+            }
+        }
+        for other_index in candidates {
+            let other = &active[other_index];
             for derived in resolve(&clause, other, fresh) {
                 report.inferences += 1;
                 if derived.is_empty() {
                     report.proved = true;
                     return report;
                 }
-                if !seen.contains(&derived.key()) {
+                if !seen.contains(&derived.key()) && !is_subsumed_by_unit(&derived, &active, &queue)
+                {
                     queue.push(derived);
                 }
             }
@@ -171,9 +508,16 @@ pub fn resolution_engine(
                 report.proved = true;
                 return report;
             }
-            if !seen.contains(&derived.key()) {
+            if !seen.contains(&derived.key()) && !is_subsumed_by_unit(&derived, &active, &queue) {
                 queue.push(derived);
             }
+        }
+        let index = active.len();
+        for literal in &clause.literals {
+            active_index
+                .entry(literal_head_key(literal))
+                .or_default()
+                .push(index);
         }
         active.push(clause);
     }
@@ -297,7 +641,31 @@ pub fn forward_engine(
     // run even when the closure budget is exhausted: it only scans the
     // (bounded) closure once per goal clause and often finds short proofs that
     // the breadth-first closure has not reached yet.
+    let demodulators = if goal_clauses.iter().any(clause_has_custom_atom) {
+        collect_simple_demodulators(&closure)
+    } else {
+        Vec::new()
+    };
+    if !demodulators.is_empty() {
+        let existing = units.clone();
+        for unit in existing {
+            for (from, to) in &demodulators {
+                if let Some(rewritten) = rewrite_clause_simple(&unit, from, to) {
+                    if seen.insert(rewritten.key()) {
+                        units.push(rewritten.clone());
+                        closure.push(rewritten);
+                    }
+                }
+            }
+        }
+    }
     for goal in goal_clauses {
+        let mut goal = goal.clone();
+        for (from, to) in &demodulators {
+            if let Some(rewritten) = rewrite_clause_simple(&goal, from, to) {
+                goal = rewritten;
+            }
+        }
         if goal.is_empty() {
             report.proved = true;
             return report;
@@ -305,7 +673,7 @@ pub fn forward_engine(
         report.steps += 1;
 
         // All negative literals of the goal clause matched against units.
-        if let Some(resolvent) = hyperresolve(goal, &units, fresh) {
+        if let Some(resolvent) = hyperresolve(&goal, &units, fresh) {
             report.inferences += 1;
             if resolvent.is_empty() {
                 report.proved = true;
@@ -315,7 +683,7 @@ pub fn forward_engine(
 
         // A single unit propagation step, then hyperresolution.
         for unit in &units {
-            for resolvent in resolve(goal, unit, fresh) {
+            for resolvent in resolve(&goal, unit, fresh) {
                 report.inferences += 1;
                 if resolvent.is_empty() {
                     report.proved = true;
@@ -333,7 +701,7 @@ pub fn forward_engine(
 
         // One binary step against the closure, then hyperresolution.
         for clause in &closure {
-            for resolvent in resolve(goal, clause, fresh) {
+            for resolvent in resolve(&goal, clause, fresh) {
                 report.inferences += 1;
                 if resolvent.is_empty() {
                     report.proved = true;
@@ -644,7 +1012,9 @@ struct BackwardState<'a> {
     types: &'a TypeTable,
     facts: Vec<Prop>,
     rules: Vec<Clause>,
+    rule_index: BTreeMap<String, Vec<usize>>,
     structured_rules: Vec<BackwardRule>,
+    structured_rule_index: BTreeMap<String, Vec<usize>>,
     unit_facts: Vec<Clause>,
     negative_units: Vec<Clause>,
     limits: Limits,
@@ -668,7 +1038,9 @@ impl<'a> BackwardState<'a> {
             types,
             facts: Vec::new(),
             rules: Vec::new(),
+            rule_index: BTreeMap::new(),
             structured_rules: Vec::new(),
+            structured_rule_index: BTreeMap::new(),
             unit_facts: Vec::new(),
             negative_units: Vec::new(),
             limits,
@@ -689,7 +1061,16 @@ impl<'a> BackwardState<'a> {
             let mut structured = Vec::new();
             collect_structured_rules(fact, &mut self.fresh, &mut structured);
             for rule in structured {
+                let before = self.structured_rules.len();
                 push_rule(rule, &mut self.structured_rules);
+                if self.structured_rules.len() > before {
+                    let index = self.structured_rules.len() - 1;
+                    let key = atom_head_key(&self.structured_rules[index].head);
+                    self.structured_rule_index
+                        .entry(key)
+                        .or_default()
+                        .push(index);
+                }
             }
             for clause in clausify_fact(fact, &mut self.fresh) {
                 let positives = clause
@@ -720,6 +1101,15 @@ impl<'a> BackwardState<'a> {
                         .any(|existing| existing.key() == clause.key())
                 {
                     self.rules.push(clause);
+                    let index = self.rules.len() - 1;
+                    if let Some(head) = self.rules[index]
+                        .literals
+                        .iter()
+                        .find(|literal| literal.positive)
+                    {
+                        let key = literal_head_key(head);
+                        self.rule_index.entry(key).or_default().push(index);
+                    }
                 }
             }
         }
@@ -911,10 +1301,13 @@ impl<'a> BackwardState<'a> {
         }
 
         // Horn rules: unify the goal with the head, then prove the body.
-        for rule in self.rules.clone() {
+        let goal_key = atom_head_key(goal);
+        let rule_indices = self.rule_index.get(&goal_key).cloned().unwrap_or_default();
+        for index in rule_indices {
             if self.steps > self.limits.max_steps {
                 return false;
             }
+            let rule = self.rules[index].clone();
             let rule = rename_clause(&rule, &mut self.fresh);
             let Some(head) = rule.literals.iter().find(|literal| literal.positive) else {
                 continue;
@@ -945,10 +1338,16 @@ impl<'a> BackwardState<'a> {
         // Structured Horn rules recovered from implication facts. These may
         // have negative body atoms (`¬Rational(x)`), which are proved as
         // negative subgoals against the current context.
-        for rule in self.structured_rules.clone() {
+        let structured_indices = self
+            .structured_rule_index
+            .get(&goal_key)
+            .cloned()
+            .unwrap_or_default();
+        for index in structured_indices {
             if self.steps > self.limits.max_steps {
                 return false;
             }
+            let rule = self.structured_rules[index].clone();
             let rule = rename_rule(&rule, &mut self.fresh);
             let mut trial = subst.clone();
             if !unify_prop(&rule.head, goal, &mut trial) {

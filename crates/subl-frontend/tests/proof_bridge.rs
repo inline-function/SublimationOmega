@@ -135,40 +135,63 @@ fun main(): IO[Null] = print("ok")
 }
 
 #[test]
-fn source_strategy_names_do_not_include_engine_modes() {
-    // The three engines are selected by `SUBL_PROVER`, not by source `#name`.
-    // This test records the current boundary instead of pretending otherwise.
+fn self_outside_extension_has_a_dedicated_diagnostic() {
     let codes = compile_source(
-        "strategy",
+        "self-scope",
         r#"
-fun main(): IO[Null] {
-    #forward[True]
-    print("ok")
-}
+fun f(): Nat<self = 1> = 1
+
+fun main(): IO[Null] = print(toStr(f()))
 "#,
     );
     assert!(
-        codes.iter().any(|code| code == "E-STRATEGY-UNKNOWN"),
+        codes.iter().any(|code| code == "E-SELF-OUTSIDE-EXTENSION"),
         "{codes:?}"
     );
 }
 
 #[test]
-fn block_body_definitional_equality_is_not_generated() {
-    // Single-expression bodies get a definitional equality fact; block bodies
-    // currently do not. This is a known bridge limitation, recorded here.
+fn source_strategy_names_include_engine_modes() {
+    let codes = compile_source(
+        "strategy",
+        r#"
+fun main(): IO[Null] {
+    axiom p
+    #forward[p]
+    #backward[p]
+    #resolution[p]
+    print("ok")
+}
+"#,
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn block_body_definitional_equality_is_generated() {
+    // Pure expression blocks get a definitional equality fact, including local
+    // `var` bindings.
     let codes = compile_source(
         "block-body",
         r#"
-fun inc(n: Nat): Nat { n + 1 }
+fun inc(n: Nat): Nat {
+    n + 1
+}
+
+fun compute(n: Nat): Nat {
+    var a = n + 1
+    var b = a * 2
+    b - 3
+}
 
 fun main(): IO[Null] {
     ∴ inc(2) = 3
+    ∴ compute(4) = 7
     print(toStr(inc(2)))
 }
 "#,
     );
-    assert_eq!(codes, vec!["E-CANNOT-PROVE"], "{codes:?}");
+    assert!(codes.is_empty(), "{codes:?}");
 }
 
 #[test]
