@@ -49,7 +49,7 @@ formal/proofs/           # Lean 4 核心形式化
 - 完整 stdlib v1：`List` / `Option` / `Result` / `Set` / `Map` / `Math` / `String` / traits
 - 泛型、联合、trait 与 witness、扩展函数、模块 mount、`.subs` 脚本
 - 前置/后置条件、`$` / `$n`、伴生命题、别名、谓词桥
-- 证明器 v2：类型化归结内核（NNF / Skolem / CNF、unification、resolution、相关性过滤、trace），并内置算术/Farkas、类型、定义展开、量词、Nat/ADT 归纳与 companion 规则
+- 证明器 v2：前向链、后向链、归结三个独立引擎 + Auto 调度器（NNF / Skolem / CNF、类型化 unification、unit propagation、hyperresolution、SLD 回溯与 memo、二元归结、相关性过滤、trace），并内置算术/Farkas、类型、定义展开、量词、Nat/ADT 归纳与 companion 规则
 - 结构递归与互递归停机检查（含详细错误信息）
 - 包含两端的 Nat range：`1..10`
 - Kotlin 式尾随 lambda：`xs.filter { $ != 0 }`、`f(x) { ... }`
@@ -125,7 +125,7 @@ formal/proofs/           # Lean 4 core formalization
 - Full stdlib v1: `List` / `Option` / `Result` / `Set` / `Map` / `Math` / `String` / traits
 - Generics, unions, traits with witnesses, extensions, module mounts, `.subs` scripts
 - Pre/postconditions, `$` / `$n`, companion propositions, aliases, predicate bridge
-- Prover v2: typed resolution kernel (NNF / Skolem / CNF, unification, resolution, relevance filtering, trace) with native arithmetic/Farkas, type, definitional, quantifier, Nat/ADT induction, and companion rules
+- Prover v2: three independent engines — forward chaining, backward chaining and resolution — plus an Auto scheduler (NNF / Skolem / CNF, typed unification, unit propagation, hyperresolution, SLD backtracking and memo, binary resolution, relevance filtering, trace), with native arithmetic/Farkas, type, definitional, quantifier, Nat/ADT induction, and companion rules
 - Structural and mutual-recursion termination checking with detailed diagnostics
 - Inclusive Nat range syntax: `1..10`
 - Kotlin-style trailing lambdas: `xs.filter { $ != 0 }`, `f(x) { ... }`

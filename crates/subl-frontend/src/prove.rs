@@ -147,8 +147,9 @@ pub fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
     }
 }
 
-/// Type-aware public entry point. The resolution kernel runs first; the
-/// legacy engine remains available for specialized arithmetic/induction cases.
+/// Type-aware public entry point. The default path runs the v2 scheduler
+/// (forward chaining, backward chaining, resolution). `SUBL_PROVER` selects a
+/// single engine or the explicit legacy differential path.
 pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
     crate::prove2::prove(facts, goal, self_term, nat_ty)
 }
@@ -161,13 +162,15 @@ pub fn prove_with_types(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    if std::env::var("SUBL_PROVER").as_deref() == Ok("legacy") {
-        return legacy_prove_with_types(types, facts, goal, self_term, nat_ty);
+    match std::env::var("SUBL_PROVER").as_deref() {
+        Ok("legacy") => legacy_prove_with_types(types, facts, goal, self_term, nat_ty),
+        Ok("resolution") => {
+            crate::prove2::prove_resolution_only(types, facts, goal, self_term, nat_ty)
+        }
+        Ok("forward") => crate::prove2::prove_forward_only(types, facts, goal, self_term, nat_ty),
+        Ok("backward") => crate::prove2::prove_backward_only(types, facts, goal, self_term, nat_ty),
+        _ => crate::prove2::prove_with_types(types, facts, goal, self_term, nat_ty),
     }
-    if std::env::var("SUBL_PROVER").as_deref() == Ok("resolution") {
-        return crate::prove2::prove_resolution_only(types, facts, goal, self_term, nat_ty);
-    }
-    crate::prove2::prove_with_types(types, facts, goal, self_term, nat_ty)
 }
 
 /// Legacy type-aware entry point.

@@ -3,6 +3,21 @@
 > 本页记录用 `examples/proofs/` 与临时探针实际验证过的行为，不是设计愿望。
 > 复现命令：`./scripts/run-examples.ps1`。
 
+## 证明引擎
+
+v2 有三个独立引擎，统一由 `Strategy` 调度：
+
+| 引擎 | 入口 | 适用形态 |
+|---|---|---|
+| 前向链 | `prove2/engines.rs::forward_engine` | 事实闭包、unit propagation、hyperresolution |
+| 后向链 | `prove2/engines.rs::backward_engine` | Horn 规则、目标分解、回溯、存在见证 |
+| 归结 | `prove2/engines.rs::resolution_engine` | 非 Horn、一般二元归结与因子分解 |
+
+`Auto` 的顺序是：理论快路径 → 前向链 → 后向链 → 归结。
+`SUBL_PROVER=forward|backward|resolution` 可以单独运行任一引擎。
+每个引擎都有独立单元测试，断言 `proved`、`inferences` 和 `steps`，
+而不只是最终布尔结果。
+
 ## 可以自动证明
 
 | 能力 | 例子 | 结果 |

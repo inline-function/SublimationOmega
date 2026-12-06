@@ -1,8 +1,15 @@
-//! Prover v2: a small typed first-order resolution engine.
+//! Prover v2: typed first-order proof search with three independent engines.
 //!
-//! This is intentionally a separate module from the legacy `prove` engine.
-//! The surface lowering still produces `Prop` values; this module clausifies
-//! them and searches for a refutation with a typed unifier.
+//! * [`engines::forward_engine`] — forward closure by unit propagation and
+//!   hyperresolution.
+//! * [`engines::backward_engine`] — goal-directed SLD-style backward chaining
+//!   over the definite clause fragment.
+//! * [`engines::resolution_engine`] — set-of-support binary resolution with
+//!   factoring.
+//!
+//! `Strategy` selects an engine or composes all three in `Auto`. The surface
+//! lowering still produces `Prop` values; this module clausifies them and
+//! searches for a refutation with a typed unifier.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,10 +22,42 @@ use crate::prove::{
     subst_result, subst_self, subst_term_with,
 };
 
+mod engines;
+
+pub use engines::{EngineReport, Limits};
+
+/// Which proof strategy an entry point runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strategy {
+    /// Theory rules, then forward chaining, then backward chaining, then
+    /// resolution. This is the default.
+    Auto,
+    /// Forward chaining engine only (plus auxiliary theory rules).
+    Forward,
+    /// Backward chaining engine only (plus auxiliary theory rules).
+    Backward,
+    /// Resolution engine only (plus auxiliary theory rules).
+    Resolution,
+}
+
 thread_local! {
     static PROTECTED_TERMS: RefCell<Vec<Term>> = const { RefCell::new(Vec::new()) };
     static REWRITE_STEP_LIMIT: Cell<usize> = const { Cell::new(128) };
     static REWRITE_SIZE_LIMIT: Cell<usize> = const { Cell::new(512) };
+    static ACTIVE_STRATEGY: Cell<Strategy> = const { Cell::new(Strategy::Auto) };
+}
+
+fn current_strategy() -> Strategy {
+    ACTIVE_STRATEGY.with(Cell::get)
+}
+
+fn with_strategy<R>(strategy: Strategy, f: impl FnOnce() -> R) -> R {
+    ACTIVE_STRATEGY.with(|slot| {
+        let previous = slot.replace(strategy);
+        let result = f();
+        slot.replace(previous);
+        result
+    })
 }
 
 fn with_rewrite_limits<R>(steps: usize, size: usize, f: impl FnOnce() -> R) -> R {
@@ -236,8 +275,8 @@ fn nnf(prop: &Prop, negated: bool, fresh: &mut u32) -> Nnf {
             }
         }
         // Proposition quantifiers are outside the first-order fragment. Keep
-        // them opaque; the caller can fall back to the legacy engine if the
-        // resulting clauses are too weak.
+        // them opaque so the clausifier does not invent first-order meaning
+        // for a higher-order statement.
         PropKind::ForallProp { .. } | PropKind::ExistsProp { .. } => atom(!negated, prop),
     }
 }
@@ -2654,6 +2693,7 @@ fn prove_theory(
     false
 }
 
+#[cfg(test)]
 fn prove_resolution(
     types: Option<&TypeTable>,
     facts: &[Prop],
@@ -2661,7 +2701,7 @@ fn prove_resolution(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    prove_resolution_depth(types, facts, goal, self_term, nat_ty, 0)
+    prove_with_strategy(Strategy::Resolution, types, facts, goal, self_term, nat_ty)
 }
 
 fn prove_resolution_depth(
@@ -2741,6 +2781,10 @@ fn prove_resolution_depth(
     }
 
     let facts = rewrite_companion_results(&facts);
+    // Forward and backward chaining use the full rewritten fact set: relevance
+    // filtering is a resolution-search optimisation and can drop the companion
+    // bridge that a Horn engine needs. Resolution keeps the filtered set.
+    let all_facts = facts.clone();
     let facts = select_relevant_facts(&facts, &goal);
 
     if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
@@ -2749,84 +2793,137 @@ fn prove_resolution_depth(
     }
 
     let mut fresh = 0u32;
-    let mut active: Vec<Clause> = Vec::new();
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-
-    for fact in facts {
-        for clause in clausify_fact(&fact, &mut fresh) {
+    let mut fact_clauses: Vec<Clause> = Vec::new();
+    for fact in &facts {
+        for clause in clausify_fact(fact, &mut fresh) {
             if clause.is_empty() {
                 return true;
             }
-            if seen.insert(clause.key()) {
-                active.push(clause);
-            }
+            fact_clauses.push(clause);
         }
     }
-    if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
-        eprintln!("[prover2] clauses={}", active.len());
+    let mut all_fact_clauses: Vec<Clause> = Vec::new();
+    for fact in &all_facts {
+        for clause in clausify_fact(fact, &mut fresh) {
+            if clause.is_empty() {
+                return true;
+            }
+            all_fact_clauses.push(clause);
+        }
     }
-
-    let mut queue: Vec<Clause> = Vec::new();
+    let mut goal_clauses: Vec<Clause> = Vec::new();
     for clause in clausify_goal(&goal, &mut fresh) {
         if clause.is_empty() {
             return true;
         }
-        queue.push(clause);
+        goal_clauses.push(clause);
     }
+
+    let strategy = current_strategy();
     if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
-        eprintln!("[prover2] fact clauses: {}", active.len());
-        eprintln!("[prover2] goal clauses: {}", queue.len());
+        eprintln!(
+            "[prover2] strategy={strategy:?} fact clauses={} goal clauses={}",
+            fact_clauses.len(),
+            goal_clauses.len()
+        );
     }
 
-    let max_steps = 32usize;
-    let max_clauses = 512usize;
-    for step in 0..max_steps {
-        if std::env::var_os("SUBL_PROOF_TRACE").is_some() && step % 8 == 0 {
-            eprintln!(
-                "[prover2] step {step} active={} queue={} seen={}",
-                active.len(),
-                queue.len(),
-                seen.len()
+    let proved = match strategy {
+        Strategy::Forward => {
+            engines::forward_engine(
+                &all_fact_clauses,
+                &goal_clauses,
+                engines::Limits::forward(),
+                &mut fresh,
+            )
+            .proved
+        }
+        Strategy::Backward => {
+            engines::backward_engine(
+                theory_types,
+                &all_facts,
+                &goal,
+                self_term,
+                nat_ty,
+                engines::Limits::backward(),
+                &mut fresh,
+            )
+            .proved
+        }
+        Strategy::Resolution => {
+            engines::resolution_engine(
+                &fact_clauses,
+                &goal_clauses,
+                engines::Limits::resolution(),
+                &mut fresh,
+            )
+            .proved
+        }
+        Strategy::Auto => {
+            let forward = engines::forward_engine(
+                &all_fact_clauses,
+                &goal_clauses,
+                engines::Limits::auto_forward(),
+                &mut fresh,
             );
-        }
-        if active.len() + queue.len() > max_clauses {
-            return false;
-        }
-        let Some(clause) = queue.pop() else {
-            return false;
-        };
-        if clause.is_empty() {
-            return true;
-        }
-        if !seen.insert(clause.key()) {
-            continue;
-        }
-
-        for other in &active {
-            let derived = resolve(&clause, other, &mut fresh);
-            for derived in derived {
-                if derived.is_empty() {
-                    return true;
+            if forward.proved {
+                if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+                    eprintln!(
+                        "[prover2] forward proved inferences={} steps={}",
+                        forward.inferences, forward.steps
+                    );
                 }
-                if !seen.contains(&derived.key()) {
-                    queue.push(derived);
-                }
-            }
-        }
-        for derived in factor(&clause, &mut fresh) {
-            if derived.is_empty() {
                 return true;
             }
-            if !seen.contains(&derived.key()) {
-                queue.push(derived);
+            let backward = engines::backward_engine(
+                theory_types,
+                &all_facts,
+                &goal,
+                self_term,
+                nat_ty,
+                engines::Limits::auto_backward(),
+                &mut fresh,
+            );
+            if backward.proved {
+                if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+                    eprintln!(
+                        "[prover2] backward proved inferences={} steps={}",
+                        backward.inferences, backward.steps
+                    );
+                }
+                return true;
             }
+            engines::resolution_engine(
+                &fact_clauses,
+                &goal_clauses,
+                engines::Limits::resolution(),
+                &mut fresh,
+            )
+            .proved
         }
-        active.push(clause);
+    };
+
+    if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+        eprintln!("[prover2] strategy result proved={proved}");
     }
-    false
+    proved
 }
 
-/// Public entry point for the v2 engine.
+fn prove_with_strategy(
+    strategy: Strategy,
+    types: Option<&TypeTable>,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    with_strategy(strategy, || {
+        prove_resolution_depth(types, facts, goal, self_term, nat_ty, 0)
+    })
+}
+
+/// Default v2 entry point: theory rules, then forward chaining, backward
+/// chaining and finally resolution.
 pub fn prove_with_types(
     types: &TypeTable,
     facts: &[Prop],
@@ -2834,11 +2931,10 @@ pub fn prove_with_types(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    prove_resolution(Some(types), facts, goal, self_term, nat_ty)
+    prove_with_strategy(Strategy::Auto, Some(types), facts, goal, self_term, nat_ty)
 }
 
-/// V2-only entry point, used by differential tests and the
-/// `SUBL_PROVER=resolution` mode.
+/// Resolution-only entry point, used by `SUBL_PROVER=resolution`.
 pub fn prove_resolution_only(
     types: &TypeTable,
     facts: &[Prop],
@@ -2846,11 +2942,54 @@ pub fn prove_resolution_only(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    prove_resolution(Some(types), facts, goal, self_term, nat_ty)
+    prove_with_strategy(
+        Strategy::Resolution,
+        Some(types),
+        facts,
+        goal,
+        self_term,
+        nat_ty,
+    )
+}
+
+/// Forward-chaining-only entry point, used by `SUBL_PROVER=forward`.
+pub fn prove_forward_only(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    prove_with_strategy(
+        Strategy::Forward,
+        Some(types),
+        facts,
+        goal,
+        self_term,
+        nat_ty,
+    )
+}
+
+/// Backward-chaining-only entry point, used by `SUBL_PROVER=backward`.
+pub fn prove_backward_only(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    prove_with_strategy(
+        Strategy::Backward,
+        Some(types),
+        facts,
+        goal,
+        self_term,
+        nat_ty,
+    )
 }
 
 pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
-    prove_resolution(None, facts, goal, self_term, nat_ty)
+    prove_with_strategy(Strategy::Auto, None, facts, goal, self_term, nat_ty)
 }
 
 #[cfg(test)]
@@ -2969,5 +3108,287 @@ mod tests {
             span: Span::new(FileId(0), 0, 0),
         };
         assert!(!arithmetic_prove(&[fact], &goal, None));
+    }
+
+    fn custom(name: &str, args: Vec<Term>) -> Prop {
+        Prop {
+            kind: PropKind::Custom {
+                name: name.to_string(),
+                args,
+            },
+            span: Span::new(FileId(0), 0, 0),
+        }
+    }
+
+    fn forall(name: &str, body: Prop) -> Prop {
+        Prop {
+            kind: PropKind::Forall {
+                name: name.to_string(),
+                ty: TypeId(0),
+                body: Box::new(body),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        }
+    }
+
+    fn conjunction(left: Prop, right: Prop) -> Prop {
+        Prop {
+            kind: PropKind::And(Box::new(left), Box::new(right)),
+            span: Span::new(FileId(0), 0, 0),
+        }
+    }
+
+    fn disjunction(left: Prop, right: Prop) -> Prop {
+        Prop {
+            kind: PropKind::Or(Box::new(left), Box::new(right)),
+            span: Span::new(FileId(0), 0, 0),
+        }
+    }
+
+    /// Clausify facts and the negated goal with one shared fresh counter.
+    fn clause_inputs(facts: &[Prop], goal: &Prop) -> (Vec<Clause>, Vec<Clause>, u32) {
+        let mut fresh = 0u32;
+        let mut fact_clauses = Vec::new();
+        for fact in facts {
+            fact_clauses.extend(clausify_fact(fact, &mut fresh));
+        }
+        let goal_clauses = clausify_goal(goal, &mut fresh);
+        (fact_clauses, goal_clauses, fresh)
+    }
+
+    #[test]
+    fn forward_engine_propagates_unit_chain() {
+        let p = atom("p");
+        let q = atom("q");
+        let r = atom("r");
+        let facts = vec![
+            p.clone(),
+            implies(p.clone(), q.clone()),
+            implies(q.clone(), r.clone()),
+        ];
+        let (fact_clauses, goal_clauses, mut fresh) = clause_inputs(&facts, &r);
+        let report = engines::forward_engine(
+            &fact_clauses,
+            &goal_clauses,
+            engines::Limits::forward(),
+            &mut fresh,
+        );
+        assert!(report.proved, "forward chaining must prove the unit chain");
+        assert!(
+            report.inferences >= 2,
+            "expected at least two forward inferences, got {}",
+            report.inferences
+        );
+    }
+
+    #[test]
+    fn forward_engine_instantiates_universal_fact() {
+        let universal = forall("x", custom("P", vec![Term::Var("x".into())]));
+        let goal = custom("P", vec![Term::Nat(0)]);
+        let (fact_clauses, goal_clauses, mut fresh) = clause_inputs(&[universal], &goal);
+        let report = engines::forward_engine(
+            &fact_clauses,
+            &goal_clauses,
+            engines::Limits::forward(),
+            &mut fresh,
+        );
+        assert!(report.proved, "P(x) must forward-chain to P(0)");
+    }
+
+    #[test]
+    fn forward_engine_rejects_unrelated_goal() {
+        let p = atom("p");
+        let q = atom("q");
+        let (fact_clauses, goal_clauses, mut fresh) = clause_inputs(&[p], &q);
+        let report = engines::forward_engine(
+            &fact_clauses,
+            &goal_clauses,
+            engines::Limits::forward(),
+            &mut fresh,
+        );
+        assert!(!report.proved);
+    }
+
+    #[test]
+    fn backward_engine_decomposes_rule_body() {
+        let p = atom("p");
+        let q = atom("q");
+        let r = atom("r");
+        let facts = vec![
+            p.clone(),
+            implies(p.clone(), q.clone()),
+            implies(q.clone(), r.clone()),
+        ];
+        let mut fresh = 0u32;
+        let report = engines::backward_engine(
+            &TypeTable::default(),
+            &facts,
+            &r,
+            None,
+            TypeId(0),
+            engines::Limits::backward(),
+            &mut fresh,
+        );
+        assert!(
+            report.proved,
+            "backward chaining must prove r from p -> q -> r"
+        );
+        assert!(
+            report.inferences >= 2,
+            "expected at least two rule firings, got {}",
+            report.inferences
+        );
+    }
+
+    #[test]
+    fn backward_engine_proves_conjunction() {
+        let p = atom("p");
+        let q = atom("q");
+        let facts = vec![p.clone(), q.clone()];
+        let goal = conjunction(p, q);
+        let mut fresh = 0u32;
+        let report = engines::backward_engine(
+            &TypeTable::default(),
+            &facts,
+            &goal,
+            None,
+            TypeId(0),
+            engines::Limits::backward(),
+            &mut fresh,
+        );
+        assert!(report.proved);
+    }
+
+    #[test]
+    fn backward_engine_uses_universal_fact() {
+        let universal = forall("x", custom("P", vec![Term::Var("x".into())]));
+        let goal = custom("P", vec![Term::Nat(0)]);
+        let mut fresh = 0u32;
+        let report = engines::backward_engine(
+            &TypeTable::default(),
+            &[universal],
+            &goal,
+            None,
+            TypeId(0),
+            engines::Limits::backward(),
+            &mut fresh,
+        );
+        assert!(report.proved);
+    }
+
+    #[test]
+    fn backward_engine_does_not_prove_universal_from_ground_fact() {
+        let ground = custom("P", vec![Term::Nat(0)]);
+        let goal = forall("x", custom("P", vec![Term::Var("x".into())]));
+        let mut fresh = 0u32;
+        let report = engines::backward_engine(
+            &TypeTable::default(),
+            &[ground],
+            &goal,
+            None,
+            TypeId(0),
+            engines::Limits::backward(),
+            &mut fresh,
+        );
+        assert!(
+            !report.proved,
+            "P(0) must not prove forall x. P(x); the forall constant must stay rigid"
+        );
+    }
+
+    #[test]
+    fn resolution_engine_reports_inferences() {
+        let p = atom("p");
+        let q = atom("q");
+        let facts = vec![p.clone(), implies(p, q.clone())];
+        let (fact_clauses, goal_clauses, mut fresh) = clause_inputs(&facts, &q);
+        let report = engines::resolution_engine(
+            &fact_clauses,
+            &goal_clauses,
+            engines::Limits::resolution(),
+            &mut fresh,
+        );
+        assert!(report.proved);
+        assert!(report.inferences > 0);
+    }
+
+    #[test]
+    fn tight_resolution_budget_fails_where_forward_closure_succeeds() {
+        let mut facts = vec![atom("p0")];
+        for index in 0..6 {
+            facts.push(implies(
+                atom(&format!("p{index}")),
+                atom(&format!("p{}", index + 1)),
+            ));
+        }
+        let goal = atom("p6");
+        let (fact_clauses, goal_clauses, mut fresh) = clause_inputs(&facts, &goal);
+
+        let forward = engines::forward_engine(
+            &fact_clauses,
+            &goal_clauses,
+            engines::Limits::forward(),
+            &mut fresh,
+        );
+        assert!(forward.proved);
+
+        let tight = engines::Limits {
+            max_steps: 1,
+            max_clauses: 512,
+            max_depth: 1,
+        };
+        let resolution =
+            engines::resolution_engine(&fact_clauses, &goal_clauses, tight, &mut fresh);
+        assert!(
+            !resolution.proved,
+            "resolution with a one-step budget must not finish the six-link chain"
+        );
+    }
+
+    #[test]
+    fn strategies_exercise_distinct_engines_on_non_horn_case() {
+        let p = atom("p");
+        let q = atom("q");
+        let r = atom("r");
+        let facts = vec![
+            disjunction(p.clone(), q.clone()),
+            implies(p, r.clone()),
+            implies(q, r.clone()),
+        ];
+        let forward = prove_with_strategy(Strategy::Forward, None, &facts, &r, None, TypeId(0));
+        let backward = prove_with_strategy(Strategy::Backward, None, &facts, &r, None, TypeId(0));
+        let resolution =
+            prove_with_strategy(Strategy::Resolution, None, &facts, &r, None, TypeId(0));
+        let auto = prove_with_strategy(Strategy::Auto, None, &facts, &r, None, TypeId(0));
+
+        assert!(
+            !forward,
+            "forward closure must not claim the non-Horn case proved"
+        );
+        assert!(
+            !backward,
+            "Horn backward chaining must not claim the non-Horn case proved"
+        );
+        assert!(resolution, "resolution must prove the non-Horn case");
+        assert!(auto, "the scheduler must fall through to resolution");
+    }
+
+    #[test]
+    fn all_three_engines_prove_a_horn_chain() {
+        let p = atom("p");
+        let q = atom("q");
+        let r = atom("r");
+        let facts = vec![p.clone(), implies(p, q.clone()), implies(q, r.clone())];
+        for strategy in [
+            Strategy::Forward,
+            Strategy::Backward,
+            Strategy::Resolution,
+            Strategy::Auto,
+        ] {
+            assert!(
+                prove_with_strategy(strategy, None, &facts, &r, None, TypeId(0)),
+                "strategy {strategy:?} failed on the Horn chain"
+            );
+        }
     }
 }
