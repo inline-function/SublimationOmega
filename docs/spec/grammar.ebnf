@@ -15,7 +15,8 @@ item           = structDecl
 
 structDecl     = "struct" ident [ typeParams ] [ "(" [ fieldList ] ")" ] [ "<" prop ">" ] ;
 fieldList      = field { "," field } [ "," ] ;
-field          = ident ":" type [ "=" expr ] ;
+field          = ident ":" type ;
+(* Field/parameter default values are not implemented yet. *)
 
 typeDecl       = "type" ident [ typeParams ] "=" type { "|" type } ;
 
@@ -39,7 +40,7 @@ funDecl        = { annotation } "fun" [ typeParams ] [ receiver ] ident
 
 receiver       = type "." | "(" type { "," type } ")" "." ;
 paramList      = param { "," param } [ "," ] ;
-param          = [ "@list" ] ident ":" type [ "=" expr ] ;
+param          = [ "@list" ] ident ":" type ;
 annotation     = "@" ident ;
 
 axiomDecl      = "axiom" prop ;

@@ -24,6 +24,8 @@
   - `type Result[T, E] = Ok[T] | Err[E]`（有包装）
 - 理由：`None` 是单例，与任意 `T` 不相交；`Result` 的 `T` 与 `E` 可能同型，必须靠名义包装区分。
 - 后果：`Some` 从 stdlib 删除；`Result` 用 `is Ok(v)` / `is Err(e)` 解构。
+- 后续修订：v1 stdlib 实际提供 `type Option[T] = NoValue | SomeValue[T]`（有包装），
+  未保留 `Optional` 名称；见 `stdlib/optional.subl`。
 
 ## D-004 联合归一化
 

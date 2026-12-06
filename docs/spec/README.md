@@ -62,7 +62,7 @@
 - 穷尽 `when` 会把所有分支命题的析取注入上下文；`↔` 通过双向蕴含证明
 - `is T` 类型分支做运行时类型测试并注入 `subject : T`；`is AB` 可覆盖整个联合；分支内 scrutinee 收窄到 `T`，trait 分支可直接调用成员（`is Show -> x.show()`）
 - 元组类型 `(T, U)`（至少二元）与元组值 `(e1, e2)`；结构体和元组都可解构
-- `var (a: T, b: U) = e`、`{ (a: T, b: U) => ... }`：按字段/元组位置解构，注解可省略
+- `var (a, b) = e`、`{ (a, b) => ... }`：按字段/元组位置解构；解构组件不能写类型注解（`E-DESTRUCTURE-TYPE`），类型注解只允许出现在 `x is (a: T, b: U)` 元组模式中
 - `x is (T, U)` 是元组类型测试；`x is (a: T, b: U)` 是解构模式
 - `if (x is Ctor(a, b)) { ... }`：then 分支绑定 `a`、`b` 并把 `x` 智能转换到 `Ctor`；`if (x is Trait)` 同样收窄；绑定只允许出现在 `if` 条件里
 - 声明式联合成员可为原始类型（`type Value = Nat | Str`）、struct、trait 或其他联合；`is Nat`/`is Str` 在运行时按值测试，穷尽性同时统计构造子分支与类型分支
@@ -170,7 +170,7 @@ bind : IO[T].((T) => IO[U]) => IO[U]
 map  : IO[T].((T) => U) => IO[U]
 ```
 
-- `print`、`readLine`、`readFile`、`writeFile`、`now`、`rand` 都是 `@root`，返回 `IO[...]`
+- `print`、`toStr` 是编译器内建；`readLine`、`readFile`、`writeFile`、`now`、`rand` 是 `@root`，返回 `IO[...]`
 - `@root` 宿主原语可按裸名调用（如 `readLine()`），也可写模块限定名（如 `stdlib::readLine()`）
 - `@root` 原语可作为函数值传递：泛型根原语自动包装为多态函数值，`ioPure[Nat]` 生成单态包装
 - `@root` 声明可带 trait 约束；调用点仍验证约束是否满足（原生原语不需要字典实参），不满足报 `E-TRAIT-NOT-SATISFIED`
@@ -233,7 +233,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 函数调用自动验证前件，并把后件与伴生命题 `f<args>` 注入上下文
 - 伴生命题是结构化 `PropKind::Companion`；证明器通过 `f<args> → post` 做 modus ponens 推导后件；直接传给容器方法的 lambda 生成 `$<method>` 伴生命题
 - 定理匹配会把形式绑定名应用到定理后件；结构体 `struct A(n: Nat)<n > 0>` 构造时验证并注入上文
-- 策略语句：`#simp` 只做封闭项化简，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器，`#peano` 复用自动证明器与 Nat 归纳
+- 策略语句：`#simp` 只做封闭项化简，`#ring` 做半环等式归一化，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器，`#peano` 复用自动证明器与 Nat 归纳
 - 基础算术定理库在 `stdlib/theorems.subl`；容器后件与 `$filter` 组合见 `docs/spec/CONTEXT.md`
 - 单独 `∴ p` 验证当前上下文；`if[p]` / `when[p]` 在分支上下文中证明并合并共同命题
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
