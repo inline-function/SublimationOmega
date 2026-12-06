@@ -42,12 +42,11 @@ fun main(): IO[Null] {
 }
 "#;
 
-    // The same chain with an explicit type premise. The ground type fact is
-    // required because forward/resolution only consume unit clauses; the
-    // backward engine can also discharge `TypeOf(0, Nat)` through `type_prove`.
+    // The same chain with an explicit type premise. v3 synthesizes the ground
+    // `TypeOf(0, Nat)` unit, so forward/resolution can instantiate the rules
+    // without an explicit `axiom 0 : Nat`.
     let typed = r#"
 fun main(): IO[Null] {
-    axiom 0 : Nat
     axiom ∀ x. (x : Nat) → P<x> → Q<x>
     axiom ∀ x. (x : Nat) → Q<x> → R<x>
     axiom ∀ x. (x : Nat) → R<x> → S<x>
@@ -59,8 +58,16 @@ fun main(): IO[Null] {
 }
 "#;
 
-    for mode in ["forward", "backward", "resolution"] {
-        for (label, source) in [("plain", plain), ("typed", typed)] {
+    // A longer propositional chain: v2's 32-step resolution budget and shallow
+    // backward depth could not finish this.
+    let mut long = String::from("fun main(): IO[Null] {\n    axiom p0\n");
+    for index in 0..40 {
+        long.push_str(&format!("    axiom p{index} → p{}\n", index + 1));
+    }
+    long.push_str("    ∴ p40\n    print(\"ok\")\n}\n");
+
+    for mode in ["forward", "backward", "resolution", "auto"] {
+        for (label, source) in [("plain", plain), ("typed", typed), ("long", &long)] {
             let codes = compile_with_mode(mode, source);
             assert!(codes.is_empty(), "{mode}/{label}: {codes:?}");
         }

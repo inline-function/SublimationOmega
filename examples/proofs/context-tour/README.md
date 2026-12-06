@@ -57,6 +57,22 @@ ok
 7
 ```
 
+## v3 strengthening
+
+The v3 prover keeps the same three engines but strengthens the search:
+
+- equalities from local bindings are applied to a fixed point, so
+  `var c = f(a); ∴ c = a + 1` can use `f`'s definition;
+- definitional rewriting is followed by arithmetic with the available facts,
+  not just closed-term simplification;
+- ground `TypeOf` units are synthesized, so forward chaining and resolution can
+  instantiate `∀ x. (x : Nat) → ...` without an explicit `axiom 0 : Nat`;
+- forward chaining no longer replays the whole closure whenever a unit appears;
+- budgets are raised while the default `Auto` path keeps a quick first pass.
+
+`crates/subl-frontend/tests/engine_chain.rs` checks a 40-link chain under
+forward chaining, backward chaining, resolution and Auto.
+
 ## Known boundaries
 
 These are not exercised as passing proofs because they are current limits:
@@ -65,8 +81,5 @@ These are not exercised as passing proofs because they are current limits:
 - definitional equality for block-body functions;
 - source-level `#forward` / `#backward` / `#resolution` (use `SUBL_PROVER`);
 - a dedicated scope diagnostic for `self` outside an extension;
-- forward/resolution need a ground `TypeOf` fact (for example `axiom 0 : Nat`)
-  for typed quantified rules; backward chaining can discharge `TypeOf` through
-  `type_prove`;
 - `ProofTask` / `Obligation` / proof cache (the bridge is still `Vec<Prop>` +
   `verify_goal`).

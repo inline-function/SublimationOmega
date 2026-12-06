@@ -1038,6 +1038,18 @@ fn subst_value_equalities(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
     }
 }
 
+fn subst_value_equalities_fixpoint(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
+    let mut current = prop.clone();
+    for _ in 0..4 {
+        let next = subst_value_equalities(&current, map);
+        if prop_eq_ignore_span(&next, &current) {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
 fn rewrite_companion_results(facts: &[Prop]) -> Vec<Prop> {
     let mut out = Vec::with_capacity(facts.len());
     for fact in facts {
@@ -2018,7 +2030,8 @@ fn prove_inequality_without_hypothesis(facts: &[Prop], goal: &Prop) -> bool {
     if prop_eq_ignore_span(goal, &rewritten) {
         return false;
     }
-    ring_prove(&rewritten)
+    arithmetic_prove(facts, &rewritten, None)
+        || ring_prove(&rewritten)
         || simp_prove(&rewritten)
         || farkas_certificates(&[], &rewritten, None).is_some()
 }
@@ -2082,8 +2095,9 @@ fn definitional_prove_depth(facts: &[Prop], goal: &Prop, depth: usize) -> bool {
             return true;
         }
     }
-    let arithmetic_facts: &[Prop] = if non_eq { &inequality_instances } else { &[] };
-    let checked = ring_prove(&rewritten)
+    let arithmetic_facts: &[Prop] = &augmented;
+    let checked = arithmetic_prove(arithmetic_facts, &rewritten, None)
+        || ring_prove(&rewritten)
         || simp_prove(&rewritten)
         || farkas_certificates(arithmetic_facts, &rewritten, None).is_some();
     if checked {
@@ -2123,6 +2137,105 @@ fn literal_type(types: &TypeTable, term: &Term) -> Option<TypeId> {
         Term::Bool(_) => types.prim_id(Prim::Bool),
         Term::Null => types.prim_id(Prim::Null),
         _ => None,
+    }
+}
+
+/// Ground type facts for literals that occur in the task. Forward chaining and
+/// resolution only consume unit clauses, so a rule like
+/// `∀x. (x : Nat) → P(x) → Q(x)` needs `0 : Nat` as a unit before it can
+/// instantiate `x := 0`. The backward engine can discharge `TypeOf` through
+/// `type_prove`, but the other two engines cannot; synthesizing these units
+/// keeps the three engines on the same task.
+fn synthesize_ground_type_facts(types: &TypeTable, facts: &[Prop], goal: &Prop) -> Vec<Prop> {
+    let mut leaves = BTreeSet::new();
+    for fact in facts {
+        collect_literal_terms_prop(fact, &mut leaves);
+    }
+    collect_literal_terms_prop(goal, &mut leaves);
+    leaves
+        .into_iter()
+        .filter_map(|term| {
+            let ty = literal_type(types, &term)?;
+            Some(Prop {
+                kind: PropKind::TypeOf { term, ty },
+                span: goal.span,
+            })
+        })
+        .collect()
+}
+
+fn collect_literal_terms_prop(prop: &Prop, out: &mut BTreeSet<Term>) {
+    match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => {}
+        PropKind::Rel { lhs, rhs, .. } => {
+            collect_literal_terms_term(lhs, out);
+            collect_literal_terms_term(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => collect_literal_terms_term(term, out),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            collect_literal_terms_prop(left, out);
+            collect_literal_terms_prop(right, out);
+        }
+        PropKind::Not(inner) => collect_literal_terms_prop(inner, out),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            for arg in args {
+                collect_literal_terms_term(arg, out);
+            }
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => collect_literal_terms_prop(body, out),
+    }
+}
+
+fn collect_literal_terms_term(term: &Term, out: &mut BTreeSet<Term>) {
+    match term {
+        Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::Null => {
+            out.insert(term.clone());
+        }
+        Term::Var(_) | Term::SelfValue => {}
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            collect_literal_terms_term(left, out);
+            collect_literal_terms_term(right, out);
+        }
+        Term::App { func, args } => {
+            collect_literal_terms_term(func, out);
+            for arg in args {
+                collect_literal_terms_term(arg, out);
+            }
+        }
+        Term::Field { receiver, .. } => collect_literal_terms_term(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_literal_terms_term(cond, out);
+            collect_literal_terms_term(then_branch, out);
+            collect_literal_terms_term(else_branch, out);
+        }
+        Term::Lambda { body, .. } => collect_literal_terms_term(body, out),
+        Term::Match { scrutinee, arms } => {
+            collect_literal_terms_term(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_literal_terms_term(guard, out);
+                }
+                collect_literal_terms_term(&arm.body, out);
+            }
+        }
     }
 }
 
@@ -2736,10 +2849,10 @@ fn prove_resolution_depth(
     // definitional unfolding, so `xs = Cons(1, Nil)` is visible when proving
     // `myLength(xs) = 1`.
     let equalities = collect_var_equalities(&facts);
-    let goal = subst_value_equalities(&goal, &equalities);
+    let goal = subst_value_equalities_fixpoint(&goal, &equalities);
     let facts: Vec<Prop> = facts
         .iter()
-        .map(|fact| subst_value_equalities(fact, &equalities))
+        .map(|fact| subst_value_equalities_fixpoint(fact, &equalities))
         .collect();
     if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
         return true;
@@ -2780,7 +2893,13 @@ fn prove_resolution_depth(
         return true;
     }
 
-    let facts = rewrite_companion_results(&facts);
+    let mut facts = rewrite_companion_results(&facts);
+    if let Some(types) = types {
+        let type_facts = synthesize_ground_type_facts(types, &facts, &goal);
+        if !type_facts.is_empty() {
+            facts.extend(type_facts);
+        }
+    }
     // Forward and backward chaining use the full rewritten fact set: relevance
     // filtering is a resolution-search optimisation and can drop the companion
     // bridge that a Horn engine needs. Resolution keeps the filtered set.

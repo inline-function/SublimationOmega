@@ -15,6 +15,9 @@ fun seven(x: Int): Int<x = 7> {
 // obligation; the post is a fact after the call.
 fun pin(n: Nat)<$1 > 0>: Nat<$ = $1 + 1> = n + 1
 
+// Named parameter references are equivalent to `$1` in ordinary contracts.
+fun named(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+
 // Single-expression bodies get a definitional equality fact.
 fun inc(n: Nat): Nat = n + 1
 fun double(n: Nat): Nat = n + n
@@ -93,6 +96,12 @@ fun main(): IO[Null] = do {
     // Definitional unfolding for single-expression functions.
     ∴ inc(2) = 3
     ∴ double(3) = 6
+
+    // Local bindings flow through named-parameter contracts and definitions.
+    var namedValue = named(a)
+    ∴ namedValue > 0
+    var unfolded = inc(a)
+    ∴ unfolded = a + 1
 
     // Construction of a constrained struct injects its constraint.
     var positive = Positive(n)

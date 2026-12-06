@@ -271,6 +271,27 @@ fun main(): IO[Null] {
 }
 
 #[test]
+fn local_binding_and_definitional_equality_chain_is_proved() {
+    let codes = compile_source(
+        "local-def-chain",
+        r#"
+fun positional(n: Nat): Nat = n + 1
+fun named(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+
+fun main(): IO[Null] = do {
+    var a: Nat = 1
+    var c = positional(a)
+    var b = named(a)
+    ∴ c = a + 1
+    ∴ b > 0
+    print(toStr(b + c))
+}
+"#,
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
 fn proposition_negation_accepts_angle_brackets() {
     let codes = compile_source(
         "angle-neg",

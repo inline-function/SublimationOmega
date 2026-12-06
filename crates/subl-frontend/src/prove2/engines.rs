@@ -39,25 +39,25 @@ pub struct Limits {
 impl Limits {
     pub const fn resolution() -> Self {
         Self {
-            max_steps: 32,
-            max_clauses: 512,
+            max_steps: 64,
+            max_clauses: 1024,
             max_depth: 16,
         }
     }
 
     pub const fn forward() -> Self {
         Self {
-            max_steps: 256,
-            max_clauses: 256,
+            max_steps: 512,
+            max_clauses: 512,
             max_depth: 16,
         }
     }
 
     pub const fn backward() -> Self {
         Self {
-            max_steps: 1024,
+            max_steps: 512,
             max_clauses: 512,
-            max_depth: 20,
+            max_depth: 64,
         }
     }
 
@@ -265,6 +265,31 @@ pub fn forward_engine(
                 return report;
             }
         }
+
+        // A newly derived unit must also propagate into clauses that were
+        // already in the closure. Scan them once here instead of replaying the
+        // whole worklist every time a unit appears.
+        if current.literals.len() == 1 {
+            let existing = closure.clone();
+            for other in &existing {
+                if other.key() == current.key() {
+                    continue;
+                }
+                for resolvent in resolve(&current, other, fresh) {
+                    report.inferences += 1;
+                    if push_forward_clause(
+                        resolvent,
+                        &mut closure,
+                        &mut seen,
+                        &mut units,
+                        &mut worklist,
+                    ) {
+                        report.proved = true;
+                        return report;
+                    }
+                }
+            }
+        }
     }
 
     // The goal is refuted if the closure (plus units) can derive the empty
@@ -359,14 +384,7 @@ fn push_forward_clause(
         eprintln!("[forward] derived literals={}", clause.literals.len());
     }
     closure.push(clause);
-    let new_index = closure.len() - 1;
-    if is_unit {
-        // A new unit can shorten clauses that were already visited, so replay
-        // the whole closure against it. This is bounded by `max_steps`.
-        worklist.extend(0..=new_index);
-    } else {
-        worklist.push(new_index);
-    }
+    worklist.push(closure.len() - 1);
     false
 }
 
