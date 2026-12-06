@@ -2,9 +2,21 @@
 
 > 状态：v2 归结内核已落地在 `crates/subl-frontend/src/prove2.rs`。
 > `SUBL_PROVER=resolution` 已通过完整 conformance；默认路径不再在失败后回退到旧引擎。
-> 纯命题目标由子句归结内核处理；算术、归纳、类型和 companion/成员关系目标仍通过显式的
-> theory backend 调用旧实现。后续工作是把 theory backend 逐项迁成 v2 规则。
-> `SUBL_PROVER=legacy` 仍保留用于差分测试。
+>
+> v2 原生规则现已覆盖：
+>
+> - 纯命题：NNF / Skolem / CNF / 归结 / 因子分解；
+> - 算术：Farkas、`#ring`、`#simp`；
+> - 类型：字面量类型、`TypeOf` 事实、子类型；
+> - 定义等式：函数定义展开、`match` / `if` / 比较求值；
+> - 量词：`∀` 新常量/归纳、`∃` 见证搜索；
+> - 结构规则：`∧` / `∨` / `→`；
+> - 归纳：Nat 归纳与 ADT 构造子归纳。
+>
+> 仍通过显式 theory backend 调用旧实现的剩余类别：高阶 companion/filter 后置条件、
+> 带累加器的复杂 ADT 归纳（`prover-container-reverse`、`prover-container-induction`）。
+> 设置 `SUBL_THEORY_BACKEND=none` 可关闭旧实现并运行 v2-only 诊断；当前 conformance
+> 还有 3 个用例失败，均属于上述遗留类别。`SUBL_PROVER=legacy` 仍保留用于差分测试。
 
 ## 1. 目标
 
@@ -245,7 +257,8 @@ induce(T, x, P(x)):
 ### Companion
 
 - lowering 已生成 companion facts 和 postcondition implication；
-- Prover v2 只把它们作为普通谓词/子句消费；
+- 简单 companion 桥接由 v2 的归结内核和定义展开处理；
+- 高阶 companion、lambda 实参与 `filter`/`map` 后置条件的组合仍在 theory backend；
 - 不在内核里硬编码 companion。
 
 ## 8. 证明结果
@@ -279,7 +292,16 @@ prove_with_types(types, facts, goal, self_term, nat_ty) -> bool
 #peano    → induction + resolution
 ```
 
-迁移期保留旧引擎 fallback，用 `SUBL_PROVER=resolution|old|both` 差分。
+迁移期保留旧引擎供差分测试：
+
+```text
+SUBL_PROVER=resolution        v2 入口；未迁移的 theory 目标使用显式兼容后端
+SUBL_PROVER=legacy            旧引擎
+SUBL_THEORY_BACKEND=none      v2-only 诊断；禁止任何旧引擎调用
+```
+
+`SUBL_THEORY_BACKEND=none` 是迁移验收开关：只有它通过完整 conformance 后，
+才能删除旧实现和 `SUBL_PROVER=legacy`。
 
 ## 10. 迁移阶段
 
@@ -290,9 +312,17 @@ prove_with_types(types, facts, goal, self_term, nat_ty) -> bool
 - Phase 4：归纳、companion、契约。
 - Phase 5：差分测试、切换默认、删除旧实现。
 
+当前进度：
+
+- Phase 1–3 完成；
+- Phase 4 已迁入 Nat/ADT 归纳、简单 companion、`match`/`filter` 定义展开；
+- 剩余：复杂累加器归纳 2 例、高阶 companion/filter 后置条件 1 例；
+- Phase 5 的开关已就位（`SUBL_THEORY_BACKEND=none`），但在剩余 3 例清零前不删除旧实现。
+
 ## 11. 验收标准
 
 - 所有 conformance、examples、workspace tests 通过；
+- `SUBL_THEORY_BACKEND=none` 下 conformance 通过（当前剩余 3 例，见第 10 节）；
 - 不产生假阳性；
 - `E-CANNOT-PROVE` 定位正确；
 - 策略失败可解释；

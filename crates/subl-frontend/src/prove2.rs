@@ -6,9 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use subl_ir::{Prop, PropKind, RelOp, Span, Term, TypeId, TypeTable};
+use subl_ir::{Prim, Prop, PropKind, RelOp, Span, Term, Type, TypeId, TypeTable};
 
-use crate::prove::{prop_eq_ignore_span, subst_prop_with, subst_result, subst_self};
+use crate::lower::is_subtype;
+use crate::prove::{
+    farkas_certificates, prop_eq_ignore_span, ring_prove, simp_prove, subst_prop_with,
+    subst_result, subst_self, subst_term_with,
+};
 
 #[derive(Clone, Debug)]
 struct Literal {
@@ -734,9 +738,6 @@ fn factor(clause: &Clause, fresh: &mut u32) -> Vec<Clause> {
 fn collect_term_symbols(term: &Term, out: &mut BTreeSet<String>) {
     match term {
         Term::App { func, args } => {
-            if let Term::Var(name) = func.as_ref() {
-                out.insert(name.rsplit('.').next().unwrap_or(name).to_string());
-            }
             collect_term_symbols(func, out);
             for arg in args {
                 collect_term_symbols(arg, out);
@@ -832,6 +833,9 @@ fn fact_symbols(prop: &Prop) -> BTreeSet<String> {
 }
 
 fn select_relevant_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
+    if std::env::var_os("SUBL_NO_RELEVANCE").is_some() {
+        return facts.to_vec();
+    }
     let mut wanted = fact_symbols(goal);
     let mut selected = Vec::new();
     let mut used = vec![false; facts.len()];
@@ -841,7 +845,10 @@ fn select_relevant_facts(facts: &[Prop], goal: &Prop) -> Vec<Prop> {
             if used[index] {
                 continue;
             }
-            let unit_theory = matches!(fact.kind, PropKind::TypeOf { .. } | PropKind::Rel { .. });
+            let unit_theory = matches!(
+                fact.kind,
+                PropKind::TypeOf { .. } | PropKind::Rel { .. } | PropKind::Companion { .. }
+            );
             let symbols = fact_symbols(fact);
             let relevant = unit_theory
                 || symbols.is_empty()
@@ -882,6 +889,75 @@ fn collect_var_equalities(facts: &[Prop]) -> BTreeMap<String, Term> {
         }
     }
     out
+}
+
+fn subst_value_equalities(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
+    if map.is_empty() {
+        return prop.clone();
+    }
+    let kind = match &prop.kind {
+        // Static type facts are not value substitutions: replacing `i` with a
+        // narrower literal would make `i : Nat` provable for a declared `Int`.
+        PropKind::TypeOf { .. } => return prop.clone(),
+        PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+            op: *op,
+            lhs: subst_term_with(lhs, map),
+            rhs: subst_term_with(rhs, map),
+        },
+        PropKind::And(left, right) => PropKind::And(
+            Box::new(subst_value_equalities(left, map)),
+            Box::new(subst_value_equalities(right, map)),
+        ),
+        PropKind::Or(left, right) => PropKind::Or(
+            Box::new(subst_value_equalities(left, map)),
+            Box::new(subst_value_equalities(right, map)),
+        ),
+        PropKind::Implies(left, right) => PropKind::Implies(
+            Box::new(subst_value_equalities(left, map)),
+            Box::new(subst_value_equalities(right, map)),
+        ),
+        PropKind::Iff(left, right) => PropKind::Iff(
+            Box::new(subst_value_equalities(left, map)),
+            Box::new(subst_value_equalities(right, map)),
+        ),
+        PropKind::Not(inner) => PropKind::Not(Box::new(subst_value_equalities(inner, map))),
+        PropKind::Forall { name, ty, body } => PropKind::Forall {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(subst_value_equalities(body, map)),
+        },
+        PropKind::Exists { name, ty, body } => PropKind::Exists {
+            name: name.clone(),
+            ty: *ty,
+            body: Box::new(subst_value_equalities(body, map)),
+        },
+        PropKind::ForallProp { name, body } => PropKind::ForallProp {
+            name: name.clone(),
+            body: Box::new(subst_value_equalities(body, map)),
+        },
+        PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+            name: name.clone(),
+            body: Box::new(subst_value_equalities(body, map)),
+        },
+        PropKind::Companion {
+            name,
+            type_args,
+            args,
+        } => PropKind::Companion {
+            name: name.clone(),
+            type_args: type_args.clone(),
+            args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
+        },
+        PropKind::Custom { name, args } => PropKind::Custom {
+            name: name.clone(),
+            args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
+        },
+        PropKind::Atom(_) | PropKind::True | PropKind::False => return prop.clone(),
+    };
+    Prop {
+        kind,
+        span: prop.span,
+    }
 }
 
 fn rewrite_companion_results(facts: &[Prop]) -> Vec<Prop> {
@@ -928,6 +1004,1003 @@ fn is_pure_propositional(prop: &Prop) -> bool {
     }
 }
 
+fn arithmetic_prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>) -> bool {
+    farkas_certificates(facts, goal, self_term).is_some() || ring_prove(goal) || simp_prove(goal)
+}
+
+#[derive(Clone)]
+struct EqRule {
+    lhs: Term,
+    rhs: Term,
+}
+
+fn collect_eq_rules(prop: &Prop, rules: &mut Vec<EqRule>, fresh: &mut u32) {
+    match &prop.kind {
+        PropKind::Forall { name, body, .. } => {
+            let marker = format!("__u{}", *fresh);
+            *fresh += 1;
+            let mut map = BTreeMap::new();
+            map.insert(name.clone(), Term::Var(marker));
+            let body = subst_prop_with(body, &map);
+            collect_eq_rules(&body, rules, fresh);
+        }
+        PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs,
+        } => {
+            // Only function-headed equations are safe definitional rewrite
+            // rules. A bare-variable equation would rewrite every term.
+            if matches!(lhs, Term::App { func, .. } if matches!(func.as_ref(), Term::Var(name) if !is_uvar(name)))
+            {
+                rules.push(EqRule {
+                    lhs: lhs.clone(),
+                    rhs: rhs.clone(),
+                });
+            }
+        }
+        PropKind::And(left, right) => {
+            collect_eq_rules(left, rules, fresh);
+            collect_eq_rules(right, rules, fresh);
+        }
+        // Induction hypotheses arrive as `(x : T) → a = b`; the type premise
+        // scopes the equation to the induction domain and can be dropped for
+        // rewriting within that domain.
+        PropKind::Implies(premise, conclusion)
+            if matches!(
+                &premise.kind,
+                PropKind::TypeOf {
+                    term: Term::Var(_),
+                    ..
+                }
+            ) =>
+        {
+            collect_eq_rules(conclusion, rules, fresh);
+        }
+        _ => {}
+    }
+}
+
+fn eval_nat(term: &Term) -> Option<u64> {
+    match term {
+        Term::Nat(value) => Some(*value),
+        Term::Add(left, right) => Some(eval_nat(left)? + eval_nat(right)?),
+        Term::Sub(left, right) => Some(eval_nat(left)?.saturating_sub(eval_nat(right)?)),
+        Term::Mul(left, right) => Some(eval_nat(left)? * eval_nat(right)?),
+        Term::Div(left, right) => {
+            let divisor = eval_nat(right)?;
+            (divisor != 0).then(|| eval_nat(left).unwrap_or(0) / divisor)
+        }
+        _ => None,
+    }
+}
+
+fn eval_rat(term: &Term) -> Option<(i64, i64)> {
+    match term {
+        Term::Nat(value) => Some((*value as i64, 1)),
+        Term::Rat(numerator, denominator) => {
+            (*denominator != 0).then_some((*numerator, *denominator))
+        }
+        _ => None,
+    }
+}
+
+fn eval_bool(term: &Term) -> Option<bool> {
+    match term {
+        Term::Bool(value) => Some(*value),
+        Term::Cmp { op, lhs, rhs } => {
+            if let (Some(left), Some(right)) = (eval_nat(lhs), eval_nat(rhs)) {
+                return Some(match op {
+                    RelOp::Eq => left == right,
+                    RelOp::Ne => left != right,
+                    RelOp::Lt => left < right,
+                    RelOp::Le => left <= right,
+                    RelOp::Gt => left > right,
+                    RelOp::Ge => left >= right,
+                });
+            }
+            if let (Some((ln, ld)), Some((rn, rd))) = (eval_rat(lhs), eval_rat(rhs)) {
+                let left = (ln as i128) * (rd as i128);
+                let right = (rn as i128) * (ld as i128);
+                return Some(match op {
+                    RelOp::Eq => left == right,
+                    RelOp::Ne => left != right,
+                    RelOp::Lt => left < right,
+                    RelOp::Le => left <= right,
+                    RelOp::Gt => left > right,
+                    RelOp::Ge => left >= right,
+                });
+            }
+            match (lhs.as_ref(), rhs.as_ref()) {
+                (Term::Str(left), Term::Str(right)) => Some(match op {
+                    RelOp::Eq => left == right,
+                    RelOp::Ne => left != right,
+                    _ => return None,
+                }),
+                (Term::Bool(left), Term::Bool(right)) => Some(match op {
+                    RelOp::Eq => left == right,
+                    RelOp::Ne => left != right,
+                    _ => return None,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn match_ground_pattern(
+    pattern: &subl_ir::TermPattern,
+    scrutinee: &Term,
+    bindings: &mut BTreeMap<String, Term>,
+) -> bool {
+    use subl_ir::TermPattern;
+    match pattern {
+        TermPattern::Wild => true,
+        TermPattern::Bind(name) => {
+            if name != "_" {
+                bindings.insert(name.clone(), scrutinee.clone());
+            }
+            true
+        }
+        TermPattern::Ctor {
+            name,
+            bindings: bound,
+        } => {
+            let pattern_name = name.rsplit('.').next().unwrap_or(name);
+            if let Term::Var(constructor) = scrutinee {
+                return bound.is_empty()
+                    && constructor.rsplit('.').next().unwrap_or(constructor) == pattern_name;
+            }
+            let Term::App { func, args } = scrutinee else {
+                return false;
+            };
+            let Term::Var(constructor) = func.as_ref() else {
+                return false;
+            };
+            if constructor.rsplit('.').next().unwrap_or(constructor) != pattern_name {
+                return false;
+            }
+            if args.len() != bound.len() {
+                return false;
+            }
+            for (binding, arg) in bound.iter().zip(args) {
+                if binding != "_" {
+                    bindings.insert(binding.clone(), arg.clone());
+                }
+            }
+            true
+        }
+        TermPattern::Nat(value) => matches!(scrutinee, Term::Nat(actual) if actual == value),
+        TermPattern::Str(value) => matches!(scrutinee, Term::Str(actual) if actual == value),
+        TermPattern::Bool(value) => matches!(scrutinee, Term::Bool(actual) if actual == value),
+    }
+}
+
+/// Reduce constructor matches, conditionals, comparisons, and literal
+/// arithmetic. This is the evaluation half of definitional unfolding: rules
+/// rewrite a call such as `describe(Pos(1))` to a `Match`, and this function
+/// picks the arm.
+fn reduce_term(term: &Term, depth: usize) -> Term {
+    if depth > 256 {
+        return term.clone();
+    }
+    match term {
+        Term::Add(left, right) => {
+            let left = reduce_term(left, depth + 1);
+            let right = reduce_term(right, depth + 1);
+            match (eval_nat(&left), eval_nat(&right)) {
+                (Some(left), Some(right)) => Term::Nat(left + right),
+                _ => Term::Add(Box::new(left), Box::new(right)),
+            }
+        }
+        Term::Sub(left, right) => {
+            let left = reduce_term(left, depth + 1);
+            let right = reduce_term(right, depth + 1);
+            match (eval_nat(&left), eval_nat(&right)) {
+                (Some(left), Some(right)) => Term::Nat(left.saturating_sub(right)),
+                _ => Term::Sub(Box::new(left), Box::new(right)),
+            }
+        }
+        Term::Mul(left, right) => {
+            let left = reduce_term(left, depth + 1);
+            let right = reduce_term(right, depth + 1);
+            match (eval_nat(&left), eval_nat(&right)) {
+                (Some(left), Some(right)) => Term::Nat(left * right),
+                _ => Term::Mul(Box::new(left), Box::new(right)),
+            }
+        }
+        Term::Div(left, right) => {
+            let left = reduce_term(left, depth + 1);
+            let right = reduce_term(right, depth + 1);
+            match (eval_nat(&left), eval_nat(&right)) {
+                (Some(_), Some(0)) => Term::Div(Box::new(left), Box::new(right)),
+                (Some(left), Some(right)) => Term::Nat(left / right),
+                _ => Term::Div(Box::new(left), Box::new(right)),
+            }
+        }
+        Term::App { func, args } => Term::App {
+            func: Box::new(reduce_term(func, depth + 1)),
+            args: args.iter().map(|arg| reduce_term(arg, depth + 1)).collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(reduce_term(receiver, depth + 1)),
+            name: name.clone(),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond = reduce_term(cond, depth + 1);
+            match eval_bool(&cond) {
+                Some(true) => reduce_term(then_branch, depth + 1),
+                Some(false) => reduce_term(else_branch, depth + 1),
+                None => Term::If {
+                    cond: Box::new(cond),
+                    then_branch: Box::new(reduce_term(then_branch, depth + 1)),
+                    else_branch: Box::new(reduce_term(else_branch, depth + 1)),
+                },
+            }
+        }
+        Term::Cmp { op, lhs, rhs } => {
+            let lhs = reduce_term(lhs, depth + 1);
+            let rhs = reduce_term(rhs, depth + 1);
+            match eval_bool(&Term::Cmp {
+                op: *op,
+                lhs: Box::new(lhs.clone()),
+                rhs: Box::new(rhs.clone()),
+            }) {
+                Some(value) => Term::Bool(value),
+                None => Term::Cmp {
+                    op: *op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+            }
+        }
+        Term::Lambda { params, body } => Term::Lambda {
+            params: params.clone(),
+            body: Box::new(reduce_term(body, depth + 1)),
+        },
+        Term::Match { scrutinee, arms } => {
+            let scrutinee = reduce_term(scrutinee, depth + 1);
+            for arm in arms {
+                let mut bindings = BTreeMap::new();
+                if !match_ground_pattern(&arm.pattern, &scrutinee, &mut bindings) {
+                    continue;
+                }
+                if let Some(guard) = &arm.guard {
+                    let guard = reduce_term(&subst_term_with(guard, &bindings), depth + 1);
+                    if eval_bool(&guard) != Some(true) {
+                        continue;
+                    }
+                }
+                return reduce_term(&subst_term_with(&arm.body, &bindings), depth + 1);
+            }
+            Term::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: arms.clone(),
+            }
+        }
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => term.clone(),
+    }
+}
+
+fn term_size(term: &Term) -> usize {
+    match term {
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => 1 + term_size(left) + term_size(right),
+        Term::App { func, args } => 1 + term_size(func) + args.iter().map(term_size).sum::<usize>(),
+        Term::Field { receiver, .. } => 1 + term_size(receiver),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => 1 + term_size(cond) + term_size(then_branch) + term_size(else_branch),
+        Term::Lambda { body, .. } => 1 + term_size(body),
+        Term::Match { scrutinee, arms } => {
+            1 + term_size(scrutinee)
+                + arms
+                    .iter()
+                    .map(|arm| {
+                        term_size(&arm.body) + arm.guard.as_ref().map(term_size).unwrap_or(0)
+                    })
+                    .sum::<usize>()
+        }
+        _ => 1,
+    }
+}
+
+fn is_constructor_name(name: &str) -> bool {
+    let short = name.rsplit('.').next().unwrap_or(name);
+    short
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_uppercase())
+}
+
+fn rewrite_root_once(term: &Term, rules: &[EqRule]) -> Option<Term> {
+    for rule in rules {
+        let mut subst = BTreeMap::new();
+        if unify_term(term, &rule.lhs, &mut subst) {
+            let next = subst_term_with(&rule.rhs, &subst);
+            if next != *term {
+                return Some(next);
+            }
+        }
+    }
+    None
+}
+
+fn rewrite_once(term: &Term, rules: &[EqRule], depth: usize) -> Option<Term> {
+    if depth > 256 {
+        return None;
+    }
+    if let Some(next) = rewrite_root_once(term, rules) {
+        return Some(next);
+    }
+    match term {
+        Term::App { func, args } => {
+            if matches!(
+                func.as_ref(),
+                Term::Var(name) if is_constructor_name(name)
+            ) {
+                return None;
+            }
+            if let Some(func) = rewrite_once(func, rules, depth + 1) {
+                return Some(Term::App {
+                    func: Box::new(func),
+                    args: args.clone(),
+                });
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if let Some(arg) = rewrite_once(arg, rules, depth + 1) {
+                    let mut args = args.clone();
+                    args[index] = arg;
+                    return Some(Term::App {
+                        func: func.clone(),
+                        args,
+                    });
+                }
+            }
+            None
+        }
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            if let Some(left) = rewrite_once(left, rules, depth + 1) {
+                let rebuilt = match term {
+                    Term::Add(_, right) => Term::Add(Box::new(left), right.clone()),
+                    Term::Sub(_, right) => Term::Sub(Box::new(left), right.clone()),
+                    Term::Mul(_, right) => Term::Mul(Box::new(left), right.clone()),
+                    Term::Div(_, right) => Term::Div(Box::new(left), right.clone()),
+                    Term::Cmp { op, rhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: Box::new(left),
+                        rhs: rhs.clone(),
+                    },
+                    _ => unreachable!(),
+                };
+                return Some(rebuilt);
+            }
+            if let Some(right) = rewrite_once(right, rules, depth + 1) {
+                let rebuilt = match term {
+                    Term::Add(left, _) => Term::Add(left.clone(), Box::new(right)),
+                    Term::Sub(left, _) => Term::Sub(left.clone(), Box::new(right)),
+                    Term::Mul(left, _) => Term::Mul(left.clone(), Box::new(right)),
+                    Term::Div(left, _) => Term::Div(left.clone(), Box::new(right)),
+                    Term::Cmp { op, lhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: lhs.clone(),
+                        rhs: Box::new(right),
+                    },
+                    _ => unreachable!(),
+                };
+                return Some(rebuilt);
+            }
+            None
+        }
+        Term::Field { receiver, name } => {
+            rewrite_once(receiver, rules, depth + 1).map(|receiver| Term::Field {
+                receiver: Box::new(receiver),
+                name: name.clone(),
+            })
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            if let Some(cond) = rewrite_once(cond, rules, depth + 1) {
+                return Some(Term::If {
+                    cond: Box::new(cond),
+                    then_branch: then_branch.clone(),
+                    else_branch: else_branch.clone(),
+                });
+            }
+            if let Some(then_branch) = rewrite_once(then_branch, rules, depth + 1) {
+                return Some(Term::If {
+                    cond: cond.clone(),
+                    then_branch: Box::new(then_branch),
+                    else_branch: else_branch.clone(),
+                });
+            }
+            rewrite_once(else_branch, rules, depth + 1).map(|else_branch| Term::If {
+                cond: cond.clone(),
+                then_branch: then_branch.clone(),
+                else_branch: Box::new(else_branch),
+            })
+        }
+        Term::Match { scrutinee, arms } => {
+            let scrutinee = rewrite_once(scrutinee, rules, depth + 1)?;
+            let rebuilt = Term::Match {
+                scrutinee: Box::new(scrutinee),
+                arms: arms.clone(),
+            };
+            Some(reduce_term(&rebuilt, depth + 1))
+        }
+        Term::Lambda { .. }
+        | Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => None,
+    }
+}
+
+fn normalize_term(term: &Term, rules: &[EqRule]) -> Term {
+    let mut current = reduce_term(term, 0);
+    for _ in 0..1024 {
+        let Some(next) = rewrite_once(&current, rules, 0) else {
+            break;
+        };
+        let next = reduce_term(&next, 0);
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+fn reduce_rel_terms(prop: &Prop) -> Prop {
+    match &prop.kind {
+        PropKind::Rel { op, lhs, rhs } => Prop {
+            kind: PropKind::Rel {
+                op: *op,
+                lhs: reduce_term(lhs, 0),
+                rhs: reduce_term(rhs, 0),
+            },
+            span: prop.span,
+        },
+        _ => prop.clone(),
+    }
+}
+
+fn rewrite_rel_terms(prop: &Prop, rules: &[EqRule]) -> Prop {
+    match &prop.kind {
+        PropKind::Rel { op, lhs, rhs } => {
+            let lhs = normalize_term(lhs, rules);
+            let rhs = normalize_term(rhs, rules);
+            Prop {
+                kind: PropKind::Rel { op: *op, lhs, rhs },
+                span: prop.span,
+            }
+        }
+        _ => prop.clone(),
+    }
+}
+
+fn definitional_prove(facts: &[Prop], goal: &Prop) -> bool {
+    let PropKind::Rel { op: RelOp::Eq, .. } = goal.kind else {
+        return false;
+    };
+    let mut rules = Vec::new();
+    let mut fresh = 0u32;
+    for fact in facts {
+        collect_eq_rules(fact, &mut rules, &mut fresh);
+    }
+    if rules.is_empty() {
+        return false;
+    }
+    // Prefer more specific left-hand sides (e.g. an induction hypothesis
+    // `listLength(listAppend(t, ys))`) over generic unfolding rules such as
+    // `listLength(xs)`, which would otherwise hide the redex.
+    rules.sort_by_key(|rule| std::cmp::Reverse(term_size(&rule.lhs)));
+    let rewritten = rewrite_rel_terms(goal, &rules);
+    let rewritten = reduce_rel_terms(&rewritten);
+    if prop_eq_ignore_span(goal, &rewritten) {
+        return false;
+    }
+    if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+        eprintln!(
+            "[prover2] definitional goal={goal:?} rewritten={rewritten:?} rules={}",
+            rules.len()
+        );
+    }
+    if let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &rewritten.kind
+    {
+        if lhs == rhs {
+            return true;
+        }
+    }
+    ring_prove(&rewritten)
+        || simp_prove(&rewritten)
+        || farkas_certificates(&[], &rewritten, None).is_some()
+}
+
+fn type_prove(types: &TypeTable, facts: &[Prop], goal: &Prop) -> bool {
+    let PropKind::TypeOf { term, ty } = &goal.kind else {
+        return false;
+    };
+    if let Some(actual) = literal_type(types, term) {
+        if is_subtype(types, actual, *ty) {
+            return true;
+        }
+    }
+    let matched = facts.iter().any(|fact| match &fact.kind {
+        PropKind::TypeOf {
+            term: fact_term,
+            ty: fact_ty,
+        } => term == fact_term && is_subtype(types, *fact_ty, *ty),
+        _ => false,
+    });
+    matched
+}
+
+fn literal_type(types: &TypeTable, term: &Term) -> Option<TypeId> {
+    match term {
+        Term::Nat(_) => types.prim_id(Prim::Nat),
+        Term::Rat(_, _) => types.prim_id(Prim::Rat),
+        Term::Str(_) => types.prim_id(Prim::Str),
+        Term::Bool(_) => types.prim_id(Prim::Bool),
+        Term::Null => types.prim_id(Prim::Null),
+        _ => None,
+    }
+}
+
+fn theory_tag(prop: &Prop) -> &'static str {
+    match prop.kind {
+        PropKind::Atom(_) => "atom",
+        PropKind::True => "true",
+        PropKind::False => "false",
+        PropKind::Rel { .. } => "rel",
+        PropKind::TypeOf { .. } => "type",
+        PropKind::And(_, _) => "and",
+        PropKind::Or(_, _) => "or",
+        PropKind::Implies(_, _) => "implies",
+        PropKind::Iff(_, _) => "iff",
+        PropKind::Not(_) => "not",
+        PropKind::Companion { .. } => "companion",
+        PropKind::Custom { .. } => "custom",
+        PropKind::Forall { .. } => "forall",
+        PropKind::Exists { .. } => "exists",
+        PropKind::ForallProp { .. } => "forall-prop",
+        PropKind::ExistsProp { .. } => "exists-prop",
+    }
+}
+
+fn theory_backend_enabled() -> bool {
+    !matches!(
+        std::env::var("SUBL_THEORY_BACKEND").as_deref(),
+        Ok("none") | Ok("off")
+    )
+}
+
+static QUANTIFIER_FRESH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn fresh_quantifier_name() -> String {
+    let id = QUANTIFIER_FRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("__qv2_{id}")
+}
+
+fn collect_terms(term: &Term, out: &mut Vec<Term>) {
+    out.push(term.clone());
+    match term {
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right) => {
+            collect_terms(left, out);
+            collect_terms(right, out);
+        }
+        Term::App { func, args } => {
+            collect_terms(func, out);
+            for arg in args {
+                collect_terms(arg, out);
+            }
+        }
+        Term::Field { receiver, .. } => collect_terms(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_terms(cond, out);
+            collect_terms(then_branch, out);
+            collect_terms(else_branch, out);
+        }
+        Term::Lambda { body, .. } => collect_terms(body, out),
+        Term::Cmp { lhs, rhs, .. } => {
+            collect_terms(lhs, out);
+            collect_terms(rhs, out);
+        }
+        Term::Match { scrutinee, arms } => {
+            collect_terms(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_terms(guard, out);
+                }
+                collect_terms(&arm.body, out);
+            }
+        }
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => {}
+    }
+}
+
+fn collect_prop_terms(prop: &Prop, out: &mut Vec<Term>) {
+    match &prop.kind {
+        PropKind::Rel { lhs, rhs, .. } => {
+            collect_terms(lhs, out);
+            collect_terms(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => collect_terms(term, out),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            collect_prop_terms(left, out);
+            collect_prop_terms(right, out);
+        }
+        PropKind::Not(inner) => collect_prop_terms(inner, out),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            for arg in args {
+                collect_terms(arg, out);
+            }
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => collect_prop_terms(body, out),
+        PropKind::Atom(_) | PropKind::True | PropKind::False => {}
+    }
+}
+
+fn term_mentions(term: &Term, name: &str) -> bool {
+    let mut terms = Vec::new();
+    collect_terms(term, &mut terms);
+    terms
+        .iter()
+        .any(|term| matches!(term, Term::Var(variable) if variable == name))
+}
+
+fn witness_candidates(facts: &[Prop], goal: &Prop, name: &str) -> Vec<Term> {
+    let mut candidates = Vec::new();
+    for value in 0..=16u64 {
+        candidates.push(Term::Nat(value));
+    }
+    candidates.push(Term::Bool(true));
+    candidates.push(Term::Bool(false));
+    candidates.push(Term::Null);
+    collect_prop_terms(goal, &mut candidates);
+    for fact in facts {
+        collect_prop_terms(fact, &mut candidates);
+    }
+    candidates.retain(|term| {
+        !matches!(term, Term::Var(variable) if variable == name) && !term_mentions(term, name)
+    });
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
+fn type_head_def_of(table: &TypeTable, ty: TypeId) -> Option<subl_ir::DefId> {
+    match table.get(ty) {
+        Type::Named { def, .. } => Some(*def),
+        Type::App { func, .. } => match table.get(*func) {
+            Type::Named { def, .. } => Some(*def),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn quantified_domain<'a>(body: &'a Prop, name: &str) -> Option<(TypeId, &'a Prop)> {
+    let PropKind::Implies(premise, conclusion) = &body.kind else {
+        return None;
+    };
+    let PropKind::TypeOf {
+        term: Term::Var(variable),
+        ty,
+    } = &premise.kind
+    else {
+        return None;
+    };
+    (variable == name).then_some((*ty, conclusion.as_ref()))
+}
+
+fn type_fact(term: Term, ty: TypeId, span: Span) -> Prop {
+    Prop {
+        kind: PropKind::TypeOf { term, ty },
+        span,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn induction_prove(
+    types: &TypeTable,
+    facts: &[Prop],
+    name: &str,
+    domain: TypeId,
+    body: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    if domain == nat_ty {
+        nat_induction(types, facts, name, body, self_term, nat_ty, depth)
+    } else {
+        adt_induction(types, facts, name, domain, body, self_term, nat_ty, depth)
+    }
+}
+
+fn nat_induction(
+    types: &TypeTable,
+    facts: &[Prop],
+    name: &str,
+    body: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    let span = body.span;
+    let mut map = BTreeMap::new();
+    map.insert(name.to_string(), Term::Nat(0));
+    let base = subst_prop_with(body, &map);
+    if !prove_resolution_depth(Some(types), facts, &base, self_term, nat_ty, depth + 1) {
+        return false;
+    }
+
+    let step = fresh_quantifier_name();
+    let step_term = Term::Var(step.clone());
+    let mut hypothesis_map = BTreeMap::new();
+    hypothesis_map.insert(name.to_string(), step_term.clone());
+    let hypothesis = subst_prop_with(body, &hypothesis_map);
+    let successor = Term::Add(Box::new(step_term.clone()), Box::new(Term::Nat(1)));
+    let mut goal_map = BTreeMap::new();
+    goal_map.insert(name.to_string(), successor.clone());
+    let goal = subst_prop_with(body, &goal_map);
+
+    let mut extended = facts.to_vec();
+    extended.push(hypothesis);
+    extended.push(type_fact(step_term.clone(), nat_ty, span));
+    extended.push(Prop {
+        kind: PropKind::Rel {
+            op: RelOp::Ge,
+            lhs: step_term,
+            rhs: Term::Nat(0),
+        },
+        span,
+    });
+    extended.push(type_fact(successor, nat_ty, span));
+    prove_resolution_depth(Some(types), &extended, &goal, self_term, nat_ty, depth + 1)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn adt_induction(
+    types: &TypeTable,
+    facts: &[Prop],
+    name: &str,
+    domain: TypeId,
+    body: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    let Some(def) = type_head_def_of(types, domain) else {
+        return false;
+    };
+    let Some(union) = types.union_def(def) else {
+        return false;
+    };
+    if union.members.is_empty() {
+        return true;
+    }
+
+    for member in &union.members {
+        let Some(constructor_def) = type_head_def_of(types, *member) else {
+            return false;
+        };
+        let Some(constructor) = types.struct_def(constructor_def) else {
+            return false;
+        };
+        let mut case_facts = facts.to_vec();
+        let mut args = Vec::new();
+        for field in &constructor.fields {
+            let variable = fresh_quantifier_name();
+            let term = Term::Var(variable);
+            if type_head_def_of(types, field.ty) == Some(def) {
+                let mut map = BTreeMap::new();
+                map.insert(name.to_string(), term.clone());
+                let hypothesis = subst_prop_with(body, &map);
+                case_facts.push(hypothesis);
+            }
+            case_facts.push(type_fact(term.clone(), field.ty, body.span));
+            args.push(term);
+        }
+        let constructor_term = if args.is_empty() {
+            Term::Var(constructor.name.clone())
+        } else {
+            Term::App {
+                func: Box::new(Term::Var(constructor.name.clone())),
+                args,
+            }
+        };
+        case_facts.push(type_fact(constructor_term.clone(), domain, body.span));
+        let mut map = BTreeMap::new();
+        map.insert(name.to_string(), constructor_term);
+        let instance = subst_prop_with(body, &map);
+        let proved = prove_resolution_depth(
+            Some(types),
+            &case_facts,
+            &instance,
+            self_term,
+            nat_ty,
+            depth + 1,
+        );
+        if !proved {
+            return false;
+        }
+    }
+    true
+}
+
+/// Native quantifier rules: a universal goal is proved for a fresh constant,
+/// and an existential goal searches for a witness among the terms in scope.
+fn quantifier_prove(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    match &goal.kind {
+        PropKind::Forall { name, ty, body } => {
+            let (domain, inner) = quantified_domain(body, name).unwrap_or((*ty, body.as_ref()));
+            // Prefer the direct arbitrary-constant proof. It is cheaper and it
+            // lets an outer induction hypothesis apply to inner quantifiers
+            // without restarting induction on them.
+            let fresh = fresh_quantifier_name();
+            let mut map = BTreeMap::new();
+            map.insert(name.clone(), Term::Var(fresh.clone()));
+            let fresh_body = subst_prop_with(body, &map);
+            let mut local = facts.to_vec();
+            local.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var(fresh),
+                    ty: domain,
+                },
+                span: goal.span,
+            });
+            if prove_resolution_depth(
+                Some(types),
+                &local,
+                &fresh_body,
+                self_term,
+                nat_ty,
+                depth + 1,
+            ) {
+                return true;
+            }
+            induction_prove(types, facts, name, domain, inner, self_term, nat_ty, depth)
+        }
+        PropKind::Exists { name, body, .. } => {
+            for witness in witness_candidates(facts, goal, name) {
+                let mut map = BTreeMap::new();
+                map.insert(name.clone(), witness);
+                let instance = subst_prop_with(body, &map);
+                if prove_resolution_depth(
+                    Some(types),
+                    facts,
+                    &instance,
+                    self_term,
+                    nat_ty,
+                    depth + 1,
+                ) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Structural rules for compound goals whose leaves are theory atoms.
+fn structural_prove(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    match &goal.kind {
+        PropKind::And(left, right) => {
+            prove_resolution_depth(Some(types), facts, left, self_term, nat_ty, depth + 1)
+                && prove_resolution_depth(Some(types), facts, right, self_term, nat_ty, depth + 1)
+        }
+        PropKind::Or(left, right) => {
+            prove_resolution_depth(Some(types), facts, left, self_term, nat_ty, depth + 1)
+                || prove_resolution_depth(Some(types), facts, right, self_term, nat_ty, depth + 1)
+        }
+        PropKind::Implies(premise, conclusion) => {
+            let mut local = facts.to_vec();
+            // Nat values are non-negative; expose that theory axiom to the
+            // arithmetic backend when a type premise is introduced.
+            if let PropKind::TypeOf {
+                term: Term::Var(name),
+                ty,
+            } = &premise.kind
+            {
+                if types.prim_id(Prim::Nat) == Some(*ty) {
+                    local.push(Prop {
+                        kind: PropKind::Rel {
+                            op: RelOp::Ge,
+                            lhs: Term::Var(name.clone()),
+                            rhs: Term::Nat(0),
+                        },
+                        span: premise.span,
+                    });
+                }
+            }
+            local.push((**premise).clone());
+            prove_resolution_depth(
+                Some(types),
+                &local,
+                conclusion,
+                self_term,
+                nat_ty,
+                depth + 1,
+            )
+        }
+        _ => false,
+    }
+}
+
 fn prove_theory(
     types: &TypeTable,
     facts: &[Prop],
@@ -935,16 +2008,45 @@ fn prove_theory(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    // The migration boundary: pure propositional goals use the clause kernel;
-    // arithmetic, types, quantifiers, companions, and membership go through the
-    // existing theory implementations until they are ported clause-by-clause.
-    // `False` goals need either a contradiction check or a theory certificate;
-    // the legacy engine already owns both.
+    // The migration boundary: pure propositional goals use the clause kernel.
+    // Type facts, definitional equality, and arithmetic are already decided by
+    // v2-native rules above this function; the remaining theory goals still use
+    // the legacy implementations until they are ported clause-by-clause.
+    // `False` goals need either a contradiction check or a theory certificate.
     if matches!(goal.kind, PropKind::False) {
+        if std::env::var_os("SUBL_THEORY_TRACE").is_some() {
+            eprintln!("[theory] false");
+        }
+        if !theory_backend_enabled() {
+            return false;
+        }
         return crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty);
+    }
+    if type_prove(types, facts, goal) {
+        return true;
+    }
+    if quantifier_prove(types, facts, goal, self_term, nat_ty, 0) {
+        return true;
+    }
+    if structural_prove(types, facts, goal, self_term, nat_ty, 0) {
+        return true;
+    }
+    if std::env::var_os("SUBL_THEORY_TRACE").is_some() {
+        eprintln!(
+            "[theory-miss] tag={} goal={:?} facts={:?}",
+            theory_tag(goal),
+            goal,
+            facts
+        );
     }
     if is_pure_propositional(goal) {
         return false;
+    }
+    if !theory_backend_enabled() {
+        return false;
+    }
+    if std::env::var_os("SUBL_THEORY_TRACE").is_some() {
+        eprintln!("[theory] {} goal={:?}", theory_tag(goal), goal);
     }
     crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty)
 }
@@ -956,41 +2058,95 @@ fn prove_resolution(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    if !is_supported(goal) || facts.iter().any(|fact| !is_supported(fact)) {
+    prove_resolution_depth(types, facts, goal, self_term, nat_ty, 0)
+}
+
+fn prove_resolution_depth(
+    types: Option<&TypeTable>,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    if depth > 16 {
         return false;
     }
-    if matches!(goal.kind, PropKind::False) {
-        return match types {
-            Some(types) => {
-                crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty)
-            }
-            None => crate::prove::legacy_prove(facts, goal, self_term, nat_ty),
-        };
-    }
-    if let Some(types) = types {
-        if prove_theory(types, facts, goal, self_term, nat_ty) {
-            return true;
+    if !is_supported(goal) || facts.iter().any(|fact| !is_supported(fact)) {
+        if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+            eprintln!("[prover2] unsupported goal={goal:?}");
         }
-    } else if !is_pure_propositional(goal)
-        && crate::prove::legacy_prove(facts, goal, self_term, nat_ty)
-    {
-        return true;
+        return false;
     }
-
     let goal = subst_self(goal, self_term);
     let facts: Vec<Prop> = facts
         .iter()
         .map(|fact| subst_self(fact, self_term))
         .collect();
+    if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+        eprintln!("[prover2] enter goal={goal:?} facts={}", facts.len());
+    }
     if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
         return true;
     }
+    // Apply variable equalities from local bindings before theory rules and
+    // definitional unfolding, so `xs = Cons(1, Nil)` is visible when proving
+    // `myLength(xs) = 1`.
     let equalities = collect_var_equalities(&facts);
-    let goal = subst_prop_with(&goal, &equalities);
+    let goal = subst_value_equalities(&goal, &equalities);
     let facts: Vec<Prop> = facts
         .iter()
-        .map(|fact| subst_prop_with(fact, &equalities))
+        .map(|fact| subst_value_equalities(fact, &equalities))
         .collect();
+    if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
+        return true;
+    }
+    if matches!(goal.kind, PropKind::False) {
+        if arithmetic_prove(&facts, &goal, self_term) {
+            if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+                eprintln!("[prover2] arithmetic proved false");
+            }
+            return true;
+        }
+        return match types {
+            Some(types) if theory_backend_enabled() => {
+                crate::prove::legacy_prove_with_types(types, &facts, &goal, self_term, nat_ty)
+            }
+            None if theory_backend_enabled() => {
+                crate::prove::legacy_prove(&facts, &goal, self_term, nat_ty)
+            }
+            _ => false,
+        };
+    }
+    if arithmetic_prove(&facts, &goal, self_term) {
+        if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+            eprintln!("[prover2] arithmetic proved");
+        }
+        return true;
+    }
+    if definitional_prove(&facts, &goal) {
+        if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+            eprintln!("[prover2] definitional proved");
+        }
+        return true;
+    }
+    if let Some(types) = types {
+        if prove_theory(types, &facts, &goal, self_term, nat_ty) {
+            if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+                eprintln!("[prover2] theory proved");
+            }
+            return true;
+        }
+    } else if !is_pure_propositional(&goal)
+        && theory_backend_enabled()
+        && crate::prove::legacy_prove(&facts, &goal, self_term, nat_ty)
+    {
+        if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+            eprintln!("[prover2] theory proved (untyped)");
+        }
+        return true;
+    }
+
     let facts = rewrite_companion_results(&facts);
     let facts = select_relevant_facts(&facts, &goal);
 
@@ -1054,7 +2210,8 @@ fn prove_resolution(
         }
 
         for other in &active {
-            for derived in resolve(&clause, other, &mut fresh) {
+            let derived = resolve(&clause, other, &mut fresh);
+            for derived in derived {
                 if derived.is_empty() {
                     return true;
                 }
@@ -1162,5 +2319,62 @@ mod tests {
             span: Span::new(FileId(0), 0, 0),
         };
         assert!(prove_resolution(None, &[p], &goal, None, TypeId(0)));
+    }
+
+    #[test]
+    fn reduces_nullary_constructor_match() {
+        use subl_ir::{MatchArm, TermPattern};
+        let term = Term::Match {
+            scrutinee: Box::new(Term::Var("stdlib.Nil".into())),
+            arms: vec![MatchArm {
+                pattern: TermPattern::Ctor {
+                    name: "stdlib.Nil".into(),
+                    bindings: Vec::new(),
+                },
+                guard: None,
+                body: Term::Nat(0),
+            }],
+        };
+        assert_eq!(reduce_term(&term, 0), Term::Nat(0));
+    }
+
+    #[test]
+    fn definitional_does_not_prove_unknown_function() {
+        let goal = Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: Term::App {
+                    func: Box::new(Term::Var("blocky".into())),
+                    args: vec![Term::Nat(2)],
+                },
+                rhs: Term::Nat(3),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!ring_prove(&goal));
+        assert!(!simp_prove(&goal));
+        assert!(farkas_certificates(&[], &goal, None).is_none());
+    }
+
+    #[test]
+    fn arithmetic_does_not_weaken_bounds() {
+        let n = Term::Var("n".into());
+        let fact = Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Gt,
+                lhs: n.clone(),
+                rhs: Term::Nat(0),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let goal = Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Gt,
+                lhs: n,
+                rhs: Term::Nat(1),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        assert!(!arithmetic_prove(&[fact], &goal, None));
     }
 }
