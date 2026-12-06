@@ -61,3 +61,19 @@ wiki/
 `docs/` 中的旧说明可能过时；发生冲突时，本 wiki 以当前编译器的实际行为为准。每页末尾都给出该页示例的探针和验证命令。
 
 All complete examples were compiled and run against the current compiler on **2026-12-07**; inline fragments are excerpts from those probes. Where old `docs/` disagree with the compiler, this wiki follows the compiler.
+
+## 发布到 GitHub Wiki / Publishing
+
+`wiki/` 是唯一源文件。同步到 GitHub Wiki：
+
+```powershell
+git clone https://github.com/inline-function/SublimationOmega.wiki.git target/github-wiki  # 首次
+node scripts/sync-github-wiki.js
+git -C target/github-wiki add -A
+git -C target/github-wiki commit -m "Sync wiki"
+git -C target/github-wiki push
+```
+
+脚本把 `zh/...` / `en/...` 映射成 `zh-...` / `en-...` 页面，并生成 `Home.md`、`_Sidebar.md` 和 `_Footer.md`；页面内的相对链接会自动改写。
+
+`wiki/` is the single source. To publish, run the commands above from the repository root. The script maps `zh/...` and `en/...` to `zh-...` / `en-...` pages, generates `Home.md`, `_Sidebar.md`, `_Footer.md`, and rewrites relative links.
