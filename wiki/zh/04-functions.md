@@ -78,6 +78,25 @@ stdlib::listMap(1..3, { $ + 1 })
 
 这里的 `$` 等价于 `{ x => x + 1 }` 里的 `x`。注意：在函数契约里，`$` 表示返回值；具体含义由上下文决定。
 
+尾随 lambda 可以省略只包含 lambda 的小括号：
+
+```subl
+fun go(f: () => Nat): Nat = f()
+fun applyOne(x: Nat, f: (Nat) => Nat): Nat = f(x)
+
+fun main(): IO[Null] = do {
+    print(toStr(go { 42 }))
+    print(toStr(applyOne(3) { x => x + 1 }))
+}
+```
+
+输出：
+
+```text
+42
+4
+```
+
 泛型 lambda 可以显式写类型参数：
 
 ```subl

@@ -80,6 +80,25 @@ stdlib::listMap(1..3, { $ + 1 })
 Here `$` is the same as `x` in `{ x => x + 1 }`. In a function contract, `$`
 means the return value; context decides.
 
+A trailing lambda may omit the parentheses when the lambda is the only argument:
+
+```subl
+fun go(f: () => Nat): Nat = f()
+fun applyOne(x: Nat, f: (Nat) => Nat): Nat = f(x)
+
+fun main(): IO[Null] = do {
+    print(toStr(go { 42 }))
+    print(toStr(applyOne(3) { x => x + 1 }))
+}
+```
+
+Output:
+
+```text
+42
+4
+```
+
 A generic lambda can spell out type parameters:
 
 ```subl

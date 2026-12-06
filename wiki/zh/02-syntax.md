@@ -294,6 +294,24 @@ stdlib::listMap(1..3, { $ + 1 })
 
 在普通函数契约里，`$` 表示返回值；两者的区分看上下文。
 
+### 尾随 lambda
+
+如果最后一个参数是函数，可以把 lambda 写在小括号后面：
+
+```subl
+var nonzero = xs.filter { $ != 0 }
+var doubled = xs.map { x: Nat => x * 2 }
+var filtered = stdlib::listFilter(xs) { x: Nat => x != 0 }
+```
+
+规则：
+
+- `f { ... }` 等价于 `f({ ... })`，适用于只有一个 lambda 参数的情况。
+- `f(args) { ... }` 把 lambda 作为最后一个参数。
+- `receiver.method { ... }` 和 `receiver.method(args) { ... }` 同理。
+- 花括号必须和调用在同一逻辑行；换行后的大括号仍按普通块/语句处理。
+- `with(x) { ... }`、`x.run { ... }`、`x.apply { ... }` 是另外的专用语法，不是通用尾随 lambda。
+
 ## 12. 调用、字段、方法
 
 ```subl

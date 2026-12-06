@@ -52,6 +52,7 @@ formal/proofs/           # Lean 4 核心形式化
 - 证明器 v1：`#ring` / `#linarith` / `#simp` / `#auto` / `#peano`，健全但不完整
 - 结构递归与互递归停机检查（含详细错误信息）
 - 包含两端的 Nat range：`1..10`
+- Kotlin 式尾随 lambda：`xs.filter { $ != 0 }`、`f(x) { ... }`
 - `/` 默认返回 `Rat`（`3 / 2` 为 `3/2`）；在 `Int` / `Nat` 期望上下文中保持整除
 - LSP：诊断、补全、hover、跳转、rename、quick fix、inlay hints、code lens、call hierarchy、增量分析
 - 大型多模块示例 `examples/large-interpreter`
@@ -127,6 +128,7 @@ formal/proofs/           # Lean 4 core formalization
 - Prover v1: `#ring` / `#linarith` / `#simp` / `#auto` / `#peano`; sound but incomplete
 - Structural and mutual-recursion termination checking with detailed diagnostics
 - Inclusive Nat range syntax: `1..10`
+- Kotlin-style trailing lambdas: `xs.filter { $ != 0 }`, `f(x) { ... }`
 - `/` defaults to `Rat` (`3 / 2` is `3/2`); `Int`/`Nat` expected contexts keep integer division
 - LSP: diagnostics, completion, hover, definition, rename, quick fixes, inlay hints, code lens, call hierarchy, incremental analysis
 - Large multi-module example: `examples/large-interpreter`

@@ -302,6 +302,24 @@ stdlib::listMap(1..3, { $ + 1 })
 
 In a function contract, `$` means the return value. Context decides.
 
+### Trailing lambdas
+
+When the last parameter is a function, the lambda can follow the call:
+
+```subl
+var nonzero = xs.filter { $ != 0 }
+var doubled = xs.map { x: Nat => x * 2 }
+var filtered = stdlib::listFilter(xs) { x: Nat => x != 0 }
+```
+
+Rules:
+
+- `f { ... }` is equivalent to `f({ ... })` when the only argument is a lambda.
+- `f(args) { ... }` appends the lambda as the last argument.
+- `receiver.method { ... }` and `receiver.method(args) { ... }` work the same way.
+- The brace must be on the same logical line as the call; a brace on the next line is still a normal block/statement.
+- `with(x) { ... }`, `x.run { ... }`, and `x.apply { ... }` are separate dedicated forms, not the general trailing-lambda rule.
+
 ## 12. Calls, fields, methods
 
 ```subl

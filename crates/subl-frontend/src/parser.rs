@@ -1530,8 +1530,13 @@ impl Parser {
             }
 
             let (name, _, _) = self.parse_ident()?;
+            let has_trailing = self.has_trailing_lambda();
             if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
-                let args = self.in_nesting(|parser| parser.parse_call_args())?;
+                let mut args = self.in_nesting(|parser| parser.parse_call_args())?;
+                if self.has_trailing_lambda() {
+                    let lambda = self.parse_trailing_lambda()?;
+                    args.push(lambda.ast);
+                }
                 let start = expr.start;
                 let end = self.pos;
                 let span = self.span_range(start, end);
@@ -1543,6 +1548,26 @@ impl Parser {
                             receiver: Box::new(receiver),
                             method: name,
                             args,
+                        },
+                        span,
+                    },
+                    node,
+                    start,
+                    end,
+                };
+            } else if has_trailing {
+                let lambda = self.parse_trailing_lambda()?;
+                let start = expr.start;
+                let end = self.pos;
+                let span = self.span_range(start, end);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let receiver = expr.ast;
+                expr = ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::MethodCall {
+                            receiver: Box::new(receiver),
+                            method: name,
+                            args: vec![lambda.ast],
                         },
                         span,
                     },
@@ -1701,8 +1726,13 @@ impl Parser {
                     type_args = self.in_nesting(|parser| parser.parse_type_args())?;
                 }
 
+                let has_trailing = self.has_trailing_lambda();
                 if self.eat(|kind| matches!(kind, TokenKind::LParen)) {
-                    let args = self.in_nesting(|parser| parser.parse_call_args())?;
+                    let mut args = self.in_nesting(|parser| parser.parse_call_args())?;
+                    if self.has_trailing_lambda() {
+                        let lambda = self.parse_trailing_lambda()?;
+                        args.push(lambda.ast);
+                    }
                     let end = self.pos;
                     let span = self.span_range(start, end);
                     let node = self.add_expr_node(start, end, SyntaxKind::CallExpr);
@@ -1712,6 +1742,24 @@ impl Parser {
                                 callee: name,
                                 type_args,
                                 args,
+                            },
+                            span,
+                        },
+                        node,
+                        start,
+                        end,
+                    })
+                } else if has_trailing {
+                    let lambda = self.parse_trailing_lambda()?;
+                    let end = self.pos;
+                    let span = self.span_range(start, end);
+                    let node = self.add_expr_node(start, end, SyntaxKind::CallExpr);
+                    Some(ExprNode {
+                        ast: ExprAst {
+                            kind: ExprKindAst::Call {
+                                callee: name,
+                                type_args,
+                                args: vec![lambda.ast],
                             },
                             span,
                         },
@@ -1772,15 +1820,7 @@ impl Parser {
                 })
             }
             TokenKind::With => self.parse_with(),
-            TokenKind::LBrace => {
-                if self.is_empty_brace_ahead() {
-                    self.parse_empty_lambda()
-                } else if self.lambda_has_arrow() {
-                    self.parse_lambda()
-                } else {
-                    self.parse_implicit_lambda()
-                }
-            }
+            TokenKind::LBrace => self.parse_lambda_expr(),
             TokenKind::LParen => {
                 self.pos += 1;
                 let first = self.in_nesting(|parser| parser.parse_expr())?;
@@ -2141,6 +2181,46 @@ impl Parser {
             start,
             end,
         })
+    }
+
+    fn parse_lambda_expr(&mut self) -> Option<ExprNode> {
+        if self.is_empty_brace_ahead() {
+            self.parse_empty_lambda()
+        } else if self.lambda_has_arrow() {
+            self.parse_lambda()
+        } else {
+            self.parse_implicit_lambda()
+        }
+    }
+
+    /// Kotlin-style trailing lambda: after a call (or a call target with no
+    /// parentheses), a `{ ... }` on the same logical line is appended as the
+    /// final argument.
+    ///
+    /// `f(1) { ... }`, `f { ... }`, and `x.f { ... }` are accepted. A newline
+    /// still separates statements in ordinary blocks, so `f()` followed by a
+    /// block on the next line keeps its previous meaning.
+    fn has_trailing_lambda(&mut self) -> bool {
+        let save = self.pos;
+        self.skip_inline_trivia();
+        let found = self.at_raw(|kind| matches!(kind, TokenKind::LBrace));
+        self.pos = save;
+        found
+    }
+
+    fn parse_trailing_lambda(&mut self) -> Option<ExprNode> {
+        self.skip_inline_trivia();
+        self.parse_lambda_expr()
+    }
+
+    fn skip_inline_trivia(&mut self) {
+        while let Some(token) = self.tokens.get(self.pos) {
+            if matches!(&token.kind, TokenKind::Whitespace | TokenKind::Comment) {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
     }
 
     fn parse_empty_lambda(&mut self) -> Option<ExprNode> {

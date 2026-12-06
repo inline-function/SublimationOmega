@@ -143,6 +143,10 @@ patternList    = pattern { "," pattern } [ "," ] ;
 
 (* A postfix chain is:
      primary { "(" [ argList ] ")" | "[" typeList "]" | "<" prop ">" | "." ident [ "(" [ argList ] ")" ] }
+   A call may be followed by a trailing lambda on the same logical line:
+     f { ... }        f(args) { ... }
+     x.f { ... }      x.f(args) { ... }
+   The lambda is appended as the final value argument.
    The three bracket kinds are distinct domains:
      ()  value arguments
      <>  evidence / propositions

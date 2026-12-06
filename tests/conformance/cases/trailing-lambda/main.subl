@@ -1,0 +1,20 @@
+fun go(f: () => Nat): Nat = f()
+
+fun applyOne(x: Nat, f: (Nat) => Nat): Nat = f(x)
+
+struct Box(value: Nat)
+fun Box.bump(f: (Nat) => Nat): Nat = f(self.value)
+fun Box.withBase(base: Nat, f: (Nat, Nat) => Nat): Nat = f(base, self.value)
+
+fun main(): IO[Null] = do {
+    var xs: stdlib::List[Nat] = 0..4
+    var nonzero: stdlib::List[Nat] = xs.filter { $ != 0 }
+    print(toStr(stdlib::listLength(nonzero)))
+    var doubled = stdlib::listMap(nonzero, { x: Nat => x * 2 })
+    print(toStr(stdlib::listSum(doubled)))
+    print(toStr(go { 42 }))
+    print(toStr(go() { 7 }))
+    print(toStr(applyOne(3) { x => x + 1 }))
+    print(toStr(Box(5).bump { $ + 1 }))
+    print(toStr(Box(3).withBase(10) { a: Nat, b: Nat => a + b }))
+}
