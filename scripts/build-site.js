@@ -74,10 +74,10 @@ function callSitePanel() {
   return pixelWindow(
     'contract check',
     `<div class="proof-panel">
-<div class="proof-row"><span class="proof-key">function</span><span class="proof-val">share</span></div>
+<div class="proof-row"><span class="proof-key">function</span><span class="proof-val">main</span></div>
 <div class="proof-row"><span class="proof-key">goal</span><span class="proof-val goal">2 != 0</span><span class="badge badge-ok">✓ PROVED</span></div>
-<div class="proof-row"><span class="proof-key">context</span><span class="proof-val">n : Int</span></div>
-<div class="proof-row"><span class="proof-key">locals</span><span class="proof-val">n : Int</span></div>
+<div class="proof-row"><span class="proof-key">call</span><span class="proof-val">safeDiv(10, 2)</span></div>
+<div class="proof-row"><span class="proof-key">context</span><span class="proof-val">stdlib mounted</span></div>
 <div class="proof-foot"><span class="status-dot"></span> compiler · call-site precondition discharged</div>
 </div>`,
   );
@@ -106,20 +106,24 @@ ${cartIcon(item.icon, 56)}
 }
 
 function landing(wiki, examples) {
-  const heroCode = `fun safeDiv(a: Int, b: Int)<$2 != 0>: Int = a / b
+  const heroCode = `fun safeDiv(a: Int, b: Int)<b != 0>: Int = a / b
 
-fun share(n: Int): Int = safeDiv(n, 2)`;
+fun main(): IO[Null] = do {
+    print(toStr(safeDiv(10, 2)))
+}`;
   const featured = examples.filter((item) => item.featured).slice(0, 3);
   const tabs = [
     {
       id: 'contract',
       label: 'CONTRACT',
-      code: `fun safeDiv(a: Nat, b: Nat)<b != 0>: Nat = a / b
+      code: `fun safeDiv(a: Int, b: Int)<b != 0>: Int = a / b
 
-fun share(n: Nat): Nat = safeDiv(n, 2)`,
-      output: ['$ subl-frontend check main.subl', 'ok: main.subl'],
-      note: '调用点自动证明 `2 != 0`。',
-      noteEn: 'The call site proves `2 != 0` automatically.',
+fun main(): IO[Null] = do {
+    print(toStr(safeDiv(10, 2)))
+}`,
+      output: ['$ subl-frontend check examples/calculator', 'ok: examples/calculator', '$ node dist/main.mjs', '5'],
+      note: '完整项目挂载 stdlib；调用点自动证明 <code>2 != 0</code>。',
+      noteEn: 'The full project mounts stdlib; the call site proves <code>2 != 0</code>.',
     },
     {
       id: 'proof',
