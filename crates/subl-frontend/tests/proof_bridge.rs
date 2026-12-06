@@ -170,3 +170,121 @@ fun main(): IO[Null] {
     );
     assert_eq!(codes, vec!["E-CANNOT-PROVE"], "{codes:?}");
 }
+
+#[test]
+fn return_value_must_satisfy_dollar_postcondition() {
+    let bad = compile_source(
+        "return-bad",
+        r#"
+fun bad(): Nat<$ > 0> = 0
+
+fun main(): IO[Null] = print(toStr(bad()))
+"#,
+    );
+    assert_eq!(bad, vec!["E-CANNOT-PROVE"], "{bad:?}");
+
+    let good = compile_source(
+        "return-good",
+        r#"
+fun good(): Nat<$ > 0> = 1
+
+fun main(): IO[Null] = print(toStr(good()))
+"#,
+    );
+    assert!(good.is_empty(), "{good:?}");
+}
+
+#[test]
+fn dollar_in_custom_predicate_is_substituted_with_the_result() {
+    let bad = compile_source(
+        "custom-dollar-bad",
+        r#"
+fun tagged(): Nat<Good<$>> = 0
+
+fun main(): IO[Null] = print(toStr(tagged()))
+"#,
+    );
+    assert_eq!(bad, vec!["E-CANNOT-PROVE"], "{bad:?}");
+
+    let good = compile_source(
+        "custom-dollar-good",
+        r#"
+axiom Good<0>
+
+fun tagged(): Nat<Good<$>> = 0
+
+fun main(): IO[Null] = print(toStr(tagged()))
+"#,
+    );
+    assert!(good.is_empty(), "{good:?}");
+}
+
+#[test]
+fn parameter_contracts_accept_names_and_positional_refs() {
+    let codes = compile_source(
+        "param-refs",
+        r#"
+fun named(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+fun positional(n: Nat)<$1 > 0>: Nat<$ = $1 + 1> = n + 1
+
+fun main(): IO[Null] = do {
+    var a: Nat = 1
+    ∴ named(a) = a + 1
+    ∴ positional(a) = a + 1
+    ∴ named(a) > 0
+    print(toStr(named(a) + positional(a)))
+}
+"#,
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn named_and_positional_parameter_preconditions_are_obligations() {
+    let named = compile_source(
+        "named-pre-fail",
+        r#"
+fun named(n: Nat)<n > 0>: Nat = n
+
+fun main(): IO[Null] {
+    var a: Nat = 0
+    named(a)
+    print("ok")
+}
+"#,
+    );
+    assert_eq!(named, vec!["E-CANNOT-PROVE"], "{named:?}");
+
+    let positional = compile_source(
+        "positional-pre-fail",
+        r#"
+fun positional(n: Nat)<$1 > 0>: Nat = n
+
+fun main(): IO[Null] {
+    var a: Nat = 0
+    positional(a)
+    print("ok")
+}
+"#,
+    );
+    assert_eq!(positional, vec!["E-CANNOT-PROVE"], "{positional:?}");
+}
+
+#[test]
+fn proposition_negation_accepts_angle_brackets() {
+    let codes = compile_source(
+        "angle-neg",
+        r#"
+fun main(): IO[Null] = do {
+    var x: Nat = 1
+    if (x == 0) {
+        ∴ x = 0
+    } else {
+        ∴ ¬<x = 0>
+    }
+    print("ok")
+}
+"#,
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+}

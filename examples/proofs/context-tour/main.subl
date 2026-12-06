@@ -38,7 +38,7 @@ fun treeSize(t: Tree): Nat = when(t) {
 
 fun nonzero(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
     (e ∈ $) → (e ≠ 0)
-> = xs.filter({ $ != 0 })
+> = xs.filter { $ != 0 }
 
 // ── Trait member contract and witness dispatch ────────────────────────────
 
@@ -102,7 +102,7 @@ fun main(): IO[Null] = do {
     if (x == 0) {
         ∴ x = 0
     } else {
-        ∴ ¬(x = 0)
+        ∴ ¬<x = 0>
     }
 
     // Propositional structure and proof-level branch context.
@@ -138,6 +138,16 @@ fun main(): IO[Null] = do {
     axiom ∀ k. (k : Nat) → k >= 0
     ∴ 2 >= 0
     ∴ x : Int
+
+    // A five-step quantifier/implication chain:
+    // P(0) → Q(0) → R(0) → S(0) → T(0) → U(0).
+    axiom ∀ k. P<k> → Q<k>
+    axiom ∀ k. Q<k> → R<k>
+    axiom ∀ k. R<k> → S<k>
+    axiom ∀ k. S<k> → T<k>
+    axiom ∀ k. T<k> → U<k>
+    axiom P<0>
+    ∴ U<0>
 
     // `is` narrowing and recursive definitional unfolding.
     var tree = Node(Leaf(1), Leaf(2))

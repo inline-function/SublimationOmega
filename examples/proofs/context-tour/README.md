@@ -10,14 +10,15 @@ core prover strategy regresses, `check` fails with an `E-*` diagnostic.
 |---|---|
 | Natural facts | `var x: Nat = 0`; `x = 0`, `x : Nat` |
 | Term identity | function parameter and local variable membership |
-| Declared contracts | pre `<...>`, post `Null<...>`, `$1`, `$` |
+| Return value check | `fun good(): Nat<$ > 0> = 1`; a bad body is rejected |
+| Declared contracts | pre `<...>`, post `Null<...>`, `$1`, named parameters |
 | Call-site obligations | `pin(a)` requires `a > 0` |
 | Postcondition facts | `pin(a)` returns `a + 1`; companion injection |
 | Companion proposition | `seven(n)` gives `n = 7` and `seven(n) = 7` |
-| Function-value companion | `xs.filter({ $ != 0 })` membership bridge |
+| Function-value companion | trailing lambda `xs.filter { $ != 0 }` membership bridge |
 | Struct constraint | `struct Positive(n: Int)<n > 0>` construction |
 | Trait member contract | `trait Pinned { fun pin(n): Nat<n ∈ pinned> }` |
-| Branch context | `if (x == 0) { ... } else { ... }` |
+| Branch context | `if (x == 0) { ... } else { ∴ ¬<x = 0> }` |
 | Proof branches | `if [rr] { ... } else { ... }`, `when [pp ∨ qq] ...` |
 | Propositional rules | `pp ∧ qq`, `pp ∨ qq`, `pp → pp` |
 | `is` narrowing | `when(t) { is Leaf ... is Node ... }` |
@@ -27,6 +28,7 @@ core prover strategy regresses, `check` fails with an `E-*` diagnostic.
 | Existential witness | `∴ ∃ k. (k : Nat) ∧ k + 1 = 2` |
 | Strategies | `#simp`, `#ring`, `#linarith`, `#auto`, `#peano` |
 | Linear arithmetic / Farkas | `aa <= bb`, `bb <= aa` ⊢ `aa = bb` |
+| Five-step chain | `P(0) → Q(0) → R(0) → S(0) → T(0) → U(0)` |
 | Quantifier instantiation | `∀ k. k >= 0` ⊢ `2 >= 0` |
 | Subtyping | `x : Nat` ⊢ `x : Int` |
 | Nat induction | `∀ k. 2 * k >= k` |
@@ -63,5 +65,8 @@ These are not exercised as passing proofs because they are current limits:
 - definitional equality for block-body functions;
 - source-level `#forward` / `#backward` / `#resolution` (use `SUBL_PROVER`);
 - a dedicated scope diagnostic for `self` outside an extension;
+- forward/resolution need a ground `TypeOf` fact (for example `axiom 0 : Nat`)
+  for typed quantified rules; backward chaining can discharge `TypeOf` through
+  `type_prove`;
 - `ProofTask` / `Obligation` / proof cache (the bridge is still `Vec<Prop>` +
   `verify_goal`).
