@@ -18,7 +18,8 @@
 3. 本文件 — 类型、证明、IO、trait 的整体模型
 4. [CONTEXT.md](CONTEXT.md) — 伴生命题与函数值上下文系统（`$filter` 例子）
 5. [PROVER.md](PROVER.md) — 证明器能力与边界（实测）
-6. [PROGRESS.md](PROGRESS.md) — 实现进度
+6. [LSP.md](LSP.md) — 语言服务器能力、proof state 与增量分析
+7. [PROGRESS.md](PROGRESS.md) — 实现进度
 
 ## 术语
 

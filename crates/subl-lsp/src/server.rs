@@ -33,9 +33,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use subl_ir::IrFile;
 
-use crate::analysis::{
-    compile_error_diagnostic, diagnostics_for_document, unit_for_path, AnalysisHost, UnitKey,
-};
+use crate::analysis::{compile_error_diagnostic, unit_for_path, AnalysisHost, UnitKey};
 use crate::documents::DocumentStore;
 use crate::handlers;
 use crate::transport::{
@@ -191,6 +189,21 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let doc = self.document(&uri)?;
                 to_value(handlers::hover(ir.as_ref(), &unit, doc, position))
             }
+            "subl/proofState" => {
+                let params: lsp_types::TextDocumentPositionParams = parse_params(params)?;
+                let uri = params.text_document.uri;
+                let position = params.position;
+                let unit = self.unit_for_uri(&uri)?;
+                let ir = self.ir_for(&unit)?;
+                let doc = self.document(&uri)?;
+                to_value(crate::context::proof_state(
+                    ir.as_ref(),
+                    &unit,
+                    doc,
+                    position,
+                ))
+            }
+            "subl/analysisStats" => to_value(self.analysis.stats().report()),
             "textDocument/definition" => {
                 let params: GotoDefinitionParams = parse_params(params)?;
                 let uri = params.text_document_position_params.text_document.uri;
@@ -403,7 +416,53 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let params: WorkspaceDiagnosticParams = parse_params(params)?;
                 to_value(self.workspace_diagnostic(&params)?)
             }
-            "workspace/executeCommand" => Ok(Value::Null),
+            "workspace/executeCommand" => {
+                let params: lsp_types::ExecuteCommandParams = parse_params(params)?;
+                match params.command.as_str() {
+                    "subl.analysisStats" => to_value(self.analysis.stats().report()),
+                    "subl.showProofStatus" => {
+                        let arguments = params.arguments;
+                        match arguments
+                            .first()
+                            .and_then(|value| value.as_str())
+                            .and_then(|value| Url::parse(value).ok())
+                        {
+                            Some(uri) => {
+                                let unit = self.unit_for_uri(&uri)?;
+                                let ir = self.ir_for(&unit)?;
+                                let doc = self.document(&uri)?;
+                                to_value(crate::context::proof_summary(ir.as_ref(), &unit, doc))
+                            }
+                            None => to_value(self.analysis.stats().report()),
+                        }
+                    }
+                    "subl.showGoal" => {
+                        let arguments = params.arguments;
+                        let uri = arguments
+                            .first()
+                            .and_then(|value| value.as_str())
+                            .and_then(|value| Url::parse(value).ok())
+                            .ok_or_else(|| RpcError::new(INVALID_PARAMS, "missing document uri"))?;
+                        let position: lsp_types::Position = arguments
+                            .get(1)
+                            .cloned()
+                            .and_then(|value| serde_json::from_value(value).ok())
+                            .ok_or_else(|| {
+                                RpcError::new(INVALID_PARAMS, "missing document position")
+                            })?;
+                        let unit = self.unit_for_uri(&uri)?;
+                        let ir = self.ir_for(&unit)?;
+                        let doc = self.document(&uri)?;
+                        to_value(crate::context::proof_state(
+                            ir.as_ref(),
+                            &unit,
+                            doc,
+                            position,
+                        ))
+                    }
+                    _ => Ok(Value::Null),
+                }
+            }
             _ => Err(RpcError::new(
                 METHOD_NOT_FOUND,
                 format!("method not found: {method}"),
@@ -521,6 +580,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
                             self.analysis.invalidate_path(path);
                         }
                     }
+                    self.analysis.forget_diagnostics(&uri);
                     self.publish_empty(&uri)?;
                 }
             }
@@ -671,15 +731,14 @@ impl<R: BufRead, W: Write> Server<R, W> {
         let result = self.analysis.ensure(unit, &self.docs);
 
         for (uri, version) in documents {
-            let diagnostics = match (&result.ir, self.docs.get(&uri)) {
-                (Some(ir), Some(doc)) => diagnostics_for_document(ir, unit, doc),
-                (None, _) => result
+            let diagnostics = match &result.ir {
+                Some(ir) => self.analysis.diagnostics_for(ir, unit, &self.docs, &uri),
+                None => result
                     .error
                     .as_deref()
                     .map(compile_error_diagnostic)
                     .into_iter()
                     .collect(),
-                _ => Vec::new(),
             };
             self.published.insert(uri.to_string());
             let params = PublishDiagnosticsParams {
@@ -716,10 +775,10 @@ impl<R: BufRead, W: Write> Server<R, W> {
         let unit = self.unit_for_uri(&uri)?;
         let version = self.document(&uri)?.version;
         let (diagnostics, ir) = match self.ir_for(&unit) {
-            Ok(ir) => {
-                let doc = self.document(&uri)?;
-                (diagnostics_for_document(ir.as_ref(), &unit, doc), Some(ir))
-            }
+            Ok(ir) => (
+                self.analysis.diagnostics_for(&ir, &unit, &self.docs, &uri),
+                Some(ir),
+            ),
             Err(error) => (vec![compile_error_diagnostic(&error.message)], None),
         };
         let result_id = diagnostic_result_id(version, &diagnostics);
@@ -750,10 +809,9 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 .map(|doc| (doc.uri.clone(), doc.version))
                 .collect();
             for (other_uri, other_version) in others {
-                let Some(other_doc) = self.docs.get(&other_uri) else {
-                    continue;
-                };
-                let items = diagnostics_for_document(ir.as_ref(), &unit, other_doc);
+                let items = self
+                    .analysis
+                    .diagnostics_for(ir, &unit, &self.docs, &other_uri);
                 let id = diagnostic_result_id(other_version, &items);
                 related.insert(
                     other_uri,
@@ -801,10 +859,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 Err(_) => continue,
             };
             let diagnostics = match self.ir_for(&unit) {
-                Ok(ir) => {
-                    let doc = self.document(&uri)?;
-                    diagnostics_for_document(ir.as_ref(), &unit, doc)
-                }
+                Ok(ir) => self.analysis.diagnostics_for(&ir, &unit, &self.docs, &uri),
                 Err(error) => vec![compile_error_diagnostic(&error.message)],
             };
             let result_id = diagnostic_result_id(version, &diagnostics);
@@ -953,7 +1008,7 @@ fn server_capabilities() -> ServerCapabilities {
         selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
+            trigger_characters: Some(vec![".".to_string(), ":".to_string(), "#".to_string()]),
             resolve_provider: Some(false),
             ..CompletionOptions::default()
         }),
@@ -982,6 +1037,14 @@ fn server_capabilities() -> ServerCapabilities {
         })),
         document_formatting_provider: Some(OneOf::Left(true)),
         document_range_formatting_provider: Some(OneOf::Left(true)),
+        execute_command_provider: Some(lsp_types::ExecuteCommandOptions {
+            commands: vec![
+                "subl.analysisStats".to_string(),
+                "subl.showProofStatus".to_string(),
+                "subl.showGoal".to_string(),
+            ],
+            work_done_progress_options: Default::default(),
+        }),
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),
             work_done_progress_options: Default::default(),
@@ -1023,6 +1086,13 @@ fn server_capabilities() -> ServerCapabilities {
             }),
             file_operations: None,
         }),
+        experimental: Some(serde_json::json!({
+            "subl": {
+                "proofState": true,
+                "analysisStats": true,
+                "commands": ["subl.showGoal", "subl.showProofStatus", "subl.analysisStats"]
+            }
+        })),
         ..ServerCapabilities::default()
     }
 }
@@ -1050,6 +1120,11 @@ mod tests {
         assert!(capabilities.document_range_formatting_provider.is_some());
         assert!(capabilities.diagnostic_provider.is_some());
         assert!(capabilities.call_hierarchy_provider.is_some());
+        assert!(capabilities.execute_command_provider.is_some());
+        assert_eq!(
+            capabilities.experimental.as_ref().unwrap()["subl"]["proofState"],
+            serde_json::json!(true)
+        );
     }
 
     #[test]

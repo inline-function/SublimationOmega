@@ -35,12 +35,16 @@ pub struct AnalysisStats {
     pub last_compile_micros: u128,
     /// Cumulative time spent lowering, in microseconds.
     pub total_lower_micros: u128,
+    /// Diagnostic batches computed from scratch.
+    pub diagnostic_computes: u64,
+    /// Diagnostic batches served from the per-file cache.
+    pub diagnostic_hits: u64,
 }
 
 impl AnalysisStats {
     pub fn report(&self) -> String {
         format!(
-            "parses={} parse_hits={} lowerings={} signature_reuses={} units_compiled={} last_parse={}us last_lower={}us last_compile={}us total_lower={}ms",
+            "parses={} parse_hits={} lowerings={} signature_reuses={} units_compiled={} last_parse={}us last_lower={}us last_compile={}us total_lower={}ms diag_computes={} diag_hits={}",
             self.parses,
             self.parse_hits,
             self.lowerings,
@@ -49,7 +53,9 @@ impl AnalysisStats {
             self.last_parse_micros,
             self.last_lower_micros,
             self.last_compile_micros,
-            self.total_lower_micros / 1000
+            self.total_lower_micros / 1000,
+            self.diagnostic_computes,
+            self.diagnostic_hits,
         )
     }
 

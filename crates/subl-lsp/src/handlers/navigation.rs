@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionResponse, DocumentSymbolResponse,
-    GotoDefinitionResponse, Hover, HoverContents, MarkupContent, MarkupKind, ParameterInformation,
-    ParameterLabel, Position, PrepareRenameResponse, Range, SignatureHelp, SignatureInformation,
-    SymbolInformation, TextEdit, WorkspaceEdit,
+    GotoDefinitionResponse, Hover, HoverContents, InsertTextFormat, MarkupContent, MarkupKind,
+    ParameterInformation, ParameterLabel, Position, PrepareRenameResponse, Range, SignatureHelp,
+    SignatureInformation, SymbolInformation, TextEdit, WorkspaceEdit,
 };
 use subl_ir::{IrFile, SymbolKind, TokenKind};
 
@@ -31,6 +31,21 @@ fn local_model(doc: &TextDocument) -> LocalModel {
 
 pub fn hover(ir: &IrFile, unit: &UnitKey, doc: &TextDocument, position: Position) -> Option<Hover> {
     let offset = doc.offset_at(position);
+    if let Some(state) = crate::context::proof_state(ir, unit, doc, position) {
+        if state
+            .goal
+            .as_ref()
+            .is_some_and(|goal| range_contains(goal.range, position))
+        {
+            return Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: state.to_markdown(),
+                }),
+                range: state.range,
+            });
+        }
+    }
     let lexed = subl_frontend::lexer::lex(subl_ir::FileId(0), &doc.text);
     let token = lexed
         .tokens
@@ -563,6 +578,60 @@ pub fn completion(
         });
     }
 
+    const SNIPPETS: &[(&str, &str, &str)] = &[
+        ("axiom", "axiom ${1:P}", "trusted assumption"),
+        ("therefore", "∴ ${1:P}", "proof obligation"),
+        (
+            "because",
+            "∵ ${1:form}, ${2:premises} ∴ ${3:conclusion}",
+            "use a theorem",
+        ),
+        ("auto", "auto[${1:P}]", "default proof search"),
+        ("forward", "forward[${1:P}]", "forward chaining"),
+        ("backward", "backward[${1:P}]", "backward chaining"),
+        ("resolution", "resolution[${1:P}]", "resolution engine"),
+        ("simp", "simp[${1:3 * 2 + 6 = 12}]", "simplification"),
+        ("ring", "ring[${1:2 * 2 = 4}]", "ring identity"),
+        ("linarith", "linarith[${1:1 + 1 = 2}]", "linear arithmetic"),
+        (
+            "peano",
+            "peano[${1:∀ n. (n : Nat) → n + 0 = n}]",
+            "Nat induction",
+        ),
+        (
+            "if-proof",
+            "if [${1:P}] {\n    ${2}\n} else {\n    ${3}\n}",
+            "proof case split",
+        ),
+        (
+            "when-proof",
+            "when [${1:P ∨ Q}] {\n    ${2:P} -> { ${3} }\n    ${4:Q} -> { ${5} }\n}",
+            "proof case split",
+        ),
+        (
+            "witness",
+            "∃ ${1:x} = ${2:t} . ${3:P}",
+            "existential witness",
+        ),
+    ];
+    for (label, snippet, detail) in SNIPPETS {
+        if !lowered.is_empty() && !label.to_lowercase().starts_with(&lowered) {
+            continue;
+        }
+        if !seen.insert((*label).to_string()) {
+            continue;
+        }
+        items.push(CompletionItem {
+            label: (*label).to_string(),
+            kind: Some(CompletionItemKind::SNIPPET),
+            detail: Some((*detail).to_string()),
+            insert_text: Some((*snippet).to_string()),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            sort_text: Some(format!("2{label}")),
+            ..CompletionItem::default()
+        });
+    }
+
     items.truncate(1000);
     CompletionResponse::Array(items)
 }
@@ -902,4 +971,12 @@ pub fn uri_for_path(path: &std::path::Path) -> Option<lsp_types::Url> {
 /// Keep simple name helper visible to other handler modules.
 pub fn symbol_simple_name(name: &str) -> String {
     simple_name(name)
+}
+
+fn range_contains(range: Range, position: Position) -> bool {
+    let after_start = position.line > range.start.line
+        || (position.line == range.start.line && position.character >= range.start.character);
+    let before_end = position.line < range.end.line
+        || (position.line == range.end.line && position.character <= range.end.character);
+    after_start && before_end
 }

@@ -54,7 +54,7 @@ formal/proofs/           # Lean 4 核心形式化
 - 包含两端的 Nat range：`1..10`
 - Kotlin 式尾随 lambda：`xs.filter { $ != 0 }`、`f(x) { ... }`
 - `/` 默认返回 `Rat`（`3 / 2` 为 `3/2`）；在 `Int` / `Nat` 期望上下文中保持整除
-- LSP：诊断、补全、hover、跳转、rename、quick fix、inlay hints、code lens、call hierarchy、增量分析
+- LSP：诊断、补全、hover、跳转、rename、quick fix、inlay hints、code lens、call hierarchy、增量分析；v2 增加交互式 proof state（`subl/proofState`）、目标 hover、证明状态 inlay hints、证明上下文诊断、证明策略 snippet 与 `subl/showGoal` 命令
 - 大型多模块示例 `examples/large-interpreter`
 - 341 个 conformance 用例，18 个端到端 examples
 
@@ -130,7 +130,7 @@ formal/proofs/           # Lean 4 core formalization
 - Inclusive Nat range syntax: `1..10`
 - Kotlin-style trailing lambdas: `xs.filter { $ != 0 }`, `f(x) { ... }`
 - `/` defaults to `Rat` (`3 / 2` is `3/2`); `Int`/`Nat` expected contexts keep integer division
-- LSP: diagnostics, completion, hover, definition, rename, quick fixes, inlay hints, code lens, call hierarchy, incremental analysis
+- LSP: diagnostics, completion, hover, definition, rename, quick fixes, inlay hints, code lens, call hierarchy, incremental analysis; v2 adds interactive proof state (`subl/proofState`), goal hover, proof-status inlay hints, proof-context diagnostics, proof-strategy snippets and `subl/showGoal`
 - Large multi-module example: `examples/large-interpreter`
 - 341 conformance cases and 18 end-to-end examples
 

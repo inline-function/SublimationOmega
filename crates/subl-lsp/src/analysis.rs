@@ -95,6 +95,15 @@ struct CachedAnalysis {
     stale: bool,
 }
 
+/// Last diagnostic batch for one document.  `ir` is the address of the cached
+/// `Arc<IrFile>`; a recompile produces a new allocation, so pointer identity is
+/// a cheap, reliable generation marker.
+struct CachedDiagnostics {
+    version: i32,
+    ir: usize,
+    items: Vec<LspDiagnostic>,
+}
+
 #[derive(Clone, Debug)]
 struct FileManifest {
     relative: String,
@@ -120,6 +129,7 @@ struct UnitManifest {
 pub struct AnalysisHost {
     cache: HashMap<UnitKey, CachedAnalysis>,
     parse_cache: ParseCache,
+    diagnostics: HashMap<String, CachedDiagnostics>,
 }
 
 impl AnalysisHost {
@@ -386,6 +396,48 @@ impl AnalysisHost {
 
     pub fn stats(&self) -> &crate::incremental::AnalysisStats {
         &self.parse_cache.stats
+    }
+
+    /// Diagnostics for one document, reused while both its version and the
+    /// compiled IR allocation are unchanged.  This keeps repeated pull
+    /// diagnostics and republishes from recomputing the batch.
+    pub fn diagnostics_for(
+        &mut self,
+        ir: &Arc<IrFile>,
+        unit: &UnitKey,
+        docs: &DocumentStore,
+        uri: &Url,
+    ) -> Vec<LspDiagnostic> {
+        let Some(doc) = docs.get(uri) else {
+            return Vec::new();
+        };
+        let key = uri.to_string();
+        let ir_id = Arc::as_ptr(ir) as usize;
+        if let Some(entry) = self.diagnostics.get(&key) {
+            if entry.version == doc.version && entry.ir == ir_id {
+                self.parse_cache.stats.diagnostic_hits += 1;
+                return entry.items.clone();
+            }
+        }
+        let items = diagnostics_for_document(ir, unit, doc);
+        self.parse_cache.stats.diagnostic_computes += 1;
+        if self.diagnostics.len() > 512 {
+            self.diagnostics.clear();
+        }
+        self.diagnostics.insert(
+            key,
+            CachedDiagnostics {
+                version: doc.version,
+                ir: ir_id,
+                items: items.clone(),
+            },
+        );
+        items
+    }
+
+    /// Drop cached diagnostics for a closed document.
+    pub fn forget_diagnostics(&mut self, uri: &Url) {
+        self.diagnostics.remove(uri.as_str());
     }
 
     pub fn reset_stats(&mut self) {
@@ -681,7 +733,51 @@ pub fn diagnostics_for_document(
             Some(_) => continue,
             None => Range::new(Position::new(0, 0), Position::new(0, 0)),
         };
-        diagnostics.push(to_lsp_diagnostic(diagnostic, range));
+        let mut lsp = to_lsp_diagnostic(diagnostic, range);
+        if matches!(
+            diagnostic.code.as_str(),
+            "E-CANNOT-PROVE" | "E-STRATEGY-FAIL"
+        ) {
+            if let Some(state) = crate::context::proof_state(ir, unit, doc, range.start) {
+                if let Some(goal) = &state.goal {
+                    lsp.message.push_str("\n\ngoal: ");
+                    lsp.message.push_str(&goal.text);
+                    lsp.related_information = Some(vec![lsp_types::DiagnosticRelatedInformation {
+                        location: lsp_types::Location {
+                            uri: doc.uri.clone(),
+                            range: goal.range,
+                        },
+                        message: "current proof goal".to_string(),
+                    }]);
+                }
+                let mut context: Vec<String> = state.preconditions.clone();
+                context.extend(
+                    state
+                        .hypotheses
+                        .iter()
+                        .map(|hypothesis| format!("{}: {}", hypothesis.kind, hypothesis.text)),
+                );
+                context.extend(
+                    state
+                        .locals
+                        .iter()
+                        .map(|local| format!("{}: {}", local.kind, local.text)),
+                );
+                context.sort();
+                context.dedup();
+                if !context.is_empty() {
+                    lsp.message.push_str("\ncontext:");
+                    for item in context.iter().take(8) {
+                        lsp.message.push_str("\n  ");
+                        lsp.message.push_str(item);
+                    }
+                    if context.len() > 8 {
+                        lsp.message.push_str("\n  …");
+                    }
+                }
+            }
+        }
+        diagnostics.push(lsp);
     }
 
     diagnostics.sort_by(|left, right| {

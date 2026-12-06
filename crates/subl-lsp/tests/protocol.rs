@@ -333,6 +333,110 @@ fn hover_definition_symbols_completion_signature_and_navigation() {
 }
 
 #[test]
+fn proof_state_and_analysis_stats_requests() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.subl");
+    let uri = Url::from_file_path(&path).expect("uri");
+    let source = r#"
+fun f(n: Nat)<n > 0>: Nat<n + 1 > 0> {
+    axiom n > 0
+    ∴ n > 0
+    n + 1
+}
+"#;
+    std::fs::write(&path, source).expect("write source");
+    let (line, character) = position_of(source, "∴");
+    let messages = run_session(&[
+        initialize(1, dir.path()),
+        open(&uri, source),
+        position_request(2, "subl/proofState", &uri, line, character),
+        request(3, "subl/analysisStats", &uri, json!({})),
+        Message::request(
+            json!(4),
+            "workspace/executeCommand",
+            Some(json!({
+                "command": "subl.showGoal",
+                "arguments": [
+                    uri.as_str(),
+                    { "line": line, "character": character }
+                ]
+            })),
+        ),
+        Message::request(
+            json!(5),
+            "workspace/executeCommand",
+            Some(json!({
+                "command": "subl.showProofStatus",
+                "arguments": [uri.as_str()]
+            })),
+        ),
+    ]);
+
+    let state = response(&messages, 2);
+    assert_eq!(state["function"], json!("f"));
+    assert!(
+        state["goal"]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("n > 0")),
+        "{state}"
+    );
+    assert!(
+        state["preconditions"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item.as_str().is_some_and(|text| text.contains("n > 0")))),
+        "{state}"
+    );
+
+    let stats = response(&messages, 3);
+    assert!(
+        stats
+            .as_str()
+            .is_some_and(|stats| stats.contains("parses=")),
+        "{stats}"
+    );
+    assert_eq!(response(&messages, 4)["function"], json!("f"));
+    let summary = response(&messages, 5);
+    assert_eq!(summary["total"], json!(1));
+    assert_eq!(summary["proven"], json!(1));
+    assert_eq!(summary["goals"][0]["kind"], json!("assert"));
+}
+
+#[test]
+fn diagnostics_are_reused_for_unchanged_documents() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let uri = Url::from_file_path(dir.path().join("main.subl")).expect("uri");
+    let source = "fun main(): Null {\n    missing\n}\n";
+    let messages = run_session(&[
+        initialize(1, dir.path()),
+        open(&uri, source),
+        request(
+            2,
+            "textDocument/diagnostic",
+            &uri,
+            json!({ "previousResultId": null }),
+        ),
+        request(
+            3,
+            "textDocument/diagnostic",
+            &uri,
+            json!({ "previousResultId": null }),
+        ),
+        request(4, "subl/analysisStats", &uri, json!({})),
+    ]);
+
+    assert!(response(&messages, 2)["items"].is_array());
+    assert!(response(&messages, 3)["items"].is_array());
+    let stats = response(&messages, 4);
+    let stats = stats.as_str().expect("stats report");
+    let hits: u64 = stats
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("diag_hits="))
+        .and_then(|value| value.parse().ok())
+        .expect("diag_hits counter");
+    assert!(hits >= 2, "{stats}");
+}
+
+#[test]
 fn reports_diagnostics_and_applies_incremental_changes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let uri = Url::from_file_path(dir.path().join("main.subl")).expect("uri");

@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, NumberOrString, Position,
-    Range, TextEdit, WorkspaceEdit,
+    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, Command, NumberOrString,
+    Position, Range, TextEdit, WorkspaceEdit,
 };
+use serde_json::json;
 use subl_ir::{ExprKind, IrFile, SymbolKind, TokenKind};
 
 use crate::analysis::UnitKey;
@@ -46,6 +47,22 @@ pub fn code_actions(
             "E-CANNOT-PROVE" | "E-STRATEGY-FAIL" => {
                 strategy_actions(doc, diagnostic, &mut actions);
                 axiom_action(doc, diagnostic, &mut actions);
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: "Show proof context".to_string(),
+                    kind: Some(CodeActionKind::REFACTOR),
+                    command: Some(Command {
+                        title: "Show proof context".to_string(),
+                        command: "subl.showGoal".to_string(),
+                        arguments: Some(vec![
+                            json!(doc.uri.to_string()),
+                            json!({
+                                "line": diagnostic.range.start.line,
+                                "character": diagnostic.range.start.character,
+                            }),
+                        ]),
+                    }),
+                    ..CodeAction::default()
+                }));
             }
             _ => {}
         }
