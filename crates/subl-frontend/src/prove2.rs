@@ -916,15 +916,65 @@ fn rewrite_companion_results(facts: &[Prop]) -> Vec<Prop> {
     out
 }
 
-fn prove_resolution(
-    _types: Option<&TypeTable>,
+fn is_pure_propositional(prop: &Prop) -> bool {
+    match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => true,
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => is_pure_propositional(left) && is_pure_propositional(right),
+        PropKind::Not(inner) => is_pure_propositional(inner),
+        _ => false,
+    }
+}
+
+fn prove_theory(
+    types: &TypeTable,
     facts: &[Prop],
     goal: &Prop,
     self_term: Option<&Term>,
-    _nat_ty: TypeId,
+    nat_ty: TypeId,
+) -> bool {
+    // The migration boundary: pure propositional goals use the clause kernel;
+    // arithmetic, types, quantifiers, companions, and membership go through the
+    // existing theory implementations until they are ported clause-by-clause.
+    // `False` goals need either a contradiction check or a theory certificate;
+    // the legacy engine already owns both.
+    if matches!(goal.kind, PropKind::False) {
+        return crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty);
+    }
+    if is_pure_propositional(goal) {
+        return false;
+    }
+    crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty)
+}
+
+fn prove_resolution(
+    types: Option<&TypeTable>,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
 ) -> bool {
     if !is_supported(goal) || facts.iter().any(|fact| !is_supported(fact)) {
         return false;
+    }
+    if matches!(goal.kind, PropKind::False) {
+        return match types {
+            Some(types) => {
+                crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty)
+            }
+            None => crate::prove::legacy_prove(facts, goal, self_term, nat_ty),
+        };
+    }
+    if let Some(types) = types {
+        if prove_theory(types, facts, goal, self_term, nat_ty) {
+            return true;
+        }
+    } else if !is_pure_propositional(goal)
+        && crate::prove::legacy_prove(facts, goal, self_term, nat_ty)
+    {
+        return true;
     }
 
     let goal = subst_self(goal, self_term);
@@ -932,6 +982,9 @@ fn prove_resolution(
         .iter()
         .map(|fact| subst_self(fact, self_term))
         .collect();
+    if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
+        return true;
+    }
     let equalities = collect_var_equalities(&facts);
     let goal = subst_prop_with(&goal, &equalities);
     let facts: Vec<Prop> = facts
@@ -1031,13 +1084,7 @@ pub fn prove_with_types(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    if prove_resolution(Some(types), facts, goal, self_term, nat_ty) {
-        return true;
-    }
-    // The clause core handles ordinary first-order logic. Keep the existing
-    // engine as a theory/induction fallback while the remaining specialized
-    // rules are migrated.
-    crate::prove::legacy_prove_with_types(types, facts, goal, self_term, nat_ty)
+    prove_resolution(Some(types), facts, goal, self_term, nat_ty)
 }
 
 /// V2-only entry point, used by differential tests and the
@@ -1053,10 +1100,7 @@ pub fn prove_resolution_only(
 }
 
 pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
-    if prove_resolution(None, facts, goal, self_term, nat_ty) {
-        return true;
-    }
-    crate::prove::legacy_prove(facts, goal, self_term, nat_ty)
+    prove_resolution(None, facts, goal, self_term, nat_ty)
 }
 
 #[cfg(test)]

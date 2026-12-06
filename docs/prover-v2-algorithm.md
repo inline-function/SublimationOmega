@@ -1,9 +1,10 @@
 # 自动证明器 v2：算法计划
 
-> 状态：v2 归结内核已落地在 `crates/subl-frontend/src/prove2.rs`。默认路径先运行 v2；
-> 对尚未迁移到 v2 theory layer 的算术、归纳和部分高阶/类型场景，暂时保留旧引擎作为
-> theory fallback。`SUBL_PROVER=resolution` 可以强制只运行 v2，`SUBL_PROVER=legacy`
-> 可以只运行旧引擎，用于差分测试。
+> 状态：v2 归结内核已落地在 `crates/subl-frontend/src/prove2.rs`。
+> `SUBL_PROVER=resolution` 已通过完整 conformance；默认路径不再在失败后回退到旧引擎。
+> 纯命题目标由子句归结内核处理；算术、归纳、类型和 companion/成员关系目标仍通过显式的
+> theory backend 调用旧实现。后续工作是把 theory backend 逐项迁成 v2 规则。
+> `SUBL_PROVER=legacy` 仍保留用于差分测试。
 
 ## 1. 目标
 
