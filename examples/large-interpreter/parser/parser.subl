@@ -1,0 +1,476 @@
+// Recursive-descent parser with precedence climbing over a token list.
+//
+// Every parser function takes a `fuel: Nat` counter and guards `fuel == 0`.
+// Recursive calls always pass `fuel - 1`, which lets the structural
+// termination checker accept the mutually recursive precedence levels.
+
+type ParseResult = stdlib::Result[stdlib::Pair[syntax::Expr, stdlib::List[syntax::Token]], Str]
+
+type ArgsResult = stdlib::Result[stdlib::Pair[stdlib::List[syntax::Expr], stdlib::List[syntax::Token]], Str]
+
+fun ok(expr: syntax::Expr, rest: stdlib::List[syntax::Token]): ParseResult =
+    stdlib::Ok(stdlib::Pair(expr, rest))
+
+fun okArgs(
+    args: stdlib::List[syntax::Expr],
+    rest: stdlib::List[syntax::Token]
+): ArgsResult = stdlib::Ok(stdlib::Pair(args, rest))
+
+fun parseErr(message: Str): ParseResult = stdlib::Err(message)
+
+fun exhausted(): ParseResult = stdlib::Err("parser fuel exhausted")
+
+// ── Entry point ─────────────────────────────────────────────────
+
+fun parse(tokens: stdlib::List[syntax::Token]): stdlib::Result[syntax::Expr, Str] =
+    parseTop(stdlib::listLength(tokens) * 16 + 64, tokens)
+
+fun parseSource(source: Str): stdlib::Result[syntax::Expr, Str] =
+    parse(lexer::lex(source))
+
+fun parseTop(
+    fuel: Nat,
+    tokens: stdlib::List[syntax::Token]
+): stdlib::Result[syntax::Expr, Str] =
+    when(parseExpr(fuel, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> when(parsed.second) {
+            stdlib::Nil -> stdlib::Err("unexpected end of input")
+            is stdlib::Cons(token, _rest) -> when(token) {
+                syntax::TEnd -> stdlib::Ok(parsed.first)
+                is syntax::TBad(message) -> stdlib::Err(message)
+                _ -> stdlib::Err(
+                    stdlib::strConcat("unexpected token: ", syntax::tokenName(token))
+                )
+            }
+        }
+    }
+
+// ── Precedence levels ───────────────────────────────────────────
+//
+//   ||  <  &&  <  comparisons  <  + -  <  * /  <  unary -  <  atom
+
+fun parseExpr(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted() else parseOr(fuel - 1, tokens)
+
+fun parseOr(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(parseAnd(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> parseOrRest(fuel - 1, parsed.first, parsed.second)
+    }
+
+fun parseOrRest(
+    fuel: Nat,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(lhs, tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(lhs, tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TOr -> when(parseAnd(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(rhs) -> parseOrRest(
+                    fuel - 1,
+                    syntax::OrExpr(lhs, rhs.first),
+                    rhs.second
+                )
+            }
+            _ -> ok(lhs, tokens)
+        }
+    }
+
+fun parseAnd(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(parseCmp(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> parseAndRest(fuel - 1, parsed.first, parsed.second)
+    }
+
+fun parseAndRest(
+    fuel: Nat,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(lhs, tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(lhs, tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TAnd -> when(parseCmp(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(rhs) -> parseAndRest(
+                    fuel - 1,
+                    syntax::AndExpr(lhs, rhs.first),
+                    rhs.second
+                )
+            }
+            _ -> ok(lhs, tokens)
+        }
+    }
+
+fun parseCmp(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(parseAdd(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> parseCmpRest(fuel - 1, parsed.first, parsed.second)
+    }
+
+fun parseCmpRest(
+    fuel: Nat,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(lhs, tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(lhs, tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TEq -> cmpTail(fuel - 1, token, lhs, rest)
+            syntax::TNe -> cmpTail(fuel - 1, token, lhs, rest)
+            syntax::TLt -> cmpTail(fuel - 1, token, lhs, rest)
+            syntax::TLe -> cmpTail(fuel - 1, token, lhs, rest)
+            syntax::TGt -> cmpTail(fuel - 1, token, lhs, rest)
+            syntax::TGe -> cmpTail(fuel - 1, token, lhs, rest)
+            _ -> ok(lhs, tokens)
+        }
+    }
+
+fun cmpTail(
+    fuel: Nat,
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(parseAdd(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(rhs) -> parseCmpRest(
+            fuel - 1,
+            makeCompare(op, lhs, rhs.first),
+            rhs.second
+        )
+    }
+
+fun makeCompare(
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    rhs: syntax::Expr
+): syntax::Expr = when(op) {
+    syntax::TNe -> syntax::NeExpr(lhs, rhs)
+    syntax::TLt -> syntax::LtExpr(lhs, rhs)
+    syntax::TLe -> syntax::LeExpr(lhs, rhs)
+    syntax::TGt -> syntax::GtExpr(lhs, rhs)
+    syntax::TGe -> syntax::GeExpr(lhs, rhs)
+    _ -> syntax::EqExpr(lhs, rhs)
+}
+
+fun parseAdd(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(parseMul(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> parseAddRest(fuel - 1, parsed.first, parsed.second)
+    }
+
+fun parseAddRest(
+    fuel: Nat,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(lhs, tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(lhs, tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TPlus -> addTail(fuel - 1, syntax::TPlus, lhs, rest)
+            syntax::TMinus -> addTail(fuel - 1, syntax::TMinus, lhs, rest)
+            _ -> ok(lhs, tokens)
+        }
+    }
+
+fun addTail(
+    fuel: Nat,
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(parseMul(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(rhs) -> parseAddRest(
+            fuel - 1,
+            makeAdd(op, lhs, rhs.first),
+            rhs.second
+        )
+    }
+
+fun makeAdd(
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    rhs: syntax::Expr
+): syntax::Expr = when(op) {
+    syntax::TMinus -> syntax::Sub(lhs, rhs)
+    _ -> syntax::Add(lhs, rhs)
+}
+
+fun parseMul(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(parseUnary(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> parseMulRest(fuel - 1, parsed.first, parsed.second)
+    }
+
+fun parseMulRest(
+    fuel: Nat,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(lhs, tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(lhs, tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TStar -> mulTail(fuel - 1, syntax::TStar, lhs, rest)
+            syntax::TSlash -> mulTail(fuel - 1, syntax::TSlash, lhs, rest)
+            _ -> ok(lhs, tokens)
+        }
+    }
+
+fun mulTail(
+    fuel: Nat,
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(parseUnary(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(rhs) -> parseMulRest(
+            fuel - 1,
+            makeMul(op, lhs, rhs.first),
+            rhs.second
+        )
+    }
+
+fun makeMul(
+    op: syntax::Token,
+    lhs: syntax::Expr,
+    rhs: syntax::Expr
+): syntax::Expr = when(op) {
+    syntax::TSlash -> syntax::Div(lhs, rhs)
+    _ -> syntax::Mul(lhs, rhs)
+}
+
+fun parseUnary(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(tokens) {
+        stdlib::Nil -> parseErr("unexpected end of input")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TMinus -> when(parseUnary(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(parsed) -> ok(
+                    syntax::Neg(parsed.first),
+                    parsed.second
+                )
+            }
+            _ -> parseAtom(fuel - 1, tokens)
+        }
+    }
+
+// ── Atoms ───────────────────────────────────────────────────────
+
+fun parseAtom(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(tokens) {
+        stdlib::Nil -> parseErr("unexpected end of input")
+        is stdlib::Cons(token, rest) -> when(token) {
+            is syntax::TNum(value) -> ok(syntax::Lit(value), rest)
+            syntax::TTrue -> ok(syntax::BoolLit(True), rest)
+            syntax::TFalse -> ok(syntax::BoolLit(False), rest)
+            is syntax::TIdent(name) -> parseIdentAtom(fuel - 1, name, rest)
+            syntax::TLParen -> parseParen(fuel - 1, rest)
+            syntax::TIf -> parseIf(fuel - 1, rest)
+            syntax::TLet -> parseLet(fuel - 1, rest)
+            is syntax::TBad(message) -> parseErr(message)
+            _ -> parseErr(
+                stdlib::strConcat("unexpected token: ", syntax::tokenName(token))
+            )
+        }
+    }
+
+fun parseIdentAtom(
+    fuel: Nat,
+    name: Str,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) ok(syntax::VarExpr(name), tokens)
+    else when(tokens) {
+        stdlib::Nil -> ok(syntax::VarExpr(name), tokens)
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TLParen -> when(rest) {
+                is stdlib::Cons(next, after) -> when(next) {
+                    syntax::TRParen -> ok(syntax::AppExpr(name, stdlib::Nil), after)
+                    _ -> when(parseArgs(fuel - 1, rest)) {
+                        is stdlib::Err(error) -> stdlib::Err(error)
+                        is stdlib::Ok(args) -> ok(
+                            syntax::AppExpr(name, args.first),
+                            args.second
+                        )
+                    }
+                }
+                stdlib::Nil -> parseErr("expected ')'")
+            }
+            _ -> ok(syntax::VarExpr(name), tokens)
+        }
+    }
+
+fun parseArgs(
+    fuel: Nat,
+    tokens: stdlib::List[syntax::Token]
+): ArgsResult =
+    if (fuel == 0) stdlib::Err("parser fuel exhausted")
+    else when(parseExpr(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> when(parsed.second) {
+            stdlib::Nil -> stdlib::Err("expected ',' or ')'")
+            is stdlib::Cons(token, rest) -> when(token) {
+                syntax::TComma -> when(parseArgs(fuel - 1, rest)) {
+                    is stdlib::Err(error) -> stdlib::Err(error)
+                    is stdlib::Ok(more) -> okArgs(
+                        stdlib::Cons(parsed.first, more.first),
+                        more.second
+                    )
+                }
+                syntax::TRParen -> okArgs(
+                    stdlib::Cons(parsed.first, stdlib::Nil),
+                    rest
+                )
+                _ -> stdlib::Err("expected ',' or ')'")
+            }
+        }
+    }
+
+fun parseParen(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(parseExpr(fuel - 1, tokens)) {
+        is stdlib::Err(error) -> stdlib::Err(error)
+        is stdlib::Ok(parsed) -> when(parsed.second) {
+            stdlib::Nil -> parseErr("expected ')'")
+            is stdlib::Cons(token, rest) -> when(token) {
+                syntax::TRParen -> ok(parsed.first, rest)
+                _ -> parseErr("expected ')'")
+            }
+        }
+    }
+
+fun parseIf(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected '(' after if")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TLParen -> when(parseExpr(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(cond) -> when(cond.second) {
+                    stdlib::Nil -> parseErr("expected ')'")
+                    is stdlib::Cons(close, after) -> when(close) {
+                        syntax::TRParen -> parseThen(fuel - 1, cond.first, after)
+                        _ -> parseErr("expected ')'")
+                    }
+                }
+            }
+            _ -> parseErr("expected '(' after if")
+        }
+    }
+
+fun parseThen(
+    fuel: Nat,
+    cond: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected 'then'")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TThen -> when(parseExpr(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(then_branch) -> parseElse(
+                    fuel - 1,
+                    cond,
+                    then_branch.first,
+                    then_branch.second
+                )
+            }
+            _ -> parseErr("expected 'then'")
+        }
+    }
+
+fun parseElse(
+    fuel: Nat,
+    cond: syntax::Expr,
+    then_branch: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected 'else'")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TElse -> when(parseExpr(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(else_branch) -> ok(
+                    syntax::IfExpr(cond, then_branch, else_branch.first),
+                    else_branch.second
+                )
+            }
+            _ -> parseErr("expected 'else'")
+        }
+    }
+
+fun parseLet(fuel: Nat, tokens: stdlib::List[syntax::Token]): ParseResult =
+    if (fuel == 0) exhausted()
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected identifier after let")
+        is stdlib::Cons(token, rest) -> when(token) {
+            is syntax::TIdent(name) -> parseLetAssign(fuel - 1, name, rest)
+            _ -> parseErr("expected identifier after let")
+        }
+    }
+
+fun parseLetAssign(
+    fuel: Nat,
+    name: Str,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected '='")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TAssign -> when(parseExpr(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(value) -> parseLetIn(
+                    fuel - 1,
+                    name,
+                    value.first,
+                    value.second
+                )
+            }
+            _ -> parseErr("expected '='")
+        }
+    }
+
+fun parseLetIn(
+    fuel: Nat,
+    name: Str,
+    value: syntax::Expr,
+    tokens: stdlib::List[syntax::Token]
+): ParseResult =
+    if (fuel == 0) parseErr("parser fuel exhausted")
+    else when(tokens) {
+        stdlib::Nil -> parseErr("expected 'in'")
+        is stdlib::Cons(token, rest) -> when(token) {
+            syntax::TIn -> when(parseExpr(fuel - 1, rest)) {
+                is stdlib::Err(error) -> stdlib::Err(error)
+                is stdlib::Ok(body) -> ok(
+                    syntax::LetExpr(name, value, body.first),
+                    body.second
+                )
+            }
+            _ -> parseErr("expected 'in'")
+        }
+    }

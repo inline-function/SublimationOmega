@@ -1,0 +1,86 @@
+// Driver: run a handful of programs through lexer -> parser -> evaluator.
+//
+// Source literals are JSON-encoded strings: the outer `\"` pairs are part of
+// the string passed to the lexer, not part of the mini-language source.
+
+fun runProgram(source: Str): Str =
+    when(parser::parseSource(source)) {
+        is stdlib::Ok(expr) -> stdlib::strConcat(
+            pretty::render(expr),
+            stdlib::strConcat(
+                "  =>  ",
+                pretty::renderResult(eval::eval(expr, eval::emptyEnv(), eval::evalFuel()))
+            )
+        )
+        is stdlib::Err(message) -> stdlib::strConcat("parse error: ", message)
+    }
+
+fun main(): IO[Null] = do {
+    print("== programs ==")
+    print(runProgram("\"1 + 2 * 3\""))
+    print(runProgram("\"(1 + 2) * 3\""))
+    print(runProgram("\"-5 + 2\""))
+    print(runProgram("\"let x = 7 in x * x + 1\""))
+    print(runProgram("\"let a = 2 in let b = 3 in a * b\""))
+    print(runProgram("\"if (1 < 2) then 10 else 20\""))
+    print(runProgram("\"let n = 6 in if (even(n)) then n * n else n\""))
+    print(runProgram("\"max(3, 9) + min(4, 2)\""))
+    print(runProgram("\"pow(2, 10) + abs(0 - 5)\""))
+    print(runProgram("\"false || 3 >= 3 && true\""))
+    print(runProgram("\"gcd(48, 18) + clamp(15, 0, 10) + between(5, 1, 10) + even(42) + odd(7) + mod(17, 5)\""))
+
+    print("== errors ==")
+    print(runProgram("\"1 / 0\""))
+    print(runProgram("\"x + 1\""))
+    print(runProgram("\"1 +\""))
+    print(runProgram("\"1 @ 2\""))
+    print(runProgram("\"mod(1, 0)\""))
+
+    print("== tokens ==")
+    print(lexer::describeTokens(lexer::lex("\"let x = 7 in x + 1\"")))
+
+    print("== generic stack ==")
+    var stack = data::stackFromList(
+        stdlib::Cons(3, stdlib::Cons(1, stdlib::Cons(4, stdlib::Nil)))
+    )
+    print(data::stackRender(stack))
+    print(toStr(data::stackSize(stack)))
+    print(toStr(data::stackSum(stack)))
+    print(toStr(stdlib::optionGetOr(data::stackPeek(stack), 0)))
+
+    print("== generic queue ==")
+    var empty: data::Queue[Nat] = data::queueEmpty()
+    var q1 = data::queuePush(empty, 1)
+    var q2 = data::queuePush(q1, 2)
+    var q3 = data::queuePush(q2, 3)
+    print(toStr(data::queueSize(q3)))
+    print(toStr(stdlib::optionGetOr(data::queuePeek(q3), 0)))
+    when(data::queuePop(q3)) {
+        is stdlib::SomeValue(popped) -> print(toStr(popped.first))
+        stdlib::NoValue -> print("empty")
+    }
+
+    print("== traits ==")
+    var drawn: data::Render = stack
+    print(drawn.render())
+    var drawnQueue: data::Render = q3
+    print(drawnQueue.render())
+
+    print("== nat lists ==")
+    var range = data::natRange(1, 5)
+    print(data::natRender(range))
+    print(toStr(data::natSum(range)))
+    print(toStr(data::natMax(range, 0)))
+    print(toStr(data::natCountEven(range)))
+    print(data::natRender(data::natTake(data::natRange(1, 10), 3)))
+    print(data::natRender(data::natDoubleAll(range)))
+    print(data::natRender(data::natEvenOnly(range)))
+
+    print("== laws ==")
+    print(toStr(laws::addNat(2, 3)))
+    print(toStr(laws::doubleNat(4)))
+    print(toStr(laws::sum3(1, 2, 3)))
+    print(toStr(laws::ringCheck(2, 5)))
+    print(toStr(laws::safeDiv(10, 2)))
+    print(toStr(laws::tokenCount(lexer::lex("\"1 + 2\""))))
+}

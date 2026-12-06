@@ -1,0 +1,19 @@
+// Small contract/proof showcase. Every property here is discharged by the
+// current prover: direct term equality, ring normalization, or linear
+// arithmetic at the call site.
+
+fun addNat(a: Nat, b: Nat): Nat<$ = a + b> = a + b
+
+fun doubleNat(a: Nat): Nat<$ = a + a> = a + a
+
+fun sum3(a: Nat, b: Nat, c: Nat): Nat<$ = a + b + c> = a + b + c
+
+fun ringCheck(a: Nat, b: Nat): Nat {
+    #ring[a + b = b + a]
+    a + b
+}
+
+fun safeDiv(a: Int, b: Int)<$2 != 0>: Int = a / b
+
+fun tokenCount(tokens: stdlib::List[syntax::Token]): Nat<$ = stdlib::listLength(tokens) - 1> =
+    stdlib::listLength(tokens) - 1

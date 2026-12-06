@@ -1,0 +1,145 @@
+// Tokens, expression AST and small naming helpers.
+//
+// The mini language is an expression language:
+//
+//   expr ::= number | true | false | ident
+//          | expr (+|-|*|/|==|!=|<|<=|>|>=|&&) expr
+//          | -expr | (expr)
+//          | if (expr) then expr else expr
+//          | let ident = expr in expr
+//          | ident ( expr, ... )
+//
+// Tokens are produced by the `lexer` module from a JSON-encoded source string.
+
+// ── Tokens ──────────────────────────────────────────────────────
+
+struct TNum(value: Nat)
+struct TIdent(name: Str)
+struct TPlus
+struct TMinus
+struct TStar
+struct TSlash
+struct TLParen
+struct TRParen
+struct TIf
+struct TThen
+struct TElse
+struct TLet
+struct TIn
+struct TAssign
+struct TComma
+struct TEq
+struct TNe
+struct TLt
+struct TLe
+struct TGt
+struct TGe
+struct TAnd
+struct TOr
+struct TTrue
+struct TFalse
+struct TEnd
+struct TBad(message: Str)
+
+type Token =
+    TNum | TIdent
+    | TPlus | TMinus | TStar | TSlash
+    | TLParen | TRParen
+    | TIf | TThen | TElse | TLet | TIn
+    | TAssign | TComma
+    | TEq | TNe | TLt | TLe | TGt | TGe
+    | TAnd | TOr
+    | TTrue | TFalse | TEnd | TBad
+
+// ── Expression AST ──────────────────────────────────────────────
+
+struct Lit(value: Int)
+struct BoolLit(value: Bool)
+struct VarExpr(name: Str)
+struct Add(lhs: Expr, rhs: Expr)
+struct Sub(lhs: Expr, rhs: Expr)
+struct Mul(lhs: Expr, rhs: Expr)
+struct Div(lhs: Expr, rhs: Expr)
+struct Neg(inner: Expr)
+struct EqExpr(lhs: Expr, rhs: Expr)
+struct NeExpr(lhs: Expr, rhs: Expr)
+struct LtExpr(lhs: Expr, rhs: Expr)
+struct LeExpr(lhs: Expr, rhs: Expr)
+struct GtExpr(lhs: Expr, rhs: Expr)
+struct GeExpr(lhs: Expr, rhs: Expr)
+struct AndExpr(lhs: Expr, rhs: Expr)
+struct OrExpr(lhs: Expr, rhs: Expr)
+struct IfExpr(cond: Expr, then_branch: Expr, else_branch: Expr)
+struct LetExpr(name: Str, value: Expr, body: Expr)
+struct AppExpr(name: Str, args: stdlib::List[Expr])
+
+type Expr =
+    Lit | BoolLit | VarExpr
+    | Add | Sub | Mul | Div | Neg
+    | EqExpr | NeExpr | LtExpr | LeExpr | GtExpr | GeExpr
+    | AndExpr | OrExpr
+    | IfExpr | LetExpr | AppExpr
+
+// ── Naming helpers ──────────────────────────────────────────────
+
+fun tokenName(token: Token): Str = when(token) {
+    is TNum(n) -> strConcat("number(", strConcat(toStr(n), ")"))
+    is TIdent(name) -> strConcat("ident(", strConcat(name, ")"))
+    TPlus -> "+"
+    TMinus -> "-"
+    TStar -> "*"
+    TSlash -> "/"
+    TLParen -> "("
+    TRParen -> ")"
+    TIf -> "if"
+    TThen -> "then"
+    TElse -> "else"
+    TLet -> "let"
+    TIn -> "in"
+    TAssign -> "="
+    TComma -> ","
+    TEq -> "=="
+    TNe -> "!="
+    TLt -> "<"
+    TLe -> "<="
+    TGt -> ">"
+    TGe -> ">="
+    TAnd -> "&&"
+    TOr -> "||"
+    TTrue -> "true"
+    TFalse -> "false"
+    TEnd -> "<end>"
+    is TBad(message) -> strConcat("bad(", strConcat(message, ")"))
+}
+
+fun exprTag(expr: Expr): Str = when(expr) {
+    is Lit(_) -> "lit"
+    is BoolLit(_) -> "bool"
+    is VarExpr(_) -> "var"
+    is Add(_, _) -> "add"
+    is Sub(_, _) -> "sub"
+    is Mul(_, _) -> "mul"
+    is Div(_, _) -> "div"
+    is Neg(_) -> "neg"
+    is EqExpr(_, _) -> "eq"
+    is NeExpr(_, _) -> "ne"
+    is LtExpr(_, _) -> "lt"
+    is LeExpr(_, _) -> "le"
+    is GtExpr(_, _) -> "gt"
+    is GeExpr(_, _) -> "ge"
+    is AndExpr(_, _) -> "and"
+    is OrExpr(_, _) -> "or"
+    is IfExpr(_, _, _) -> "if"
+    is LetExpr(_, _, _) -> "let"
+    is AppExpr(_, _) -> "app"
+}
+
+fun isEnd(token: Token): Bool = when(token) {
+    TEnd -> True
+    _ -> False
+}
+
+fun isOpenParen(token: Token): Bool = when(token) {
+    TLParen -> True
+    _ -> False
+}

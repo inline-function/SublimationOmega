@@ -1,0 +1,12 @@
+// Trait showcase: concrete stack/queue values are upcast to `Render` and carry
+// a witness for the `render` member.
+
+trait Render {
+    fun render(): Str
+}
+
+fun queueRender(queue: Queue[Nat]): Str = natRender(queueToList(queue))
+
+fun Stack[Nat].render(): Str = stackRender(self)
+
+fun Queue[Nat].render(): Str = queueRender(self)

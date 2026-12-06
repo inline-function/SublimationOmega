@@ -1,0 +1,178 @@
+// Precedence-aware deterministic pretty printer.
+//
+// `renderExpr` carries a minimum precedence and a decreasing fuel counter. The
+// counter keeps the mutually recursive printer helpers acceptable to the
+// termination checker even though their arguments are AST subterms.
+
+fun precOf(expr: syntax::Expr): Nat = when(expr) {
+    is syntax::OrExpr(_, _) -> 1
+    is syntax::AndExpr(_, _) -> 2
+    is syntax::EqExpr(_, _) -> 3
+    is syntax::NeExpr(_, _) -> 3
+    is syntax::LtExpr(_, _) -> 3
+    is syntax::LeExpr(_, _) -> 3
+    is syntax::GtExpr(_, _) -> 3
+    is syntax::GeExpr(_, _) -> 3
+    is syntax::Add(_, _) -> 4
+    is syntax::Sub(_, _) -> 4
+    is syntax::Mul(_, _) -> 5
+    is syntax::Div(_, _) -> 5
+    is syntax::Neg(_) -> 6
+    _ -> 7
+}
+
+fun render(expr: syntax::Expr): Str = renderExpr(expr, 0, 1000000)
+
+fun renderExpr(expr: syntax::Expr, min: Nat, fuel: Nat): Str =
+    if (fuel == 0) "<fuel>"
+    else if (precOf(expr) < min) stdlib::strConcat(
+        "(",
+        stdlib::strConcat(renderBare(expr, 0, fuel - 1), ")")
+    )
+    else renderBare(expr, min, fuel - 1)
+
+fun renderBare(expr: syntax::Expr, min: Nat, fuel: Nat): Str =
+    if (fuel == 0) "<fuel>"
+    else when(expr) {
+        is syntax::Lit(value) -> toStr(value)
+        is syntax::BoolLit(value) -> if (value) "true" else "false"
+        is syntax::VarExpr(name) -> name
+        is syntax::Add(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 4, fuel - 1),
+                stdlib::strConcat(" + ", renderExpr(rhs, 5, fuel - 1))
+            )
+        }
+        is syntax::Sub(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 4, fuel - 1),
+                stdlib::strConcat(" - ", renderExpr(rhs, 5, fuel - 1))
+            )
+        }
+        is syntax::Mul(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 5, fuel - 1),
+                stdlib::strConcat(" * ", renderExpr(rhs, 6, fuel - 1))
+            )
+        }
+        is syntax::Div(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 5, fuel - 1),
+                stdlib::strConcat(" / ", renderExpr(rhs, 6, fuel - 1))
+            )
+        }
+        is syntax::Neg(inner) -> stdlib::strConcat(
+            "-",
+            renderExpr(inner, 6, fuel - 1)
+        )
+        is syntax::EqExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" == ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::NeExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" != ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::LtExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" < ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::LeExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" <= ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::GtExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" > ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::GeExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 3, fuel - 1),
+                stdlib::strConcat(" >= ", renderExpr(rhs, 4, fuel - 1))
+            )
+        }
+        is syntax::AndExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 2, fuel - 1),
+                stdlib::strConcat(" && ", renderExpr(rhs, 3, fuel - 1))
+            )
+        }
+        is syntax::OrExpr(lhs, rhs) :> {
+            stdlib::strConcat(
+                renderExpr(lhs, 1, fuel - 1),
+                stdlib::strConcat(" || ", renderExpr(rhs, 2, fuel - 1))
+            )
+        }
+        is syntax::IfExpr(cond, then_branch, else_branch) :> {
+            stdlib::strConcat(
+                "if (",
+                stdlib::strConcat(
+                    renderExpr(cond, 0, fuel - 1),
+                    stdlib::strConcat(
+                        ") then ",
+                        stdlib::strConcat(
+                            renderExpr(then_branch, 0, fuel - 1),
+                            stdlib::strConcat(
+                                " else ",
+                                renderExpr(else_branch, 0, fuel - 1)
+                            )
+                        )
+                    )
+                )
+            )
+        }
+        is syntax::LetExpr(name, value, body) :> {
+            stdlib::strConcat(
+                "let ",
+                stdlib::strConcat(
+                    name,
+                    stdlib::strConcat(
+                        " = ",
+                        stdlib::strConcat(
+                            renderExpr(value, 0, fuel - 1),
+                            stdlib::strConcat(" in ", renderExpr(body, 0, fuel - 1))
+                        )
+                    )
+                )
+            )
+        }
+        is syntax::AppExpr(name, args) -> stdlib::strConcat(
+            name,
+            stdlib::strConcat(
+                "(",
+                stdlib::strConcat(renderArgs(args, 0, fuel - 1), ")")
+            )
+        )
+    }
+
+fun renderArgs(
+    args: stdlib::List[syntax::Expr],
+    min: Nat,
+    fuel: Nat
+): Str =
+    if (fuel == 0) "<fuel>"
+    else when(args) {
+        stdlib::Nil -> ""
+        is stdlib::Cons(head, tail) -> when(tail) {
+            stdlib::Nil -> renderExpr(head, 0, fuel - 1)
+            is stdlib::Cons(_, _) -> stdlib::strConcat(
+                renderExpr(head, 0, fuel - 1),
+                stdlib::strConcat(", ", renderArgs(tail, min, fuel - 1))
+            )
+        }
+    }
+
+fun renderResult(result: stdlib::Result[Int, Str]): Str = when(result) {
+    is stdlib::Ok(value) -> stdlib::strConcat("= ", toStr(value))
+    is stdlib::Err(message) -> stdlib::strConcat("error: ", message)
+}

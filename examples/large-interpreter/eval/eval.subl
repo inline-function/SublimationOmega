@@ -1,0 +1,367 @@
+// Evaluator: expressions are evaluated to Int. Booleans are represented as
+// 0/1 so the evaluator has a single result type and errors travel through
+// `Result[Int, Str]`.
+//
+// `fuel` gives the termination checker an explicit decreasing argument across
+// `eval` and `evalArgs`. Recursion otherwise descends through the AST.
+
+type Env = stdlib::Map[Str, Int]
+
+fun eqStr(left: Str, right: Str): Bool = left == right
+
+fun emptyEnv(): Env = stdlib::mapNew()
+
+fun bind(env: Env, name: Str, value: Int): Env =
+    stdlib::mapInsert(env, name, value, eqStr)
+
+fun lookup(env: Env, name: Str): stdlib::Option[Int] =
+    if (stdlib::mapHas(env, name, eqStr)) {
+        stdlib::SomeValue(stdlib::mapLookup(env, name, 0, eqStr))
+    } else {
+        stdlib::NoValue
+    }
+
+fun boolInt(value: Bool): Int = if (value) 1 else 0
+
+fun truth(value: Int): Bool = value != 0
+
+fun evalFuel(): Nat = 1000000
+
+// ── Evaluation ──────────────────────────────────────────────────
+
+fun eval(
+    expr: syntax::Expr,
+    env: Env,
+    fuel: Nat
+): stdlib::Result[Int, Str] =
+    if (fuel == 0) stdlib::Err("evaluation fuel exhausted")
+    else when(expr) {
+        is syntax::Lit(value) -> stdlib::Ok(value)
+        is syntax::BoolLit(value) -> stdlib::Ok(boolInt(value))
+        is syntax::VarExpr(name) -> when(lookup(env, name)) {
+            is stdlib::SomeValue(value) -> stdlib::Ok(value)
+            stdlib::NoValue -> stdlib::Err(
+                stdlib::strConcat("unknown variable: ", name)
+            )
+        }
+        is syntax::Add(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(left + right)
+                }
+            }
+        }
+        is syntax::Sub(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(left - right)
+                }
+            }
+        }
+        is syntax::Mul(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(left * right)
+                }
+            }
+        }
+        is syntax::Div(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> divResult(left, right)
+                }
+            }
+        }
+        is syntax::Neg(inner) :> {
+            when(eval(inner, env, fuel - 1)) {
+                is stdlib::Ok(value) -> stdlib::Ok(0 - value)
+                is stdlib::Err(message) -> stdlib::Err(message)
+            }
+        }
+        is syntax::EqExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "eq"))
+                }
+            }
+        }
+        is syntax::NeExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "ne"))
+                }
+            }
+        }
+        is syntax::LtExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "lt"))
+                }
+            }
+        }
+        is syntax::LeExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "le"))
+                }
+            }
+        }
+        is syntax::GtExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "gt"))
+                }
+            }
+        }
+        is syntax::GeExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> when(eval(rhs, env, fuel - 1)) {
+                    is stdlib::Err(message) -> stdlib::Err(message)
+                    is stdlib::Ok(right) -> stdlib::Ok(compareInts(left, right, "ge"))
+                }
+            }
+        }
+        is syntax::AndExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> if (truth(left)) eval(rhs, env, fuel - 1) else stdlib::Ok(0)
+            }
+        }
+        is syntax::OrExpr(lhs, rhs) :> {
+            when(eval(lhs, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(left) -> if (truth(left)) stdlib::Ok(1) else eval(rhs, env, fuel - 1)
+            }
+        }
+        is syntax::IfExpr(cond, then_branch, else_branch) :> {
+            when(eval(cond, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(value) -> if (truth(value)) eval(then_branch, env, fuel - 1) else eval(else_branch, env, fuel - 1)
+            }
+        }
+        is syntax::LetExpr(name, value, body) :> {
+            when(eval(value, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(bound) -> eval(body, bind(env, name, bound), fuel - 1)
+            }
+        }
+        is syntax::AppExpr(name, args) -> when(evalArgs(args, env, fuel - 1)) {
+            is stdlib::Ok(values) -> builtin(name, values)
+            is stdlib::Err(message) -> stdlib::Err(message)
+        }
+    }
+
+fun divResult(left: Int, right: Int): stdlib::Result[Int, Str] =
+    if (right == 0) stdlib::Err("division by zero")
+    else stdlib::Ok(left / right)
+
+// Comparisons are inlined above so `eval` stays the only expression
+// recursion; `compareInts` only maps the operator to 0/1.
+fun compareInts(left: Int, right: Int, op: Str): Int =
+    if (op == "eq") boolInt(left == right)
+    else if (op == "ne") boolInt(left != right)
+    else if (op == "lt") boolInt(left < right)
+    else if (op == "le") boolInt(left <= right)
+    else if (op == "gt") boolInt(left > right)
+    else boolInt(left >= right)
+
+fun evalArgs(
+    args: stdlib::List[syntax::Expr],
+    env: Env,
+    fuel: Nat
+): stdlib::Result[stdlib::List[Int], Str] =
+    if (fuel == 0) stdlib::Err("evaluation fuel exhausted")
+    else when(args) {
+        stdlib::Nil -> stdlib::Ok(stdlib::Nil)
+        is stdlib::Cons(head, tail) -> when(eval(head, env, fuel - 1)) {
+            is stdlib::Err(message) -> stdlib::Err(message)
+            is stdlib::Ok(value) -> when(evalArgs(tail, env, fuel - 1)) {
+                is stdlib::Err(message) -> stdlib::Err(message)
+                is stdlib::Ok(rest) -> stdlib::Ok(stdlib::Cons(value, rest))
+            }
+        }
+    }
+
+// ── Builtins ────────────────────────────────────────────────────
+
+fun builtin(
+    name: Str,
+    args: stdlib::List[Int]
+): stdlib::Result[Int, Str] =
+    if (name == "abs") builtinAbs(args)
+    else if (name == "min") builtinMin(args)
+    else if (name == "max") builtinMax(args)
+    else if (name == "pow") builtinPow(args)
+    else if (name == "sign") builtinSign(args)
+    else if (name == "mod") builtinMod(args)
+    else if (name == "gcd") builtinGcd(args)
+    else if (name == "clamp") builtinClamp(args)
+    else if (name == "between") builtinBetween(args)
+    else if (name == "even") builtinEven(args)
+    else if (name == "odd") builtinOdd(args)
+    else stdlib::Err(stdlib::strConcat("unknown function: ", name))
+
+fun oneArg(
+    name: Str,
+    args: stdlib::List[Int]
+): stdlib::Result[Int, Str] =
+    when(args) {
+        is stdlib::Cons(value, rest) -> when(rest) {
+            stdlib::Nil -> stdlib::Ok(value)
+            _ -> stdlib::Err(stdlib::strConcat(name, " expects one argument"))
+        }
+        stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects one argument"))
+    }
+
+fun twoArgs(
+    name: Str,
+    args: stdlib::List[Int]
+): stdlib::Result[stdlib::Pair[Int, Int], Str] =
+    when(args) {
+        is stdlib::Cons(first, rest) -> when(rest) {
+            is stdlib::Cons(second, tail) -> when(tail) {
+                stdlib::Nil -> stdlib::Ok(stdlib::Pair(first, second))
+                _ -> stdlib::Err(stdlib::strConcat(name, " expects two arguments"))
+            }
+            stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects two arguments"))
+        }
+        stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects two arguments"))
+    }
+
+fun threeArgs(
+    name: Str,
+    args: stdlib::List[Int]
+): stdlib::Result[stdlib::Pair[Int, stdlib::Pair[Int, Int]], Str] =
+    when(args) {
+        is stdlib::Cons(first, rest) -> when(rest) {
+            is stdlib::Cons(second, tail) -> when(tail) {
+                is stdlib::Cons(third, more) -> when(more) {
+                    stdlib::Nil -> stdlib::Ok(
+                        stdlib::Pair(first, stdlib::Pair(second, third))
+                    )
+                    _ -> stdlib::Err(stdlib::strConcat(name, " expects three arguments"))
+                }
+                stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects three arguments"))
+            }
+            stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects three arguments"))
+        }
+        stdlib::Nil -> stdlib::Err(stdlib::strConcat(name, " expects three arguments"))
+    }
+
+fun builtinAbs(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(oneArg("abs", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(value) -> stdlib::Ok(if (value < 0) 0 - value else value)
+    }
+
+fun builtinMin(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(twoArgs("min", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(pair) -> stdlib::Ok(if (pair.first < pair.second) pair.first else pair.second)
+    }
+
+fun builtinMax(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(twoArgs("max", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(pair) -> stdlib::Ok(if (pair.first > pair.second) pair.first else pair.second)
+    }
+
+fun builtinSign(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(oneArg("sign", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(value) -> if (value < 0) stdlib::Ok(0 - 1) else if (value > 0) stdlib::Ok(1) else stdlib::Ok(0)
+    }
+
+fun builtinPow(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(twoArgs("pow", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(pair) -> if (pair.second < 0) stdlib::Err("pow exponent must be non-negative") else stdlib::Ok(powInt(pair.first, pair.second))
+    }
+
+fun builtinMod(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(twoArgs("mod", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(pair) -> modResult(pair.first, pair.second)
+    }
+
+fun modResult(left: Int, right: Int): stdlib::Result[Int, Str] =
+    if (right == 0) stdlib::Err("mod by zero")
+    else stdlib::Ok(left - (left / right) * right)
+
+fun builtinGcd(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(twoArgs("gcd", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(pair) -> stdlib::Ok(
+            gcdNat(
+                stdlib::absInt(pair.first),
+                stdlib::absInt(pair.second),
+                10000
+            )
+        )
+    }
+
+fun gcdNat(left: Nat, right: Nat, fuel: Nat): Nat =
+    if (fuel == 0) left
+    else if (right == 0) left
+    else gcdNat(right, stdlib::modNat(left, right), fuel - 1)
+
+fun builtinClamp(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(threeArgs("clamp", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(triple) -> stdlib::Ok(
+            clampInt(triple.first, triple.second.first, triple.second.second)
+        )
+    }
+
+fun clampInt(value: Int, low: Int, high: Int): Int =
+    if (value < low) low else if (value > high) high else value
+
+fun builtinBetween(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(threeArgs("between", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(triple) -> stdlib::Ok(
+            boolInt(
+                triple.first >= triple.second.first
+                && triple.first <= triple.second.second
+            )
+        )
+    }
+
+fun builtinEven(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(oneArg("even", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(value) -> stdlib::Ok(
+            boolInt(value - (value / 2) * 2 == 0)
+        )
+    }
+
+fun builtinOdd(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
+    when(oneArg("odd", args)) {
+        is stdlib::Err(message) -> stdlib::Err(message)
+        is stdlib::Ok(value) -> stdlib::Ok(
+            boolInt(value - (value / 2) * 2 != 0)
+        )
+    }
+
+fun powInt(base: Int, exponent: Int): Int =
+    if (exponent <= 0) 1
+    else base * powInt(base, exponent - 1)

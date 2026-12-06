@@ -1,0 +1,62 @@
+// Generic immutable stack used by the driver and the type-aware examples.
+
+struct StackNil
+struct StackCons[T](head: T, tail: Stack[T])
+type Stack[T] = StackNil | StackCons[T]
+
+fun stackEmpty[T](): Stack[T] = StackNil
+
+fun stackPush[T](stack: Stack[T], value: T): Stack[T] =
+    StackCons(value, stack)
+
+fun stackPeek[T](stack: Stack[T]): stdlib::Option[T] = when(stack) {
+    StackNil -> stdlib::NoValue
+    is StackCons(head, _) -> stdlib::SomeValue(head)
+}
+
+fun stackPop[T](stack: Stack[T]): stdlib::Option[stdlib::Pair[T, Stack[T]]] =
+    when(stack) {
+        StackNil -> stdlib::NoValue
+        is StackCons(head, tail) -> stdlib::SomeValue(stdlib::Pair(head, tail))
+    }
+
+fun stackIsEmpty[T](stack: Stack[T]): Bool = when(stack) {
+    StackNil -> True
+    is StackCons(_, _) -> False
+}
+
+fun stackSize[T](stack: Stack[T]): Nat = when(stack) {
+    StackNil -> 0
+    is StackCons(_, tail) -> 1 + stackSize(tail)
+}
+
+fun stackSum(stack: Stack[Nat]): Nat = when(stack) {
+    StackNil -> 0
+    is StackCons(head, tail) -> head + stackSum(tail)
+}
+
+fun stackFromList[T](values: stdlib::List[T]): Stack[T] = when(values) {
+    stdlib::Nil -> StackNil
+    is stdlib::Cons(head, tail) -> StackCons(head, stackFromList(tail))
+}
+
+fun stackToList[T](stack: Stack[T]): stdlib::List[T] = when(stack) {
+    StackNil -> stdlib::Nil
+    is StackCons(head, tail) -> stdlib::Cons(head, stackToList(tail))
+}
+
+fun stackItems(stack: Stack[Nat]): Str = when(stack) {
+    StackNil -> ""
+    is StackCons(head, tail) -> when(tail) {
+        StackNil -> toStr(head)
+        is StackCons(_, _) -> stdlib::strConcat(
+            toStr(head),
+            stdlib::strConcat(" ", stackItems(tail))
+        )
+    }
+}
+
+fun stackRender(stack: Stack[Nat]): Str = stdlib::strConcat(
+    "[",
+    stdlib::strConcat(stackItems(stack), "]")
+)

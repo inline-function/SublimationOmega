@@ -1,0 +1,50 @@
+// Generic two-stack queue. Pushing appends to the back stack; popping
+// reverses the back stack when the front stack is empty.
+
+struct Queue[T](front: Stack[T], back: Stack[T])
+
+fun queueEmpty[T](): Queue[T] = Queue[T](StackNil, StackNil)
+
+fun queuePush[T](queue: Queue[T], value: T): Queue[T] =
+    Queue(queue.front, StackCons(value, queue.back))
+
+fun stackReverseFrom[T](stack: Stack[T], acc: Stack[T]): Stack[T] = when(stack) {
+    StackNil -> acc
+    is StackCons(head, tail) -> stackReverseFrom(tail, StackCons(head, acc))
+}
+
+fun stackReverse[T](stack: Stack[T]): Stack[T] =
+    stackReverseFrom(stack, StackNil)
+
+fun queueNormalize[T](queue: Queue[T]): Queue[T] =
+    if (stackIsEmpty(queue.front)) Queue(stackReverse(queue.back), StackNil)
+    else queue
+
+fun queueSize[T](queue: Queue[T]): Nat =
+    stackSize(queue.front) + stackSize(queue.back)
+
+fun queuePeek[T](queue: Queue[T]): stdlib::Option[T] =
+    if (stackIsEmpty(queue.front)) stackPeek(stackReverse(queue.back))
+    else stackPeek(queue.front)
+
+fun queuePop[T](queue: Queue[T]): stdlib::Option[stdlib::Pair[T, Queue[T]]] =
+    when(queueNormalize(queue)) {
+        is Queue(front, back) -> when(stackPop(front)) {
+            is stdlib::SomeValue(popped) -> stdlib::SomeValue(
+                stdlib::Pair(
+                    popped.first,
+                    Queue(popped.second, back)
+                )
+            )
+            stdlib::NoValue -> stdlib::NoValue
+        }
+    }
+
+fun queueToList[T](queue: Queue[T]): stdlib::List[T] =
+    stdlib::listAppend(
+        stackToList(queue.front),
+        stackToList(stackReverse(queue.back))
+    )
+
+fun queueIsEmpty[T](queue: Queue[T]): Bool =
+    stackIsEmpty(queue.front) && stackIsEmpty(queue.back)

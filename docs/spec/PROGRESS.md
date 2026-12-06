@@ -11,6 +11,7 @@
 - [ ] 各章正文：01 词法、02 声明、03 类型、04 函数、05 命题、06 IO、07 trait、08 stdlib、09 模块、11 杂项
 - [x] conformance 用例格式与首批 3 个用例（hello / multiple-functions / unknown-function）
 - [x] `examples/` dogfooding 程序与 `scripts/run-examples.ps1` 端到端 runner
+- [x] `examples/large-interpreter` 大型多模块示例（lexer/parser/eval/pretty、泛型容器、trait、契约）
 - [x] `docs/spec/PROVER.md`：证明器能力与边界实测记录
 - [ ] 未决项 G-01–G-12 清零或标记暂缓
 
@@ -270,6 +271,9 @@
 - [x] 函数体循环避免 `FunSig` 重复克隆
 - [x] 并行文件解析（按文件 lex/parse，顺序合并，保持确定性）
 - [x] `lower fn-loop` / `lower ext-loop` 阶段计时
+- [x] `$` 后件先替换返回项再做结构/ring/simp 快速判定
+- [x] 长 `do` / `<-` 链：后端迭代展平 `Then` / `Bind`，前后端使用 64 MiB 栈
+- [x] conformance 回归 `deep-do-block` / `deep-bind-chain`
 
 ## M6–M8
 

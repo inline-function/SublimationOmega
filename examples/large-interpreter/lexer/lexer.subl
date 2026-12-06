@@ -1,0 +1,209 @@
+// Character-level lexer.
+//
+// `subl-frontend` has no character primitive, so this module indexes a
+// JSON-encoded source string through the trusted `stdlib::jsonAt` helper:
+//
+//   lex("\"1 + 2 * 3\"")  -- the literal JSON string containing `1 + 2 * 3`
+//
+// `jsonAt` parses the JSON string and returns one character at a time, which is
+// enough for the ASCII mini language. Source strings are therefore written with
+// an outer pair of quotes in the example driver.
+
+fun sourceLength(source: Str): Nat =
+    if (stdlib::strLength(source) < 2) 0 else stdlib::strLength(source) - 2
+
+fun charAt(source: Str, index: Nat): Str = stdlib::jsonAt(source, index)
+
+fun charAtOr(source: Str, index: Nat): Str =
+    if (index >= sourceLength(source)) "" else charAt(source, index)
+
+// ── Character classes ───────────────────────────────────────────
+
+fun isDigit(ch: Str): Bool =
+    ch == "0" || ch == "1" || ch == "2" || ch == "3" || ch == "4"
+    || ch == "5" || ch == "6" || ch == "7" || ch == "8" || ch == "9"
+
+fun digitValue(ch: Str): Nat = when(ch) {
+    "0" -> 0
+    "1" -> 1
+    "2" -> 2
+    "3" -> 3
+    "4" -> 4
+    "5" -> 5
+    "6" -> 6
+    "7" -> 7
+    "8" -> 8
+    "9" -> 9
+    _ -> 0
+}
+
+fun isLower(ch: Str): Bool =
+    ch == "a" || ch == "b" || ch == "c" || ch == "d" || ch == "e"
+    || ch == "f" || ch == "g" || ch == "h" || ch == "i" || ch == "j"
+    || ch == "k" || ch == "l" || ch == "m" || ch == "n" || ch == "o"
+    || ch == "p" || ch == "q" || ch == "r" || ch == "s" || ch == "t"
+    || ch == "u" || ch == "v" || ch == "w" || ch == "x" || ch == "y"
+    || ch == "z"
+
+fun isUpper(ch: Str): Bool =
+    ch == "A" || ch == "B" || ch == "C" || ch == "D" || ch == "E"
+    || ch == "F" || ch == "G" || ch == "H" || ch == "I" || ch == "J"
+    || ch == "K" || ch == "L" || ch == "M" || ch == "N" || ch == "O"
+    || ch == "P" || ch == "Q" || ch == "R" || ch == "S" || ch == "T"
+    || ch == "U" || ch == "V" || ch == "W" || ch == "X" || ch == "Y"
+    || ch == "Z"
+
+fun isAlpha(ch: Str): Bool = isLower(ch) || isUpper(ch) || ch == "_"
+
+fun isAlphaNum(ch: Str): Bool = isAlpha(ch) || isDigit(ch)
+
+fun isSpace(ch: Str): Bool = ch == " " || ch == "\t" || ch == "\r" || ch == "\n"
+
+// ── Word scanners ───────────────────────────────────────────────
+//
+// Both scanners recurse on a decreasing fuel counter, so the termination
+// checker accepts them without needing to reason about string indices.
+
+fun scanNumber(
+    source: Str,
+    index: Nat,
+    fuel: Nat,
+    acc: Nat
+): stdlib::Pair[Nat, Nat] {
+    if (fuel == 0) {
+        stdlib::Pair(acc, index)
+    } else if (index >= sourceLength(source)) {
+        stdlib::Pair(acc, index)
+    } else {
+        var ch = charAt(source, index)
+        if (isDigit(ch)) {
+            scanNumber(source, index + 1, fuel - 1, acc * 10 + digitValue(ch))
+        } else {
+            stdlib::Pair(acc, index)
+        }
+    }
+}
+
+fun scanIdent(
+    source: Str,
+    index: Nat,
+    fuel: Nat,
+    acc: Str
+): stdlib::Pair[Str, Nat] {
+    if (fuel == 0) {
+        stdlib::Pair(acc, index)
+    } else if (index >= sourceLength(source)) {
+        stdlib::Pair(acc, index)
+    } else {
+        var ch = charAt(source, index)
+        if (isAlphaNum(ch)) {
+            scanIdent(source, index + 1, fuel - 1, stdlib::strConcat(acc, ch))
+        } else {
+            stdlib::Pair(acc, index)
+        }
+    }
+}
+
+// ── Keyword classification ──────────────────────────────────────
+
+fun classifyIdent(word: Str): syntax::Token =
+    if (word == "if") syntax::TIf
+    else if (word == "then") syntax::TThen
+    else if (word == "else") syntax::TElse
+    else if (word == "let") syntax::TLet
+    else if (word == "in") syntax::TIn
+    else if (word == "true") syntax::TTrue
+    else if (word == "false") syntax::TFalse
+    else syntax::TIdent(word)
+
+// ── Main scan loop ──────────────────────────────────────────────
+
+fun finish(acc: stdlib::List[syntax::Token]): stdlib::List[syntax::Token] =
+    stdlib::listReverse(stdlib::Cons(syntax::TEnd, acc))
+
+fun fail(
+    message: Str,
+    acc: stdlib::List[syntax::Token]
+): stdlib::List[syntax::Token] =
+    stdlib::listReverse(
+        stdlib::Cons(syntax::TEnd, stdlib::Cons(syntax::TBad(message), acc))
+    )
+
+fun lex(source: Str): stdlib::List[syntax::Token] =
+    lexLoop(source, 0, sourceLength(source), stdlib::Nil)
+
+fun lexLoop(
+    source: Str,
+    index: Nat,
+    fuel: Nat,
+    acc: stdlib::List[syntax::Token]
+): stdlib::List[syntax::Token] {
+    if (fuel == 0) {
+        finish(acc)
+    } else if (index >= sourceLength(source)) {
+        finish(acc)
+    } else {
+        var ch = charAt(source, index)
+        if (isSpace(ch)) {
+            lexLoop(source, index + 1, fuel - 1, acc)
+        } else if (isDigit(ch)) {
+            var scanned = scanNumber(source, index, fuel, 0)
+            lexLoop(
+                source,
+                scanned.second,
+                fuel - 1,
+                stdlib::Cons(syntax::TNum(scanned.first), acc)
+            )
+        } else if (isAlpha(ch)) {
+            var scanned = scanIdent(source, index, fuel, "")
+            lexLoop(
+                source,
+                scanned.second,
+                fuel - 1,
+                stdlib::Cons(classifyIdent(scanned.first), acc)
+            )
+        } else if (ch == "+") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TPlus, acc))
+        } else if (ch == "-") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TMinus, acc))
+        } else if (ch == "*") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TStar, acc))
+        } else if (ch == "/") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TSlash, acc))
+        } else if (ch == "(") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TLParen, acc))
+        } else if (ch == ")") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TRParen, acc))
+        } else if (ch == ",") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TComma, acc))
+        } else if (ch == "=" && charAtOr(source, index + 1) == "=") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TEq, acc))
+        } else if (ch == "=") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TAssign, acc))
+        } else if (ch == "!" && charAtOr(source, index + 1) == "=") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TNe, acc))
+        } else if (ch == "<" && charAtOr(source, index + 1) == "=") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TLe, acc))
+        } else if (ch == ">" && charAtOr(source, index + 1) == "=") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TGe, acc))
+        } else if (ch == "<") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TLt, acc))
+        } else if (ch == ">") {
+            lexLoop(source, index + 1, fuel - 1, stdlib::Cons(syntax::TGt, acc))
+        } else if (ch == "&" && charAtOr(source, index + 1) == "&") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TAnd, acc))
+        } else if (ch == "|" && charAtOr(source, index + 1) == "|") {
+            lexLoop(source, index + 2, fuel - 1, stdlib::Cons(syntax::TOr, acc))
+        } else {
+            fail(stdlib::strConcat("unexpected character: ", ch), acc)
+        }
+    }
+}
+
+// ── Debug helpers ───────────────────────────────────────────────
+
+fun tokenTexts(tokens: stdlib::List[syntax::Token]): stdlib::List[Str] =
+    stdlib::listMap(tokens, syntax::tokenName)
+
+fun describeTokens(tokens: stdlib::List[syntax::Token]): Str =
+    stdlib::strJoin(tokenTexts(tokens), " ")

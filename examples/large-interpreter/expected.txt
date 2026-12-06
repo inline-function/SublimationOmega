@@ -1,0 +1,47 @@
+== programs ==
+1 + 2 * 3  =>  = 7
+(1 + 2) * 3  =>  = 9
+-5 + 2  =>  = -3
+let x = 7 in x * x + 1  =>  = 50
+let a = 2 in let b = 3 in a * b  =>  = 6
+if (1 < 2) then 10 else 20  =>  = 10
+let n = 6 in if (even(n)) then n * n else n  =>  = 36
+max(3, 9) + min(4, 2)  =>  = 11
+pow(2, 10) + abs(0 - 5)  =>  = 1029
+false || 3 >= 3 && true  =>  = 1
+gcd(48, 18) + clamp(15, 0, 10) + between(5, 1, 10) + even(42) + odd(7) + mod(17, 5)  =>  = 21
+== errors ==
+1 / 0  =>  error: division by zero
+x + 1  =>  error: unknown variable: x
+parse error: unexpected token: <end>
+parse error: unexpected character: @
+mod(1, 0)  =>  error: mod by zero
+== tokens ==
+let ident(x) = number(7) in ident(x) + number(1) <end>
+== generic stack ==
+[3 1 4]
+3
+8
+3
+== generic queue ==
+3
+1
+1
+== traits ==
+[3 1 4]
+[1 2 3]
+== nat lists ==
+[1 2 3 4 5]
+15
+5
+2
+[1 2 3]
+[2 4 6 8 10]
+[2 4]
+== laws ==
+5
+8
+6
+7
+5
+3

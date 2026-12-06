@@ -1,0 +1,57 @@
+// Nat-list utilities used by the driver and by the parser examples.
+
+fun maxNat2(left: Nat, right: Nat): Nat = if (left > right) left else right
+
+fun isEvenNat(value: Nat): Bool = value - (value / 2) * 2 == 0
+
+fun natSum(values: stdlib::List[Nat]): Nat = when(values) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(head, tail) -> head + natSum(tail)
+}
+
+fun natMax(values: stdlib::List[Nat], fallback: Nat): Nat = when(values) {
+    stdlib::Nil -> fallback
+    is stdlib::Cons(head, tail) -> maxNat2(head, natMax(tail, head))
+}
+
+fun natCountEven(values: stdlib::List[Nat]): Nat = when(values) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(head, tail) -> (if (isEvenNat(head)) 1 else 0) + natCountEven(tail)
+}
+
+fun natTake(values: stdlib::List[Nat], count: Nat): stdlib::List[Nat] =
+    if (count == 0) stdlib::Nil
+    else when(values) {
+        stdlib::Nil -> stdlib::Nil
+        is stdlib::Cons(head, tail) -> stdlib::Cons(head, natTake(tail, count - 1))
+    }
+
+fun natRange(from: Nat, count: Nat): stdlib::List[Nat] =
+    if (count == 0) stdlib::Nil
+    else stdlib::Cons(from, natRange(from + 1, count - 1))
+
+fun natDoubleAll(values: stdlib::List[Nat]): stdlib::List[Nat] = when(values) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(head, tail) -> stdlib::Cons(head + head, natDoubleAll(tail))
+}
+
+fun natEvenOnly(values: stdlib::List[Nat]): stdlib::List[Nat] = when(values) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(head, tail) -> if (isEvenNat(head)) stdlib::Cons(head, natEvenOnly(tail)) else natEvenOnly(tail)
+}
+
+fun natRender(values: stdlib::List[Nat]): Str = stdlib::strConcat(
+    "[",
+    stdlib::strConcat(natItems(values), "]")
+)
+
+fun natItems(values: stdlib::List[Nat]): Str = when(values) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(head, tail) -> when(tail) {
+        stdlib::Nil -> toStr(head)
+        is stdlib::Cons(_, _) -> stdlib::strConcat(
+            toStr(head),
+            stdlib::strConcat(" ", natItems(tail))
+        )
+    }
+}
