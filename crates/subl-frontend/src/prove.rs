@@ -147,17 +147,6 @@ pub fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
     }
 }
 
-/// Legacy goal-directed engine retained as a theory/induction fallback while
-/// the resolution core is migrated.
-pub(crate) fn legacy_prove(
-    facts: &[Prop],
-    goal: &Prop,
-    self_term: Option<&Term>,
-    nat_ty: TypeId,
-) -> bool {
-    prove_depth(facts, goal, self_term, nat_ty, None, 0)
-}
-
 /// Type-aware public entry point. The resolution kernel runs first; the
 /// legacy engine remains available for specialized arithmetic/induction cases.
 pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {

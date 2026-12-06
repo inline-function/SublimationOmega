@@ -1,22 +1,21 @@
 # 自动证明器 v2：算法计划
 
 > 状态：v2 归结内核已落地在 `crates/subl-frontend/src/prove2.rs`。
-> `SUBL_PROVER=resolution` 已通过完整 conformance；默认路径不再在失败后回退到旧引擎。
+> `SUBL_PROVER=resolution`、默认路径和 `SUBL_THEORY_BACKEND=none` 均通过完整 conformance；
+> v2 不再调用旧证明器。
 >
-> v2 原生规则现已覆盖：
+> v2 原生规则覆盖：
 >
 > - 纯命题：NNF / Skolem / CNF / 归结 / 因子分解；
 > - 算术：Farkas、`#ring`、`#simp`；
 > - 类型：字面量类型、`TypeOf` 事实、子类型；
-> - 定义等式：函数定义展开、`match` / `if` / 比较求值；
+> - 定义等式：函数定义展开、`match` / `if` / 比较求值、符号条件分支；
 > - 量词：`∀` 新常量/归纳、`∃` 见证搜索；
 > - 结构规则：`∧` / `∨` / `→`；
-> - 归纳：Nat 归纳与 ADT 构造子归纳。
+> - 归纳：Nat 归纳、ADT 构造子归纳、不等式归纳假设实例化与项保护；
+> - companion：companion 桥接、函数值 lambda 实例化、`filter` 成员关系桥。
 >
-> 仍通过显式 theory backend 调用旧实现的剩余类别：高阶 companion/filter 后置条件
-> （`companion-function-value`）、带 `filter` 谓词的不等式归纳（`prover-container-induction`）。
-> 设置 `SUBL_THEORY_BACKEND=none` 可关闭旧实现并运行 v2-only 诊断；当前 conformance
-> 还有 2 个用例失败，均属于上述遗留类别。`SUBL_PROVER=legacy` 仍保留用于差分测试。
+> `SUBL_PROVER=legacy` 仅作为显式差分测试入口保留；v2 路径已无旧引擎调用。
 
 ## 1. 目标
 
@@ -295,13 +294,11 @@ prove_with_types(types, facts, goal, self_term, nat_ty) -> bool
 迁移期保留旧引擎供差分测试：
 
 ```text
-SUBL_PROVER=resolution        v2 入口；未迁移的 theory 目标使用显式兼容后端
-SUBL_PROVER=legacy            旧引擎
-SUBL_THEORY_BACKEND=none      v2-only 诊断；禁止任何旧引擎调用
+SUBL_PROVER=resolution        v2 入口（默认）
+SUBL_PROVER=legacy            仅用于显式差分测试的旧引擎
 ```
 
-`SUBL_THEORY_BACKEND=none` 是迁移验收开关：只有它通过完整 conformance 后，
-才能删除旧实现和 `SUBL_PROVER=legacy`。
+v2 路径不再回退或委托旧引擎。`SUBL_PROVER=legacy` 保留到差分测试不再需要为止。
 
 ## 10. 迁移阶段
 
@@ -314,18 +311,16 @@ SUBL_THEORY_BACKEND=none      v2-only 诊断；禁止任何旧引擎调用
 
 当前进度：
 
-- Phase 1–3 完成；
-- Phase 4 已迁入 Nat/ADT 归纳、`append`/`reverseOnto` 归纳、简单 companion、
-  `match`/`filter` 定义展开与分支情形分析；
-- 剩余：`filter` 谓词不等式归纳 1 例、高阶 companion/filter 后置条件 1 例；
-- Phase 5 的开关已就位（`SUBL_THEORY_BACKEND=none`），但在剩余 2 例清零前不删除旧实现。
+- Phase 1–4 完成：命题归结、算术、类型、定义展开、量词、Nat/ADT 归纳、
+  不等式归纳假设、companion/函数值/filter 成员桥接；
+- Phase 5：v2 已成为默认路径且无旧引擎调用；`SUBL_PROVER=legacy` 仅保留作差分测试；
 - 性能保护：定义展开按目标可达的函数头过滤规则，并限制归一化步数与项大小，
   避免递归函数失败用例的展开爆炸。
 
 ## 11. 验收标准
 
 - 所有 conformance、examples、workspace tests 通过；
-- `SUBL_THEORY_BACKEND=none` 下 conformance 通过（当前剩余 2 例，见第 10 节）；
+- `SUBL_PROVER=resolution` 与默认路径下 conformance 通过；v2 无旧引擎调用；
 - 不产生假阳性；
 - `E-CANNOT-PROVE` 定位正确；
 - 策略失败可解释；
