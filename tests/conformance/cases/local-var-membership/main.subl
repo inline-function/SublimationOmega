@@ -1,0 +1,16 @@
+fun check(xs: stdlib::List[Nat], e: Nat): Null {
+    axiom e ∈ xs
+    ∴ e ∈ xs
+}
+
+fun checkLocal(e: Nat): Null {
+    var xs: stdlib::List[Nat] = stdlib::Nil
+    axiom e ∈ xs
+    ∴ e ∈ xs
+}
+
+fun main(): IO[Null] = do {
+    check(stdlib::Nil, 0)
+    checkLocal(0)
+    print("ok")
+}

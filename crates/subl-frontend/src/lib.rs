@@ -3,6 +3,7 @@ pub mod lower;
 pub mod parser;
 pub mod project;
 pub mod prove;
+pub mod prove2;
 pub mod terminate;
 
 pub use project::compile_project;

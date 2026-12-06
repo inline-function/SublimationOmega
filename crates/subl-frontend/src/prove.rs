@@ -147,15 +147,42 @@ pub fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
     }
 }
 
-/// Small proof engine: propositional reasoning, linear arithmetic over
-/// integers (multiple variables), and quantifier/induction tactics. It
-/// intentionally returns `false` instead of guessing.
-pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
+/// Legacy goal-directed engine retained as a theory/induction fallback while
+/// the resolution core is migrated.
+pub(crate) fn legacy_prove(
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
     prove_depth(facts, goal, self_term, nat_ty, None, 0)
 }
 
-/// Like [`prove`], but uses the type table for subtype-aware `TypeOf` goals.
+/// Type-aware public entry point. The resolution kernel runs first; the
+/// legacy engine remains available for specialized arithmetic/induction cases.
+pub fn prove(facts: &[Prop], goal: &Prop, self_term: Option<&Term>, nat_ty: TypeId) -> bool {
+    crate::prove2::prove(facts, goal, self_term, nat_ty)
+}
+
+/// Type-aware public entry point.
 pub fn prove_with_types(
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+) -> bool {
+    if std::env::var("SUBL_PROVER").as_deref() == Ok("legacy") {
+        return legacy_prove_with_types(types, facts, goal, self_term, nat_ty);
+    }
+    if std::env::var("SUBL_PROVER").as_deref() == Ok("resolution") {
+        return crate::prove2::prove_resolution_only(types, facts, goal, self_term, nat_ty);
+    }
+    crate::prove2::prove_with_types(types, facts, goal, self_term, nat_ty)
+}
+
+/// Legacy type-aware entry point.
+pub(crate) fn legacy_prove_with_types(
     types: &TypeTable,
     facts: &[Prop],
     goal: &Prop,
@@ -3739,6 +3766,158 @@ pub fn subst_self(prop: &Prop, self_term: Option<&Term>) -> Prop {
             },
         },
         span: prop.span,
+    }
+}
+
+/// Substitutes the result marker `$` without touching `$` inside lambda
+/// bodies, where it denotes the lambda parameter rather than the function
+/// result.
+pub fn subst_result(prop: &Prop, result: &Term) -> Prop {
+    Prop {
+        kind: match &prop.kind {
+            PropKind::Atom(name) => PropKind::Atom(name.clone()),
+            PropKind::True => PropKind::True,
+            PropKind::False => PropKind::False,
+            PropKind::Rel { op, lhs, rhs } => PropKind::Rel {
+                op: *op,
+                lhs: subst_result_term(lhs, result),
+                rhs: subst_result_term(rhs, result),
+            },
+            PropKind::TypeOf { term, ty } => PropKind::TypeOf {
+                term: subst_result_term(term, result),
+                ty: *ty,
+            },
+            PropKind::And(lhs, rhs) => PropKind::And(
+                Box::new(subst_result(lhs, result)),
+                Box::new(subst_result(rhs, result)),
+            ),
+            PropKind::Or(lhs, rhs) => PropKind::Or(
+                Box::new(subst_result(lhs, result)),
+                Box::new(subst_result(rhs, result)),
+            ),
+            PropKind::Implies(lhs, rhs) => PropKind::Implies(
+                Box::new(subst_result(lhs, result)),
+                Box::new(subst_result(rhs, result)),
+            ),
+            PropKind::Iff(lhs, rhs) => PropKind::Iff(
+                Box::new(subst_result(lhs, result)),
+                Box::new(subst_result(rhs, result)),
+            ),
+            PropKind::Not(inner) => PropKind::Not(Box::new(subst_result(inner, result))),
+            PropKind::Forall { name, ty, body } => PropKind::Forall {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(subst_result(body, result)),
+            },
+            PropKind::Exists { name, ty, body } => PropKind::Exists {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(subst_result(body, result)),
+            },
+            PropKind::ForallProp { name, body } => PropKind::ForallProp {
+                name: name.clone(),
+                body: Box::new(subst_result(body, result)),
+            },
+            PropKind::ExistsProp { name, body } => PropKind::ExistsProp {
+                name: name.clone(),
+                body: Box::new(subst_result(body, result)),
+            },
+            PropKind::Companion {
+                name,
+                type_args,
+                args,
+            } => PropKind::Companion {
+                name: name.clone(),
+                type_args: type_args.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| subst_result_term(arg, result))
+                    .collect(),
+            },
+            PropKind::Custom { name, args } => PropKind::Custom {
+                name: name.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| subst_result_term(arg, result))
+                    .collect(),
+            },
+        },
+        span: prop.span,
+    }
+}
+
+fn subst_result_term(term: &Term, result: &Term) -> Term {
+    match term {
+        Term::SelfValue => result.clone(),
+        Term::Nat(value) => Term::Nat(*value),
+        Term::Rat(numerator, denominator) => Term::Rat(*numerator, *denominator),
+        Term::Str(value) => Term::Str(value.clone()),
+        Term::Bool(value) => Term::Bool(*value),
+        Term::Null => Term::Null,
+        Term::Var(name) => Term::Var(name.clone()),
+        Term::App { func, args } => Term::App {
+            func: Box::new(subst_result_term(func, result)),
+            args: args
+                .iter()
+                .map(|arg| subst_result_term(arg, result))
+                .collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(subst_result_term(receiver, result)),
+            name: name.clone(),
+        },
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right) => match term {
+            Term::Add(_, _) => Term::Add(
+                Box::new(subst_result_term(left, result)),
+                Box::new(subst_result_term(right, result)),
+            ),
+            Term::Sub(_, _) => Term::Sub(
+                Box::new(subst_result_term(left, result)),
+                Box::new(subst_result_term(right, result)),
+            ),
+            Term::Mul(_, _) => Term::Mul(
+                Box::new(subst_result_term(left, result)),
+                Box::new(subst_result_term(right, result)),
+            ),
+            _ => Term::Div(
+                Box::new(subst_result_term(left, result)),
+                Box::new(subst_result_term(right, result)),
+            ),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Term::If {
+            cond: Box::new(subst_result_term(cond, result)),
+            then_branch: Box::new(subst_result_term(then_branch, result)),
+            else_branch: Box::new(subst_result_term(else_branch, result)),
+        },
+        // `$` inside a lambda is the implicit lambda parameter, not the
+        // function result.
+        Term::Lambda { .. } => term.clone(),
+        Term::Cmp { op, lhs, rhs } => Term::Cmp {
+            op: *op,
+            lhs: Box::new(subst_result_term(lhs, result)),
+            rhs: Box::new(subst_result_term(rhs, result)),
+        },
+        Term::Match { scrutinee, arms } => Term::Match {
+            scrutinee: Box::new(subst_result_term(scrutinee, result)),
+            arms: arms
+                .iter()
+                .map(|arm| MatchArm {
+                    pattern: arm.pattern.clone(),
+                    guard: arm
+                        .guard
+                        .as_ref()
+                        .map(|guard| subst_result_term(guard, result)),
+                    body: subst_result_term(&arm.body, result),
+                })
+                .collect(),
+        },
     }
 }
 

@@ -4966,24 +4966,8 @@ impl<'a> Lowerer<'a> {
                 for (index, stmt) in stmts.iter().enumerate() {
                     match stmt {
                         StmtAst::Axiom { prop, span } => {
-                            let names = TermNames {
-                                module: &self.current_module,
-                                sigs: self.sigs,
-                                structs: self.structs,
-                                locals: Some(&self.locals),
-                            };
-                            if let Some(prop) = prop_of_ast(
-                                prop,
-                                *span,
-                                self.types,
-                                self.type_names,
-                                &self.current_module,
-                                &self.type_params_map,
-                                self.diags,
-                                Some(&names),
-                            ) {
-                                self.facts.push(prop);
-                            }
+                            let prop = self.prop_from_ast(prop, *span);
+                            self.facts.push(prop);
                         }
                         StmtAst::Witness {
                             bindings,
@@ -4996,10 +4980,15 @@ impl<'a> Lowerer<'a> {
                         }
                         StmtAst::Var(decl) => {
                             if let Some(term) = self.resolve_term(&decl.value) {
+                                let name = self
+                                    .local_names
+                                    .get(&decl.name)
+                                    .cloned()
+                                    .unwrap_or_else(|| decl.name.clone());
                                 self.facts.push(Prop {
                                     kind: PropKind::Rel {
                                         op: RelOp::Eq,
-                                        lhs: Term::Var(decl.name.clone()),
+                                        lhs: Term::Var(name),
                                         rhs: term,
                                     },
                                     span: decl.span,
@@ -7746,30 +7735,14 @@ impl<'a> Lowerer<'a> {
                     prop,
                     span: prop_span,
                 } => {
-                    let names = TermNames {
-                        module: &self.current_module,
-                        sigs: self.sigs,
-                        structs: self.structs,
-                        locals: Some(&self.locals),
-                    };
-                    if let Some(prop) = prop_of_ast(
-                        prop,
-                        *prop_span,
-                        self.types,
-                        self.type_names,
-                        &self.current_module,
-                        &self.type_params_map,
-                        self.diags,
-                        Some(&names),
-                    ) {
-                        let id = self.intern_prop(prop.clone());
-                        self.facts.push(prop);
-                        let null = self.types.prim(Prim::Null);
-                        let expr =
-                            self.hir
-                                .add_expr(ExprKind::Axiom { prop: id }, null, *prop_span);
-                        lowered.push(expr);
-                    }
+                    let prop = self.prop_from_ast(prop, *prop_span);
+                    let id = self.intern_prop(prop.clone());
+                    self.facts.push(prop);
+                    let null = self.types.prim(Prim::Null);
+                    let expr = self
+                        .hir
+                        .add_expr(ExprKind::Axiom { prop: id }, null, *prop_span);
+                    lowered.push(expr);
                 }
                 StmtAst::Prove {
                     form,
