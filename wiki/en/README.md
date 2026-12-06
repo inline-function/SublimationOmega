@@ -1,76 +1,69 @@
-# Sublimation Omega Language Wiki
+# Sublimation Omega Language Wiki (English)
 
-[中文](../zh/README.md) | English
+**English** | [中文](../zh/README.md)
 
-Sublimation Omega is a small, statically typed functional language built around
-three ideas:
+Sublimation Omega is a language where guarantees live in source and are checked by the compiler. Programs compile to JavaScript, and propositions, preconditions and postconditions can be checked at compile time.
 
-- **Pure functions**: no hidden effects; inputs determine outputs.
-- **Totality**: recursion must make some argument structurally smaller, and the
-  compiler checks it.
-- **Contracts in the source**: preconditions, postconditions, struct
-  constraints, and `@theorem`s are checked by a built-in prover.
-
-Effects live in `IO[T]`. `var` binds once, there is no assignment, and there are
-no `for` or `while` loops.
-
-## What you can do after this wiki
-
-- Install the toolchain, compile, and run your first program.
-- Read and write `struct`s, unions, generics, `trait`s, lambdas, and patterns.
-- Describe functions with pre/postconditions and know when the prover can
-  discharge them.
-- Organize multi-module projects, use the standard library, and work with
-  files, concurrency, and streams.
-- Know where to look when the compiler reports an error.
+> This page and the whole English wiki were written against the current compiler on **2026-12-07**. Old `docs/` may be stale; where they disagree, this wiki follows measured compiler behavior.
 
 ## Reading order
 
-1. [Getting started](01-getting-started.md) — toolchain, first program, project layout
-2. [Syntax](02-syntax.md) — literals, expressions, statements, patterns, precedence
-3. [Types](03-types.md) — `Nat`/`Int`/`Rat`, subtyping, unions, generics
-4. [Functions and traits](04-functions.md) — functions, lambdas, recursion, extensions, traits
-5. [Data and patterns](05-data-and-patterns.md) — `struct`s, unions, `when`, exhaustiveness
-6. [Contracts](06-contracts.md) — preconditions, postconditions, `$`, `$n`
-7. [Proofs](07-proofs.md) — propositions, strategies, induction, theorems
-8. [Modules and projects](08-modules.md) — directory modules, `.settings`, `.subs`
-9. [IO](09-io.md) — `IO[T]`, `do`, `<-`, files, concurrency, streams
-10. [Standard library](10-stdlib.md) — List, Option, Result, Set, Map, Math, String
-11. [Tooling](11-tooling.md) — CLI, tests, LSP, incremental analysis
-12. [Examples](12-examples.md) — what each example demonstrates
-13. [Errors and limits](13-errors-and-limits.md) — common errors, checklist, boundaries
+1. [Getting started](getting-started.md): install Rust / Node and run your first program.
+2. [Basics](language/basics.md): values, `var`, `do`, operators.
+3. [Functions](language/functions.md): bodies, generics, lambdas, trailing lambdas.
+4. [Types](language/types.md): primitives, structs, unions, generics.
+5. [Pattern matching](language/pattern-matching.md): `when`, `is`, guards, exhaustiveness.
+6. [Contracts](language/contracts.md) and [Proofs](language/proofs.md): pre/postconditions, `∵ ∴`, strategies.
+7. [Modules](language/modules.md) and [IO](language/effects.md): directory modules, `mount`, `do` / `<-`.
+8. [Standard library](guides/standard-library.md), [Common errors](guides/errors.md), [Current limitations](guides/limitations.md).
 
-## Two conventions
+## Pages
 
-- `stdlib::` means the standard library. Projects that use it must mount
-  `stdlib`; the next chapter shows how.
-- `print` and `toStr` are compiler builtins. They do not require the standard
-  library.
+| Page | Content |
+|---|---|
+| [Getting started](getting-started.md) | install, `check` / `emit` / `build`, run |
+| [Basics](language/basics.md) | comments, values, variables, strings, operators, `do` |
+| [Functions](language/functions.md) | declarations, generics, lambdas, receivers |
+| [Types](language/types.md) | `Nat` / `Int` / `Rat`, structs, unions, tuples |
+| [Pattern matching](language/pattern-matching.md) | `when`, `is`, guards, type arms, exhaustiveness |
+| [Traits and extensions](language/traits.md) | traits, witnesses, generic constraints, inheritance |
+| [Contracts](language/contracts.md) | pre/postconditions, `$` / `$n`, struct constraints |
+| [Proof statements](language/proofs.md) | `axiom`, `∵ ∴`, strategies, `@theorem` |
+| [Modules](language/modules.md) | directory modules, `.settings`, `.subs` |
+| [IO and do](language/effects.md) | `IO[T]`, `do`, `<-`, files / stdin |
+| [Standard library](guides/standard-library.md) | `List` / `Option` / `Result` / `Set` / `Map` / `Math` / `String` |
+| [Common errors](guides/errors.md) | measured error codes, messages and fixes |
+| [Current limitations](guides/limitations.md) | measured unsupported constructs and workarounds |
+| [Command-line tools](tools/cli.md) | `subl-frontend` / `subl-backend-js` |
+| [Examples](tools/examples.md) | `examples/` tour and how to run |
 
-## A complete program
+## Smallest program
 
 ```subl
-struct Item(name: Str, price: Nat)
-
-fun total(items: stdlib::List[Item]): Nat =
-    stdlib::listSum(stdlib::listMap(items, { item => item.price }))
-
-fun main(): IO[Null] = do {
-    var items = stdlib::Cons(
-        Item("apple", 3),
-        stdlib::Cons(Item("pear", 5), stdlib::Nil),
-    )
-    print(toStr(total(items)))
-    print(toStr(stdlib::listSum(1..5)))
-}
+fun main(): IO[Null] = print("hello")
 ```
 
-Output:
+```powershell
+cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
+cargo run -q -p subl-backend-js -- build hello.sir -o dist
+node dist/main.mjs
+```
+
+Expected output:
 
 ```text
-8
-15
+hello
 ```
 
-Do not worry if some symbols are still unfamiliar. Every chapter starts from a
-small example and explains the pieces.
+## Why this wiki is trustworthy
+
+- Every language feature has at least one example that was actually run.
+- Examples were verified with the frontend, the JS backend, and `node` — not inferred by reading source alone.
+- Features that failed or are uncertain are not presented as supported; they live in [Current limitations](guides/limitations.md).
+- Each page ends with its probe directory and verification command. Probes live under `target/wiki-verify/` (git-ignored).
+
+Reference entry points:
+
+- Repository [README](../../README.md)
+- [examples/](../../examples/)
+- [tests/conformance/](../../tests/conformance/)

@@ -1,67 +1,69 @@
-# Sublimation Omega 语言 Wiki
+# Sublimation Omega 语言 Wiki（中文）
 
-[English](../en/README.md) | 中文
+[English](../en/README.md) | **中文**
 
-Sublimation Omega 是一门很小的静态类型函数式语言。它把三件事放在语言本身：
+Sublimation Omega 是一门“把保证写进代码、由编译器检查”的语言。它既能编译成 JavaScript 真正运行，也能把前提、结论和约束写成命题，让编译器检查推理是否成立。
 
-- **纯函数**：函数没有隐藏副作用，输入决定输出。
-- **必须停机**：递归必须能让某个参数在结构上变小；编译器会检查。
-- **契约在源码里**：前置条件、后置条件、结构体约束和 `@theorem` 都由内置证明器检查。
+> 本页及整个中文 Wiki 依据 **2026-12-07** 的仓库当前编译器实测编写。旧 `docs/` 可能过时；如果两者冲突，以本 Wiki 记录的实测行为为准。
 
-副作用统一放在 `IO[T]` 里。`var` 只绑定一次，没有赋值，也没有 `for`/`while`。
+## 先读哪几页
 
-## 读完这套 Wiki 你能做什么
+1. [快速开始](getting-started.md)：装好 Rust / Node，跑通第一个程序。
+2. [基本语法](language/basics.md)：值、`var`、`do`、运算。
+3. [函数](language/functions.md)：函数体、泛型、lambda、尾随 lambda。
+4. [类型](language/types.md)：基础类型、结构体、联合、泛型。
+5. [模式匹配](language/pattern-matching.md)：`when`、`is`、守卫、穷尽性。
+6. [契约](language/contracts.md) 与 [证明](language/proofs.md)：前置/后置条件、`∵ ∴`、策略。
+7. [模块](language/modules.md) 与 [IO](language/effects.md)：目录模块、`mount`、`do` / `<-`。
+8. [标准库](guides/standard-library.md)、[常见错误](guides/errors.md)、[当前限制](guides/limitations.md)。
 
-- 安装工具链，编译并运行第一个程序。
-- 看懂并写出 `struct`、联合、泛型、`trait`、lambda 和模式匹配。
-- 用前置/后置条件描述函数，并知道证明器什么时候能自动证明。
-- 组织多模块项目，使用标准库，处理文件、并发和流。
-- 遇到报错时知道先看哪里。
+## 页面
 
-## 阅读顺序
+| 页面 | 内容 |
+|---|---|
+| [快速开始](getting-started.md) | 安装、`check` / `emit` / `build`、运行 |
+| [基本语法](language/basics.md) | 注释、值、变量、字符串、运算、`do` |
+| [函数](language/functions.md) | 函数声明、泛型、lambda、接收者函数 |
+| [类型](language/types.md) | `Nat` / `Int` / `Rat`、结构体、联合、元组 |
+| [模式匹配](language/pattern-matching.md) | `when`、`is`、守卫、类型分支、穷尽性 |
+| [trait 与扩展函数](language/traits.md) | trait、witness、泛型约束、trait 继承 |
+| [契约](language/contracts.md) | 前后条件、`$` / `$n`、结构体约束 |
+| [证明语句](language/proofs.md) | `axiom`、`∵ ∴`、策略、`@theorem` |
+| [模块](language/modules.md) | 目录模块、`.settings`、`.subs` |
+| [IO 与 do](language/effects.md) | `IO[T]`、`do`、`<-`、文件/标准输入 |
+| [标准库](guides/standard-library.md) | `List` / `Option` / `Result` / `Set` / `Map` / `Math` / `String` |
+| [常见错误与诊断](guides/errors.md) | 实测错误码、消息与修复方向 |
+| [当前限制](guides/limitations.md) | 实测不支持的写法与替代方案 |
+| [命令行工具](tools/cli.md) | `subl-frontend` / `subl-backend-js` |
+| [示例](tools/examples.md) | `examples/` 导览与运行方式 |
 
-1. [入门](01-getting-started.md) —— 工具链、第一个程序、项目目录
-2. [语法](02-syntax.md) —— 字面量、表达式、语句、模式、优先级
-3. [类型](03-types.md) —— `Nat`/`Int`/`Rat`、子类型、联合、泛型
-4. [函数与 trait](04-functions.md) —— 函数、lambda、递归、扩展、trait
-5. [数据与模式](05-data-and-patterns.md) —— `struct`、联合、`when`、穷尽性
-6. [契约](06-contracts.md) —— 前置条件、后置条件、`$`、`$n`
-7. [证明](07-proofs.md) —— 命题、策略、归纳、定理
-8. [模块与项目](08-modules.md) —— 目录模块、`.settings`、`.subs`
-9. [IO](09-io.md) —— `IO[T]`、`do`、`<-`、文件、并发、流
-10. [标准库](10-stdlib.md) —— List、Option、Result、Set、Map、Math、String
-11. [工具](11-tooling.md) —— CLI、测试、LSP、增量分析
-12. [示例导览](12-examples.md) —— 仓库里每个示例在演示什么
-13. [错误与限制](13-errors-and-limits.md) —— 常见报错、排查清单、边界
-
-## 两个约定
-
-- 代码里的 `stdlib::` 表示标准库。用到它时，项目目录需要挂载 `stdlib`，下一章会讲。
-- 代码里的 `print` 和 `toStr` 是编译器内建函数，不需要挂载标准库。
-
-## 一段完整代码
+## 一个最小程序
 
 ```subl
-struct Item(name: Str, price: Nat)
-
-fun total(items: stdlib::List[Item]): Nat =
-    stdlib::listSum(stdlib::listMap(items, { item => item.price }))
-
-fun main(): IO[Null] = do {
-    var items = stdlib::Cons(
-        Item("apple", 3),
-        stdlib::Cons(Item("pear", 5), stdlib::Nil),
-    )
-    print(toStr(total(items)))
-    print(toStr(stdlib::listSum(1..5)))
-}
+fun main(): IO[Null] = print("hello")
 ```
 
-输出：
+```powershell
+cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
+cargo run -q -p subl-backend-js -- build hello.sir -o dist
+node dist/main.mjs
+```
+
+预期输出：
 
 ```text
-8
-15
+hello
 ```
 
-如果现在还有看不懂的符号，不用担心。后面每一章都会从最小例子开始解释。
+## 这个 Wiki 怎么保证可信
+
+- 每个语言特性都至少有一个实际跑通的例子。
+- 示例不是只读源码推断出来的；用前端检查、后端生成、`node` 运行三步验证。
+- 失败或不确定的特性不写成“已支持”，而是放进[当前限制](guides/limitations.md)。
+- 每页末尾给出探针目录和验证命令。探针位于 `target/wiki-verify/`（git 已忽略）。
+
+参考入口：
+
+- 仓库 [README](../../README.md)
+- [examples/](../../examples/)
+- [tests/conformance/](../../tests/conformance/)
