@@ -70,22 +70,30 @@ The v3 prover keeps the same three engines but strengthens the search:
 - pure block bodies get definitional equality facts, including local `var`
   bindings;
 - forward chaining can demodulate with derived ground unit equalities;
+- resolution and backward chaining consume ground equality facts in the shared
+  preprocessing pass;
+- backward chaining consumes the scheduler's already-clausified rules;
 - forward chaining no longer replays the whole closure whenever a unit appears;
 - resolution and backward chaining use predicate/arity indexes;
-- resolution selects shorter clauses first and drops clauses subsumed by a unit;
+- resolution selects shorter clauses first and drops unit-subsumed and
+  ground-subsumed clauses;
 - budgets are raised while the default `Auto` path keeps a quick first pass;
 - `#forward` / `#backward` / `#resolution` are available as source strategies;
-- a bounded proof cache and `FailureInfo` are available to the scheduler.
+- a bounded proof cache and `FailureInfo` are available to the scheduler;
+- lowering records an obligation graph with IDs, dependencies and an
+  obligation-level cache.
 
 `crates/subl-frontend/tests/engine_chain.rs` checks a 40-link chain under
 forward chaining, backward chaining, resolution and Auto.
 `crates/subl-frontend/tests/equality_demodulation.rs` checks derived ground
 equality demodulation.
+`crates/subl-frontend/tests/obligation_cache.rs` checks obligation nodes,
+dependency edges and cache hits.
 
 ## Known boundaries
 
 These are not exercised as passing proofs because they are current limits:
 
 - arbitrary expression type facts (`x + 1 : Nat`);
-- full obligational graph / fine-grained incremental proof cache;
-- full `paramodulation` / `superposition` beyond ground unit demodulation.
+- LSP fine-grained invalidation is not wired to the obligation graph yet;
+- full `paramodulation` / `superposition` beyond ground equality demodulation.

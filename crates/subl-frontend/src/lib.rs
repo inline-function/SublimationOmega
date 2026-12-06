@@ -1,10 +1,13 @@
 pub mod lexer;
 pub mod lower;
+pub mod obligations;
 pub mod parser;
 pub mod project;
 pub mod prove;
 pub mod prove2;
 pub mod terminate;
+
+pub use obligations::{obligation_stats, reset_obligation_stats};
 
 pub use project::compile_project;
 

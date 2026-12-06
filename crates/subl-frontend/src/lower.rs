@@ -213,6 +213,7 @@ fn term_mentions_self(term: &Term) -> bool {
     }
 }
 
+use crate::obligations::{ObligationGraph, ObligationId, ObligationKind};
 use crate::parser::{
     ArmAst, Ast, BindPatternAst, ExprAst, ExprKindAst, FunAst, IsTargetAst, ParamAst, PatternAst,
     PropAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
@@ -358,6 +359,7 @@ fn lower_inner(
     mut diags: Vec<Diagnostic>,
 ) -> IrFile {
     crate::prove2::clear_proof_cache();
+    crate::obligations::reset_obligation_stats();
     let timing = std::env::var_os("SUBL_TIMING").is_some();
     let lower_start = std::time::Instant::now();
     let mut types = TypeTable::new();
@@ -1494,6 +1496,8 @@ fn lower_inner(
             assertion_facts: Vec::new(),
             last_assertions: Vec::new(),
             proven_theorems: BTreeSet::new(),
+            obligations: ObligationGraph::default(),
+            fact_obligations: BTreeMap::new(),
             global_facts: &global_facts,
             theorems: &theorem_forms,
             current_module: String::new(),
@@ -1845,6 +1849,8 @@ struct Lowerer<'a> {
     /// Theorems whose whole body and postcondition were checked without an
     /// error. Only these may be cited by later `∵` steps.
     proven_theorems: BTreeSet<String>,
+    obligations: ObligationGraph,
+    fact_obligations: BTreeMap<String, ObligationId>,
     global_facts: &'a [Prop],
     theorems: &'a [TheoremInfo],
     current_module: String,
@@ -1855,6 +1861,81 @@ impl<'a> Lowerer<'a> {
     /// Carry `∴` / `∵` conclusions from the function body into the postcondition
     /// check. The body block truncates ordinary local facts when it ends; these
     /// conclusions are explicit proofs and must remain visible.
+    fn fact_key(prop: &Prop) -> String {
+        format!("{:?}", prop.kind)
+    }
+
+    fn obligation_key(&self, kind: ObligationKind, goal: &Prop) -> String {
+        format!("{kind:?}|{:?}|{:?}", goal.kind, self.facts)
+    }
+
+    fn obligation_dependencies(&self) -> BTreeSet<ObligationId> {
+        self.facts
+            .iter()
+            .filter_map(|fact| self.fact_obligations.get(&Self::fact_key(fact)).copied())
+            .collect()
+    }
+
+    fn record_obligation(
+        &mut self,
+        kind: ObligationKind,
+        span: subl_ir::Span,
+        goal: &Prop,
+        result: bool,
+    ) -> ObligationId {
+        let key = self.obligation_key(kind, goal);
+        let dependencies = self.obligation_dependencies();
+        self.obligations.record(
+            kind,
+            format!("{:?}", goal.kind),
+            Some(span),
+            dependencies,
+            result,
+            key,
+            None,
+        )
+    }
+
+    fn check_obligation(&mut self, kind: ObligationKind, span: subl_ir::Span, goal: &Prop) -> bool {
+        let key = self.obligation_key(kind, goal);
+        if let Some((result, source)) = self.obligations.lookup(&key) {
+            let dependencies = self.obligation_dependencies();
+            self.obligations.record(
+                kind,
+                format!("{:?}", goal.kind),
+                Some(span),
+                dependencies,
+                result,
+                key,
+                Some(source),
+            );
+            return result;
+        }
+        let result = verify_goal(
+            self.types,
+            self.certificates,
+            &self.facts,
+            goal,
+            None,
+            self.nat_ty,
+        );
+        let dependencies = self.obligation_dependencies();
+        self.obligations.record(
+            kind,
+            format!("{:?}", goal.kind),
+            Some(span),
+            dependencies,
+            result,
+            key,
+            None,
+        );
+        result
+    }
+
+    fn register_obligation_fact(&mut self, prop: &Prop, id: ObligationId) {
+        self.fact_obligations.insert(Self::fact_key(prop), id);
+    }
+
     fn extend_body_assertions(&mut self) {
         for fact in &self.last_assertions {
             if !self
@@ -5165,14 +5246,7 @@ impl<'a> Lowerer<'a> {
                 }
                 if !checked_term {
                     for goal in goals {
-                        if !verify_goal(
-                            self.types,
-                            self.certificates,
-                            &self.facts,
-                            goal,
-                            None,
-                            self.nat_ty,
-                        ) {
+                        if !self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
                             self.diags.push(
                                 Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                     .with_span(goal.span),
@@ -8014,9 +8088,22 @@ impl<'a> Lowerer<'a> {
                         .map(|prop| self.intern_prop(prop.clone()))
                         .collect();
                     let conclusion_id = self.intern_prop(conclusion_prop.clone());
+                    let obligation_id = self.record_obligation(
+                        ObligationKind::Prove,
+                        *prove_span,
+                        &conclusion_prop,
+                        proven,
+                    );
                     if proven {
                         self.assertion_facts.push(conclusion_prop.clone());
-                        self.facts.push(conclusion_prop);
+                        if !self
+                            .facts
+                            .iter()
+                            .any(|fact| prop_eq_ignore_span(fact, &conclusion_prop))
+                        {
+                            self.facts.push(conclusion_prop.clone());
+                        }
+                        self.register_obligation_fact(&conclusion_prop, obligation_id);
                     }
                     lowered.push(self.hir.add_expr(
                         ExprKind::Prove {
@@ -8034,13 +8121,10 @@ impl<'a> Lowerer<'a> {
                     span: assert_span,
                 } => {
                     let conclusion_prop = self.prop_from_ast(conclusion, *assert_span);
-                    let proven = verify_goal(
-                        self.types,
-                        self.certificates,
-                        &self.facts,
+                    let proven = self.check_obligation(
+                        ObligationKind::Assert,
+                        *assert_span,
                         &conclusion_prop,
-                        None,
-                        self.nat_ty,
                     );
                     if !proven {
                         self.diags.push(
@@ -8051,7 +8135,16 @@ impl<'a> Lowerer<'a> {
                     let conclusion_id = self.intern_prop(conclusion_prop.clone());
                     if proven {
                         self.assertion_facts.push(conclusion_prop.clone());
-                        self.facts.push(conclusion_prop);
+                        if !self
+                            .facts
+                            .iter()
+                            .any(|fact| prop_eq_ignore_span(fact, &conclusion_prop))
+                        {
+                            self.facts.push(conclusion_prop.clone());
+                        }
+                        if let Some(id) = self.obligations.nodes().last().map(|node| node.id) {
+                            self.register_obligation_fact(&conclusion_prop, id);
+                        }
                     }
                     lowered.push(self.hir.add_expr(
                         ExprKind::Assert {

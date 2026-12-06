@@ -2187,6 +2187,75 @@ fn literal_type(types: &TypeTable, term: &Term) -> Option<TypeId> {
 /// instantiate `x := 0`. The backward engine can discharge `TypeOf` through
 /// `type_prove`, but the other two engines cannot; synthesizing these units
 /// keeps the three engines on the same task.
+fn ground_equality_term(term: &Term) -> bool {
+    match term {
+        Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::Null => true,
+        Term::Var(_) | Term::SelfValue => false,
+        Term::App { func, args } => {
+            matches!(func.as_ref(), Term::Var(name) if !name.starts_with("__u"))
+                && args.iter().all(ground_equality_term)
+        }
+        Term::Field { receiver, .. } => ground_equality_term(receiver),
+        _ => false,
+    }
+}
+
+fn collect_ground_equalities(facts: &[Prop]) -> Vec<(Term, Term)> {
+    let mut equalities = Vec::new();
+    for fact in facts {
+        let PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs,
+        } = &fact.kind
+        else {
+            continue;
+        };
+        if lhs != rhs && ground_equality_term(lhs) && ground_equality_term(rhs) {
+            if equalities.len() >= 16 {
+                break;
+            }
+            equalities.push((lhs.clone(), rhs.clone()));
+        }
+    }
+    equalities
+}
+
+fn apply_ground_equalities(
+    facts: &[Prop],
+    goal: &Prop,
+    equalities: &[(Term, Term)],
+) -> (Vec<Prop>, Prop) {
+    if equalities.is_empty() {
+        return (facts.to_vec(), goal.clone());
+    }
+    let mut rewritten = facts.to_vec();
+    for (from, to) in equalities {
+        for fact in facts {
+            if let Some(next) = engines::replace_prop_simple(fact, from, to) {
+                rewritten.push(next);
+            }
+        }
+    }
+    let mut goal = goal.clone();
+    for (from, to) in equalities {
+        if let Some(next) = engines::replace_prop_simple(&goal, from, to) {
+            goal = next;
+        }
+    }
+    for (from, to) in equalities {
+        rewritten.push(Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: from.clone(),
+                rhs: to.clone(),
+            },
+            span: goal.span,
+        });
+    }
+    (rewritten, goal)
+}
+
 fn has_quantified_type_premise(prop: &Prop) -> bool {
     match &prop.kind {
         PropKind::Forall { body, .. } => contains_typeof(body),
@@ -2983,6 +3052,13 @@ fn prove_resolution_depth(
     // Forward and backward chaining use the full rewritten fact set: relevance
     // filtering is a resolution-search optimisation and can drop the companion
     // bridge that a Horn engine needs. Resolution keeps the filtered set.
+    let mut goal = goal;
+    let equalities = collect_ground_equalities(&facts);
+    if !equalities.is_empty() {
+        let (new_facts, new_goal) = apply_ground_equalities(&facts, &goal, &equalities);
+        facts = new_facts;
+        goal = new_goal;
+    }
     let all_facts = facts.clone();
     let facts = select_relevant_facts(&facts, &goal);
 
@@ -2993,7 +3069,10 @@ fn prove_resolution_depth(
 
     let mut fresh = 0u32;
     let needs_fact_clauses = matches!(strategy, Strategy::Resolution | Strategy::Auto);
-    let needs_all_fact_clauses = matches!(strategy, Strategy::Forward | Strategy::Auto);
+    let needs_all_fact_clauses = matches!(
+        strategy,
+        Strategy::Forward | Strategy::Backward | Strategy::Auto
+    );
     let needs_goal_clauses = !matches!(strategy, Strategy::Backward);
 
     let mut fact_clauses: Vec<Clause> = Vec::new();
@@ -3047,9 +3126,10 @@ fn prove_resolution_depth(
             .proved
         }
         Strategy::Backward => {
-            engines::backward_engine(
+            engines::backward_engine_with_clauses(
                 theory_types,
                 &all_facts,
+                &all_fact_clauses,
                 &goal,
                 self_term,
                 nat_ty,
@@ -3083,9 +3163,10 @@ fn prove_resolution_depth(
                 }
                 return true;
             }
-            let backward = engines::backward_engine(
+            let backward = engines::backward_engine_with_clauses(
                 theory_types,
                 &all_facts,
+                &all_fact_clauses,
                 &goal,
                 self_term,
                 nat_ty,
@@ -3678,5 +3759,29 @@ mod tests {
             strategy: Strategy::Resolution,
         };
         assert!(prove_task(task, None, None, TypeId(0)));
+    }
+
+    #[test]
+    fn backward_engine_accepts_preclausified_rules() {
+        let p = atom("p");
+        let q = atom("q");
+        let r = atom("r");
+        let facts = vec![p.clone(), implies(p, q.clone()), implies(q, r.clone())];
+        let mut fresh = 0u32;
+        let mut clauses = Vec::new();
+        for fact in &facts {
+            clauses.extend(clausify_fact(fact, &mut fresh));
+        }
+        let report = engines::backward_engine_with_clauses(
+            &TypeTable::default(),
+            &facts,
+            &clauses,
+            &r,
+            None,
+            TypeId(0),
+            engines::Limits::backward(),
+            &mut fresh,
+        );
+        assert!(report.proved);
     }
 }

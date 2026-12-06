@@ -28,18 +28,24 @@ v3 保持三个引擎和既有证明能力，同时加强了搜索：
   `axiom 0 : Nat` 就能实例化 `∀ x. (x : Nat) → ...`；
 - 纯表达式块体也生成定义等式，包括局部 `var` 绑定；
 - 前向链可以用派生出的 ground unit 等式做 demodulation；
+- 归结/后向链在任务预处理阶段消费 ground equality facts，并做 clause demodulation；
 - 前向链不再在每次出现新 unit 时全量重放闭包；
-- 归结和后向链使用谓词/arity 索引；归结优先选择短子句并做 unit subsumption；
+- 后向链直接消费调度器已 clausify 的规则，不再重复 clausify；
+- 归结和后向链使用谓词/arity 索引；归结优先选择短子句，并做 unit subsumption
+  与 ground clause subsumption；
 - 提高显式引擎预算，`Auto` 仍保留快速首轮；
 - 源码支持 `#forward` / `#backward` / `#resolution`；
-- 提供有界 proof cache、`ProofTask` 和 `FailureInfo`；
+- 提供 `ProofTask`、`FailureInfo`、有界 proof cache，以及 lowering 内的
+  obligation graph / obligation-level cache；
 - 回归测试覆盖 40 步命题链在 forward / backward / resolution / Auto 下通过，
   以及派生 ground 等式的 demodulation。
 
 ## 语言 → 证明器桥
 
-当前 lowering 直接产生 `Vec<Prop>` 事实并调用 `verify_goal`，没有独立的
-`ProofTask` / `Obligation` 图。已验证的行为：
+lowering 仍以 `Vec<Prop>` 作为事实流，但已引入 `ProofTask` 和
+`ObligationGraph`：每个 `∴` / `∵` / 后件都有 obligation 节点、span、
+依赖边和结果；重复 obligation 走 obligation-level cache。
+已验证的行为：
 
 | 桥接点 | 状态 | 证据 |
 |---|---|---|
@@ -55,12 +61,10 @@ v3 保持三个引擎和既有证明能力，同时加强了搜索：
 
 已知边界：
 
-- 没有 `ProofTask` / `Fact` / `Obligation` / `ObligationGraph` / proof cache；
-- 源码 `#strategy` 只支持 `simp` / `ring` / `linarith` / `auto` / `peano`，
-  三个引擎通过 `SUBL_PROVER` 选择，不能写成 `#forward` / `#backward` / `#resolution`；
+- obligation graph / cache 已存在，但还没有接到 LSP 的细粒度失效；当前提供
+  `invalidate_span` 作为接入点；
 - 任意表达式的类型事实 `e : T` 不会普遍生成，只生成绑定和参数的类型事实；
-- 块体函数不生成定义等式，`fun inc(n){ n + 1 }` 不能直接证明 `inc(2) = 3`；
-- 非扩展函数里写 `self` 会得到 `E-CANNOT-PROVE`，而不是专门的作用域诊断。
+- 完整 paramodulation / superposition 仍未做，只有 ground equality demodulation。
 
 ## 可以自动证明
 

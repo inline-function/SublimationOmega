@@ -156,6 +156,35 @@ fn is_subsumed_by_unit(candidate: &Clause, active: &[Clause], queue: &[Clause]) 
         })
 }
 
+fn clause_is_ground(clause: &Clause) -> bool {
+    let mut vars = BTreeSet::new();
+    for literal in &clause.literals {
+        super::collect_prop_vars(&literal.atom, &mut vars);
+    }
+    vars.is_empty()
+}
+
+fn clause_subsumes(general: &Clause, specific: &Clause) -> bool {
+    general.literals.len() <= specific.literals.len()
+        && general.literals.iter().all(|general_literal| {
+            specific.literals.iter().any(|specific_literal| {
+                general_literal.positive == specific_literal.positive
+                    && prop_eq_ignore_span(&general_literal.atom, &specific_literal.atom)
+            })
+        })
+}
+
+fn is_subsumed_by_ground_clause(candidate: &Clause, active: &[Clause], queue: &[Clause]) -> bool {
+    if candidate.literals.len() > 4 || !clause_is_ground(candidate) {
+        return false;
+    }
+    active.iter().chain(queue.iter()).any(|existing| {
+        existing.key() != candidate.key()
+            && clause_is_ground(existing)
+            && clause_subsumes(existing, candidate)
+    })
+}
+
 fn term_has_uvar(term: &Term) -> bool {
     match term {
         Term::Var(name) => name.starts_with("__u"),
@@ -283,7 +312,7 @@ fn replace_term_simple(term: &Term, from: &Term, to: &Term) -> Option<Term> {
     }
 }
 
-fn replace_prop_simple(prop: &Prop, from: &Term, to: &Term) -> Option<Prop> {
+pub(crate) fn replace_prop_simple(prop: &Prop, from: &Term, to: &Term) -> Option<Prop> {
     let kind = match &prop.kind {
         PropKind::Atom(_) | PropKind::True | PropKind::False => return None,
         PropKind::Rel { op, lhs, rhs } => {
@@ -423,6 +452,35 @@ fn collect_simple_demodulators(closure: &[Clause]) -> Vec<(Term, Term)> {
     demodulators
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use subl_ir::{FileId, Span};
+
+    fn atom(name: &str) -> Prop {
+        Prop {
+            kind: PropKind::Atom(name.to_string()),
+            span: Span::new(FileId(0), 0, 0),
+        }
+    }
+
+    #[test]
+    fn ground_clause_subsumption_detects_subsets() {
+        let p = atom("p");
+        let q = atom("q");
+        let general =
+            Clause::new(vec![Literal::new(true, p.clone())], ClauseSource::Fact).expect("clause");
+        let specific = Clause::new(
+            vec![Literal::new(true, p), Literal::new(true, q)],
+            ClauseSource::Fact,
+        )
+        .expect("clause");
+        assert!(clause_subsumes(&general, &specific));
+        assert!(!clause_subsumes(&specific, &general));
+        assert!(is_subsumed_by_ground_clause(&specific, &[general], &[]));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Resolution engine
 // ---------------------------------------------------------------------------
@@ -496,7 +554,9 @@ pub fn resolution_engine(
                     report.proved = true;
                     return report;
                 }
-                if !seen.contains(&derived.key()) && !is_subsumed_by_unit(&derived, &active, &queue)
+                if !seen.contains(&derived.key())
+                    && !is_subsumed_by_unit(&derived, &active, &queue)
+                    && !is_subsumed_by_ground_clause(&derived, &active, &queue)
                 {
                     queue.push(derived);
                 }
@@ -508,7 +568,10 @@ pub fn resolution_engine(
                 report.proved = true;
                 return report;
             }
-            if !seen.contains(&derived.key()) && !is_subsumed_by_unit(&derived, &active, &queue) {
+            if !seen.contains(&derived.key())
+                && !is_subsumed_by_unit(&derived, &active, &queue)
+                && !is_subsumed_by_ground_clause(&derived, &active, &queue)
+            {
                 queue.push(derived);
             }
         }
@@ -811,16 +874,54 @@ fn hyperresolve(nucleus: &Clause, units: &[Clause], fresh: &mut u32) -> Option<C
 /// clauses are ignored (weakening only), so the engine is sound but not
 /// complete outside the Horn fragment. That is why the default scheduler still
 /// runs the resolution engine afterwards.
+#[cfg(test)]
 pub fn backward_engine(
     types: &TypeTable,
     facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    limits: Limits,
+    fresh: &mut u32,
+) -> EngineReport {
+    backward_engine_impl(types, facts, None, goal, self_term, nat_ty, limits, fresh)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn backward_engine_with_clauses(
+    types: &TypeTable,
+    facts: &[Prop],
+    clauses: &[Clause],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    limits: Limits,
+    fresh: &mut u32,
+) -> EngineReport {
+    backward_engine_impl(
+        types,
+        facts,
+        Some(clauses),
+        goal,
+        self_term,
+        nat_ty,
+        limits,
+        fresh,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn backward_engine_impl(
+    types: &TypeTable,
+    facts: &[Prop],
+    precomputed: Option<&[Clause]>,
     goal: &Prop,
     self_term: Option<&Term>,
     _nat_ty: TypeId,
     limits: Limits,
     fresh: &mut u32,
 ) -> EngineReport {
-    let mut state = BackwardState::new(types, facts, self_term, limits, *fresh);
+    let mut state = BackwardState::new(types, facts, self_term, limits, *fresh, precomputed);
     let mut subst = BTreeMap::new();
     let proved = state.prove(goal, &mut subst, 0);
     *fresh = state.fresh;
@@ -1033,6 +1134,7 @@ impl<'a> BackwardState<'a> {
         self_term: Option<&'a Term>,
         limits: Limits,
         fresh: u32,
+        precomputed: Option<&[Clause]>,
     ) -> Self {
         let mut state = Self {
             types,
@@ -1051,11 +1153,21 @@ impl<'a> BackwardState<'a> {
             in_progress: BTreeSet::new(),
             self_term,
         };
-        state.add_facts(facts);
+        state.add_props(facts);
+        match precomputed {
+            Some(clauses) => state.add_clauses(clauses),
+            None => {
+                for fact in facts {
+                    for clause in clausify_fact(fact, &mut state.fresh) {
+                        state.add_clause(clause);
+                    }
+                }
+            }
+        }
         state
     }
 
-    fn add_facts(&mut self, facts: &[Prop]) {
+    fn add_props(&mut self, facts: &[Prop]) {
         for fact in facts {
             self.facts.push(fact.clone());
             let mut structured = Vec::new();
@@ -1072,45 +1184,61 @@ impl<'a> BackwardState<'a> {
                         .push(index);
                 }
             }
+        }
+    }
+
+    fn add_clauses(&mut self, clauses: &[Clause]) {
+        for clause in clauses {
+            self.add_clause(clause.clone());
+        }
+    }
+
+    fn add_facts(&mut self, facts: &[Prop]) {
+        self.add_props(facts);
+        for fact in facts {
             for clause in clausify_fact(fact, &mut self.fresh) {
-                let positives = clause
-                    .literals
+                self.add_clause(clause);
+            }
+        }
+    }
+
+    fn add_clause(&mut self, clause: Clause) {
+        let positives = clause
+            .literals
+            .iter()
+            .filter(|literal| literal.positive)
+            .count();
+        if clause.literals.len() == 1 {
+            if clause.literals[0].positive {
+                if !self
+                    .unit_facts
                     .iter()
-                    .filter(|literal| literal.positive)
-                    .count();
-                if clause.literals.len() == 1 {
-                    if clause.literals[0].positive {
-                        if !self
-                            .unit_facts
-                            .iter()
-                            .any(|existing| existing.key() == clause.key())
-                        {
-                            self.unit_facts.push(clause);
-                        }
-                    } else if !self
-                        .negative_units
-                        .iter()
-                        .any(|existing| existing.key() == clause.key())
-                    {
-                        self.negative_units.push(clause);
-                    }
-                } else if positives == 1
-                    && !self
-                        .rules
-                        .iter()
-                        .any(|existing| existing.key() == clause.key())
+                    .any(|existing| existing.key() == clause.key())
                 {
-                    self.rules.push(clause);
-                    let index = self.rules.len() - 1;
-                    if let Some(head) = self.rules[index]
-                        .literals
-                        .iter()
-                        .find(|literal| literal.positive)
-                    {
-                        let key = literal_head_key(head);
-                        self.rule_index.entry(key).or_default().push(index);
-                    }
+                    self.unit_facts.push(clause);
                 }
+            } else if !self
+                .negative_units
+                .iter()
+                .any(|existing| existing.key() == clause.key())
+            {
+                self.negative_units.push(clause);
+            }
+        } else if positives == 1
+            && !self
+                .rules
+                .iter()
+                .any(|existing| existing.key() == clause.key())
+        {
+            self.rules.push(clause);
+            let index = self.rules.len() - 1;
+            if let Some(head) = self.rules[index]
+                .literals
+                .iter()
+                .find(|literal| literal.positive)
+            {
+                let key = literal_head_key(head);
+                self.rule_index.entry(key).or_default().push(index);
             }
         }
     }
@@ -1151,18 +1279,14 @@ impl<'a> BackwardState<'a> {
                 // Deduction theorem: assume the antecedent for this subproof.
                 let mut child = BackwardState::new(
                     self.types,
-                    &self.facts,
+                    &[],
                     self.self_term,
                     self.limits,
                     self.fresh,
+                    None,
                 );
                 let mut extended = vec![left.as_ref().clone()];
                 extended.extend(self.facts.iter().cloned());
-                child.facts.clear();
-                child.rules.clear();
-                child.structured_rules.clear();
-                child.unit_facts.clear();
-                child.negative_units.clear();
                 child.add_facts(&extended);
                 let mut child_subst = subst.clone();
                 let proved = child.prove(right, &mut child_subst, depth + 1);
