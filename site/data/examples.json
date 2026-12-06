@@ -1,0 +1,37 @@
+{
+  "rich/stack-vm": {
+    "featured": true,
+    "icon": "terminal",
+    "tags": ["ADT", "Result", "proofs"]
+  },
+  "rich/ledger": {
+    "featured": true,
+    "icon": "ledger",
+    "tags": ["contracts", "ADT", "arithmetic"]
+  },
+  "rich/theorem-kit": {
+    "featured": true,
+    "icon": "tree",
+    "tags": ["proofs", "induction", "witnesses"]
+  },
+  "rich/turnstile": {
+    "featured": false,
+    "icon": "gate",
+    "tags": ["ADT", "traits", "IO"]
+  },
+  "rich/expression-parser": {
+    "featured": false,
+    "icon": "brackets",
+    "tags": ["parser", "ADT", "termination"]
+  },
+  "rich/geometry": {
+    "featured": false,
+    "icon": "shapes",
+    "tags": ["contracts", "arithmetic", "proofs"]
+  },
+  "rich/sales-pipeline": {
+    "featured": false,
+    "icon": "pipeline",
+    "tags": ["higher-order", "traits", "collections"]
+  }
+}

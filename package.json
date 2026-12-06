@@ -1,0 +1,9 @@
+{
+  "name": "sublimation-omega-site",
+  "private": true,
+  "description": "Static pixel-art showcase and documentation site for Sublimation Omega",
+  "scripts": {
+    "build": "node scripts/build-site.js",
+    "serve": "node scripts/serve-site.js"
+  }
+}
