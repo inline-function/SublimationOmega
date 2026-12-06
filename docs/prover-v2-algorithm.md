@@ -13,10 +13,10 @@
 > - 结构规则：`∧` / `∨` / `→`；
 > - 归纳：Nat 归纳与 ADT 构造子归纳。
 >
-> 仍通过显式 theory backend 调用旧实现的剩余类别：高阶 companion/filter 后置条件、
-> 带累加器的复杂 ADT 归纳（`prover-container-reverse`、`prover-container-induction`）。
+> 仍通过显式 theory backend 调用旧实现的剩余类别：高阶 companion/filter 后置条件
+> （`companion-function-value`）、带 `filter` 谓词的不等式归纳（`prover-container-induction`）。
 > 设置 `SUBL_THEORY_BACKEND=none` 可关闭旧实现并运行 v2-only 诊断；当前 conformance
-> 还有 3 个用例失败，均属于上述遗留类别。`SUBL_PROVER=legacy` 仍保留用于差分测试。
+> 还有 2 个用例失败，均属于上述遗留类别。`SUBL_PROVER=legacy` 仍保留用于差分测试。
 
 ## 1. 目标
 
@@ -315,14 +315,17 @@ SUBL_THEORY_BACKEND=none      v2-only 诊断；禁止任何旧引擎调用
 当前进度：
 
 - Phase 1–3 完成；
-- Phase 4 已迁入 Nat/ADT 归纳、简单 companion、`match`/`filter` 定义展开；
-- 剩余：复杂累加器归纳 2 例、高阶 companion/filter 后置条件 1 例；
-- Phase 5 的开关已就位（`SUBL_THEORY_BACKEND=none`），但在剩余 3 例清零前不删除旧实现。
+- Phase 4 已迁入 Nat/ADT 归纳、`append`/`reverseOnto` 归纳、简单 companion、
+  `match`/`filter` 定义展开与分支情形分析；
+- 剩余：`filter` 谓词不等式归纳 1 例、高阶 companion/filter 后置条件 1 例；
+- Phase 5 的开关已就位（`SUBL_THEORY_BACKEND=none`），但在剩余 2 例清零前不删除旧实现。
+- 性能保护：定义展开按目标可达的函数头过滤规则，并限制归一化步数与项大小，
+  避免递归函数失败用例的展开爆炸。
 
 ## 11. 验收标准
 
 - 所有 conformance、examples、workspace tests 通过；
-- `SUBL_THEORY_BACKEND=none` 下 conformance 通过（当前剩余 3 例，见第 10 节）；
+- `SUBL_THEORY_BACKEND=none` 下 conformance 通过（当前剩余 2 例，见第 10 节）；
 - 不产生假阳性；
 - `E-CANNOT-PROVE` 定位正确；
 - 策略失败可解释；

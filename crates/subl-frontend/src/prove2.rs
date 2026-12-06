@@ -1219,10 +1219,48 @@ fn reduce_term(term: &Term, depth: usize) -> Term {
                 _ => Term::Div(Box::new(left), Box::new(right)),
             }
         }
-        Term::App { func, args } => Term::App {
-            func: Box::new(reduce_term(func, depth + 1)),
-            args: args.iter().map(|arg| reduce_term(arg, depth + 1)).collect(),
-        },
+        Term::App { func, args } => {
+            let func = reduce_term(func, depth + 1);
+            let args: Vec<Term> = args.iter().map(|arg| reduce_term(arg, depth + 1)).collect();
+            // Lift a symbolic conditional out of the call so the prover can
+            // case-split on it: `f(if c then a else b) = if c then f(a) else f(b)`.
+            if let Some((index, cond, then_branch, else_branch)) =
+                args.iter().enumerate().find_map(|(index, arg)| match arg {
+                    Term::If {
+                        cond,
+                        then_branch,
+                        else_branch,
+                    } => Some((
+                        index,
+                        (**cond).clone(),
+                        (**then_branch).clone(),
+                        (**else_branch).clone(),
+                    )),
+                    _ => None,
+                })
+            {
+                let apply = |branch: Term| {
+                    let mut args = args.clone();
+                    args[index] = branch;
+                    reduce_term(
+                        &Term::App {
+                            func: Box::new(func.clone()),
+                            args,
+                        },
+                        depth + 1,
+                    )
+                };
+                return Term::If {
+                    cond: Box::new(cond),
+                    then_branch: Box::new(apply(then_branch)),
+                    else_branch: Box::new(apply(else_branch)),
+                };
+            }
+            Term::App {
+                func: Box::new(func),
+                args,
+            }
+        }
         Term::Field { receiver, name } => Term::Field {
             receiver: Box::new(reduce_term(receiver, depth + 1)),
             name: name.clone(),
@@ -1333,12 +1371,37 @@ fn is_constructor_name(name: &str) -> bool {
         .is_some_and(|ch| ch.is_ascii_uppercase())
 }
 
+fn rule_is_generic(rule: &EqRule) -> bool {
+    matches!(
+        &rule.lhs,
+        Term::App { args, .. }
+            if !args.is_empty()
+                && args.iter().all(|arg| matches!(arg, Term::Var(name) if is_uvar(name)))
+    )
+}
+
+fn generic_rule_should_wait(term: &Term) -> bool {
+    match term {
+        Term::App { args, .. } => args.iter().any(|arg| {
+            matches!(
+                arg,
+                Term::App { func, .. }
+                    if matches!(func.as_ref(), Term::Var(name) if !is_constructor_name(name))
+            ) || matches!(arg, Term::Match { .. })
+        }),
+        _ => false,
+    }
+}
+
 fn rewrite_root_once(term: &Term, rules: &[EqRule]) -> Option<Term> {
     for rule in rules {
+        if rule_is_generic(rule) && generic_rule_should_wait(term) {
+            continue;
+        }
         let mut subst = BTreeMap::new();
         if unify_term(term, &rule.lhs, &mut subst) {
             let next = subst_term_with(&rule.rhs, &subst);
-            if next != *term {
+            if next != *term && term_size(&next) <= 512 {
                 return Some(next);
             }
         }
@@ -1472,7 +1535,7 @@ fn rewrite_once(term: &Term, rules: &[EqRule], depth: usize) -> Option<Term> {
 
 fn normalize_term(term: &Term, rules: &[EqRule]) -> Term {
     let mut current = reduce_term(term, 0);
-    for _ in 0..1024 {
+    for _ in 0..128 {
         let Some(next) = rewrite_once(&current, rules, 0) else {
             break;
         };
@@ -1513,7 +1576,233 @@ fn rewrite_rel_terms(prop: &Prop, rules: &[EqRule]) -> Prop {
     }
 }
 
+fn replace_first_if(term: &Term, use_then: bool) -> Option<Term> {
+    match term {
+        Term::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let branch = if use_then { then_branch } else { else_branch };
+            Some(reduce_term(branch, 0))
+        }
+        Term::App { func, args } => {
+            if let Some(func) = replace_first_if(func, use_then) {
+                return Some(Term::App {
+                    func: Box::new(func),
+                    args: args.clone(),
+                });
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if let Some(arg) = replace_first_if(arg, use_then) {
+                    let mut args = args.clone();
+                    args[index] = arg;
+                    return Some(Term::App {
+                        func: func.clone(),
+                        args,
+                    });
+                }
+            }
+            None
+        }
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            if let Some(left) = replace_first_if(left, use_then) {
+                return Some(match term {
+                    Term::Add(_, right) => Term::Add(Box::new(left), right.clone()),
+                    Term::Sub(_, right) => Term::Sub(Box::new(left), right.clone()),
+                    Term::Mul(_, right) => Term::Mul(Box::new(left), right.clone()),
+                    Term::Div(_, right) => Term::Div(Box::new(left), right.clone()),
+                    Term::Cmp { op, rhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: Box::new(left),
+                        rhs: rhs.clone(),
+                    },
+                    _ => unreachable!(),
+                });
+            }
+            if let Some(right) = replace_first_if(right, use_then) {
+                return Some(match term {
+                    Term::Add(left, _) => Term::Add(left.clone(), Box::new(right)),
+                    Term::Sub(left, _) => Term::Sub(left.clone(), Box::new(right)),
+                    Term::Mul(left, _) => Term::Mul(left.clone(), Box::new(right)),
+                    Term::Div(left, _) => Term::Div(left.clone(), Box::new(right)),
+                    Term::Cmp { op, lhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: lhs.clone(),
+                        rhs: Box::new(right),
+                    },
+                    _ => unreachable!(),
+                });
+            }
+            None
+        }
+        Term::Field { receiver, name } => {
+            replace_first_if(receiver, use_then).map(|receiver| Term::Field {
+                receiver: Box::new(receiver),
+                name: name.clone(),
+            })
+        }
+        Term::Match { scrutinee, arms } => {
+            if let Some(scrutinee) = replace_first_if(scrutinee, use_then) {
+                return Some(Term::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms: arms.clone(),
+                });
+            }
+            for (index, arm) in arms.iter().enumerate() {
+                if let Some(guard) = &arm.guard {
+                    if let Some(guard) = replace_first_if(guard, use_then) {
+                        let mut arms = arms.clone();
+                        arms[index].guard = Some(guard);
+                        return Some(Term::Match {
+                            scrutinee: scrutinee.clone(),
+                            arms,
+                        });
+                    }
+                }
+                if let Some(body) = replace_first_if(&arm.body, use_then) {
+                    let mut arms = arms.clone();
+                    arms[index].body = body;
+                    return Some(Term::Match {
+                        scrutinee: scrutinee.clone(),
+                        arms,
+                    });
+                }
+            }
+            None
+        }
+        Term::Lambda { params, body } => {
+            replace_first_if(body, use_then).map(|body| Term::Lambda {
+                params: params.clone(),
+                body: Box::new(body),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn split_first_if_prop(prop: &Prop) -> Option<(Prop, Prop)> {
+    let PropKind::Rel { op, lhs, rhs } = &prop.kind else {
+        return None;
+    };
+    let make = |lhs: Term, rhs: Term| Prop {
+        kind: PropKind::Rel { op: *op, lhs, rhs },
+        span: prop.span,
+    };
+    if let Some(lhs_then) = replace_first_if(lhs, true) {
+        if let Some(lhs_else) = replace_first_if(lhs, false) {
+            return Some((make(lhs_then, rhs.clone()), make(lhs_else, rhs.clone())));
+        }
+    }
+    if let Some(rhs_then) = replace_first_if(rhs, true) {
+        if let Some(rhs_else) = replace_first_if(rhs, false) {
+            return Some((make(lhs.clone(), rhs_then), make(lhs.clone(), rhs_else)));
+        }
+    }
+    None
+}
+
+fn collect_term_heads(term: &Term, out: &mut BTreeSet<String>) {
+    match term {
+        Term::App { func, args } => {
+            if let Term::Var(name) = func.as_ref() {
+                out.insert(name.rsplit('.').next().unwrap_or(name).to_string());
+            }
+            collect_term_heads(func, out);
+            for arg in args {
+                collect_term_heads(arg, out);
+            }
+        }
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            collect_term_heads(left, out);
+            collect_term_heads(right, out);
+        }
+        Term::Field { receiver, .. } => collect_term_heads(receiver, out),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_term_heads(cond, out);
+            collect_term_heads(then_branch, out);
+            collect_term_heads(else_branch, out);
+        }
+        Term::Lambda { body, .. } => collect_term_heads(body, out),
+        Term::Match { scrutinee, arms } => {
+            collect_term_heads(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_term_heads(guard, out);
+                }
+                collect_term_heads(&arm.body, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_prop_heads(prop: &Prop, out: &mut BTreeSet<String>) {
+    match &prop.kind {
+        PropKind::Rel { lhs, rhs, .. } => {
+            collect_term_heads(lhs, out);
+            collect_term_heads(rhs, out);
+        }
+        PropKind::TypeOf { term, .. } => collect_term_heads(term, out),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            collect_prop_heads(left, out);
+            collect_prop_heads(right, out);
+        }
+        PropKind::Not(inner) => collect_prop_heads(inner, out),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            for arg in args {
+                collect_term_heads(arg, out);
+            }
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => collect_prop_heads(body, out),
+        PropKind::Atom(_) | PropKind::True | PropKind::False => {}
+    }
+}
+
+fn rule_head(rule: &EqRule) -> Option<String> {
+    let Term::App { func, .. } = &rule.lhs else {
+        return None;
+    };
+    let Term::Var(name) = func.as_ref() else {
+        return None;
+    };
+    Some(name.rsplit('.').next().unwrap_or(name).to_string())
+}
+
 fn definitional_prove(facts: &[Prop], goal: &Prop) -> bool {
+    definitional_prove_depth(facts, goal, 0)
+}
+
+fn definitional_prove_depth(facts: &[Prop], goal: &Prop, depth: usize) -> bool {
+    if depth > 2 {
+        return false;
+    }
     let PropKind::Rel { op: RelOp::Eq, .. } = goal.kind else {
         return false;
     };
@@ -1529,6 +1818,32 @@ fn definitional_prove(facts: &[Prop], goal: &Prop) -> bool {
     // `listLength(listAppend(t, ys))`) over generic unfolding rules such as
     // `listLength(xs)`, which would otherwise hide the redex.
     rules.sort_by_key(|rule| std::cmp::Reverse(term_size(&rule.lhs)));
+    // Restrict rules to the functions reachable from the goal. Large stdlib
+    // contexts contain hundreds of definitions; unrelated ones only slow down
+    // normalization and can create runaway unfolding.
+    let mut wanted = BTreeSet::new();
+    collect_prop_heads(goal, &mut wanted);
+    for _ in 0..8 {
+        let mut changed = false;
+        for rule in &rules {
+            let Some(head) = rule_head(rule) else {
+                continue;
+            };
+            if !wanted.contains(&head) {
+                continue;
+            }
+            let before = wanted.len();
+            collect_term_heads(&rule.rhs, &mut wanted);
+            changed |= wanted.len() != before;
+        }
+        if !changed {
+            break;
+        }
+    }
+    rules.retain(|rule| rule_head(rule).is_some_and(|head| wanted.contains(&head)));
+    if rules.is_empty() {
+        return false;
+    }
     let rewritten = rewrite_rel_terms(goal, &rules);
     let rewritten = reduce_rel_terms(&rewritten);
     if prop_eq_ignore_span(goal, &rewritten) {
@@ -1550,9 +1865,17 @@ fn definitional_prove(facts: &[Prop], goal: &Prop) -> bool {
             return true;
         }
     }
-    ring_prove(&rewritten)
+    let checked = ring_prove(&rewritten)
         || simp_prove(&rewritten)
-        || farkas_certificates(&[], &rewritten, None).is_some()
+        || farkas_certificates(&[], &rewritten, None).is_some();
+    if checked {
+        return true;
+    }
+    if let Some((then_goal, else_goal)) = split_first_if_prop(&rewritten) {
+        return definitional_prove_depth(facts, &then_goal, depth + 1)
+            && definitional_prove_depth(facts, &else_goal, depth + 1);
+    }
+    false
 }
 
 fn type_prove(types: &TypeTable, facts: &[Prop], goal: &Prop) -> bool {
