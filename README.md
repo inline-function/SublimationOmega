@@ -9,6 +9,8 @@
 一门“把保证写进代码、由编译器检查”的语言。当前编译器用 Rust 实现：前端把
 源码打包成二进制 IR（`.sir`），后端读取 IR 生成目标产物（目前是 JavaScript）。
 
+在线展示页：<https://inline-function.github.io/SublimationOmega/>
+
 ### 快速开始
 
 ```powershell
@@ -84,6 +86,8 @@ A language where guarantees live in the source and are checked by the compiler.
 The current compiler is written in Rust: the frontend packs source into a binary
 IR (`.sir`), and the backend turns that IR into a target artifact (currently
 JavaScript).
+
+Live site: <https://inline-function.github.io/SublimationOmega/>
 
 ### Quick start
 
