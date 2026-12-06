@@ -18,6 +18,32 @@ v2 有三个独立引擎，统一由 `Strategy` 调度：
 每个引擎都有独立单元测试，断言 `proved`、`inferences` 和 `steps`，
 而不只是最终布尔结果。
 
+## 语言 → 证明器桥
+
+当前 lowering 直接产生 `Vec<Prop>` 事实并调用 `verify_goal`，没有独立的
+`ProofTask` / `Obligation` 图。已验证的行为：
+
+| 桥接点 | 状态 | 证据 |
+|---|---|---|
+| `var x = e` → `x = e`、`x : T` | ✅ | `proof_bridge::local_var_natural_facts_are_visible` |
+| 函数参数与局部 var 的 term identity | ✅ | `tests/conformance/cases/local-var-membership` |
+| companion 调用 → 后件事实 | ✅ | `proof_bridge::companion_post_flows_to_call_site` |
+| `$` / `$n` 在定义点与调用点归一 | ✅ | `proof_bridge::param_ref_is_pre_obligation_and_post_fact` |
+| 前置是调用点 obligation，后置是调用后 fact | ✅ | 同上 |
+| `if [P]` / `when` 分支事实 | ✅ | `tests/conformance/cases/when-branch-context` |
+| 存在见证 `∃ x = t . P` | ✅ | `tests/conformance/cases/existential-witness` |
+| `∵` 结论流入函数后件 | ✅ | `proof_bridge::theorem_fact_flows_into_postcondition` |
+| 未证明的 `@theorem` 不能被 `∵` 引用 | ✅ | `proof_bridge::unproven_theorem_cannot_be_cited` |
+
+已知边界：
+
+- 没有 `ProofTask` / `Fact` / `Obligation` / `ObligationGraph` / proof cache；
+- 源码 `#strategy` 只支持 `simp` / `ring` / `linarith` / `auto` / `peano`，
+  三个引擎通过 `SUBL_PROVER` 选择，不能写成 `#forward` / `#backward` / `#resolution`；
+- 任意表达式的类型事实 `e : T` 不会普遍生成，只生成绑定和参数的类型事实；
+- 块体函数不生成定义等式，`fun inc(n){ n + 1 }` 不能直接证明 `inc(2) = 3`；
+- 非扩展函数里写 `self` 会得到 `E-CANNOT-PROVE`，而不是专门的作用域诊断。
+
 ## 可以自动证明
 
 | 能力 | 例子 | 结果 |

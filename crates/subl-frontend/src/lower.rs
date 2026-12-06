@@ -1394,6 +1394,9 @@ fn lower_inner(
             certificates: &mut certificates,
             facts: global_facts.clone(),
             last_facts: Vec::new(),
+            assertion_facts: Vec::new(),
+            last_assertions: Vec::new(),
+            proven_theorems: BTreeSet::new(),
             global_facts: &global_facts,
             theorems: &theorem_forms,
             current_module: String::new(),
@@ -1737,6 +1740,14 @@ struct Lowerer<'a> {
     certificates: &'a mut Vec<FarkasCertificate>,
     facts: Vec<Prop>,
     last_facts: Vec<Prop>,
+    /// Conclusions of `∴` / `∵` statements proven directly in the current
+    /// block. They are scoped like local facts but must survive the block's
+    /// fact truncation so the function postcondition can use them.
+    assertion_facts: Vec<Prop>,
+    last_assertions: Vec<Prop>,
+    /// Theorems whose whole body and postcondition were checked without an
+    /// error. Only these may be cited by later `∵` steps.
+    proven_theorems: BTreeSet<String>,
     global_facts: &'a [Prop],
     theorems: &'a [TheoremInfo],
     current_module: String,
@@ -1744,8 +1755,30 @@ struct Lowerer<'a> {
 }
 
 impl<'a> Lowerer<'a> {
+    /// Carry `∴` / `∵` conclusions from the function body into the postcondition
+    /// check. The body block truncates ordinary local facts when it ends; these
+    /// conclusions are explicit proofs and must remain visible.
+    fn extend_body_assertions(&mut self) {
+        for fact in &self.last_assertions {
+            if !self
+                .facts
+                .iter()
+                .any(|existing| prop_eq_ignore_span(existing, fact))
+            {
+                self.facts.push(fact.clone());
+            }
+        }
+    }
+
     fn lower_function(&mut self, fun: &FunAst, sig: &FunSig) {
         let saved_locals = self.locals.clone();
+        let saved_assertion_facts = std::mem::take(&mut self.assertion_facts);
+        let saved_last_assertions = std::mem::take(&mut self.last_assertions);
+        let error_mark = self
+            .diags
+            .iter()
+            .filter(|diag| matches!(diag.severity, subl_ir::Severity::Error))
+            .count();
         let saved_constraints = std::mem::take(&mut self.type_constraints);
         let saved_map = std::mem::replace(
             &mut self.type_params_map,
@@ -1810,6 +1843,7 @@ impl<'a> Lowerer<'a> {
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
         if matches!(fun.body.kind, ExprKindAst::Block(_)) {
+            self.extend_body_assertions();
             self.facts.extend(
                 self.last_facts
                     .iter()
@@ -1818,6 +1852,17 @@ impl<'a> Lowerer<'a> {
             );
         }
         self.check_post_body(&fun.body, &sig.post);
+        if fun.is_theorem {
+            let errors = self
+                .diags
+                .iter()
+                .filter(|diag| matches!(diag.severity, subl_ir::Severity::Error))
+                .count();
+            if errors == error_mark {
+                self.proven_theorems
+                    .insert(qualified(&sig.module, &sig.root_key));
+            }
+        }
         if let Some(contract) = self.expr_contract(body) {
             self.fun_return_contracts.insert(sig.id, contract);
         }
@@ -1859,6 +1904,8 @@ impl<'a> Lowerer<'a> {
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
         self.facts.truncate(base_len);
+        self.assertion_facts = saved_assertion_facts;
+        self.last_assertions = saved_last_assertions;
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
@@ -1868,6 +1915,8 @@ impl<'a> Lowerer<'a> {
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
         let saved = self.locals.clone();
+        let saved_assertion_facts = std::mem::take(&mut self.assertion_facts);
+        let saved_last_assertions = std::mem::take(&mut self.last_assertions);
         let saved_constraints = std::mem::take(&mut self.type_constraints);
         let saved_map = std::mem::replace(
             &mut self.type_params_map,
@@ -1922,6 +1971,7 @@ impl<'a> Lowerer<'a> {
         let body_ty = self.type_of(body);
         let body = self.coerce(body, body_ty, ext.ret, fun.body.span);
         if matches!(fun.body.kind, ExprKindAst::Block(_)) {
+            self.extend_body_assertions();
             self.facts.extend(
                 self.last_facts
                     .iter()
@@ -1979,6 +2029,8 @@ impl<'a> Lowerer<'a> {
         self.locals = saved;
         self.type_constraints = saved_constraints;
         self.type_params_map = saved_map;
+        self.assertion_facts = saved_assertion_facts;
+        self.last_assertions = saved_last_assertions;
         match saved_facts {
             Some(outer) => self.facts = outer,
             None => self.facts.truncate(base_len),
@@ -4256,6 +4308,9 @@ impl<'a> Lowerer<'a> {
 
     fn find_theorem(&self, form: &Prop) -> Option<(TheoremInfo, BTreeMap<String, String>)> {
         for theorem in self.theorems {
+            if !self.proven_theorems.contains(&theorem.name) {
+                continue;
+            }
             let mut renaming = BTreeMap::new();
             Self::collect_binder_renaming(&theorem.form, form, &mut renaming);
             if Self::prop_alpha_eq(&theorem.form, form) {
@@ -7652,6 +7707,7 @@ impl<'a> Lowerer<'a> {
         let saved = self.locals.clone();
         let saved_names = self.local_names.clone();
         let facts_mark = self.facts.len();
+        let assertion_mark = self.assertion_facts.len();
         self.ext_scopes.push(Vec::new());
         self.local_contracts.push(BTreeMap::new());
         self.local_companions.push(BTreeMap::new());
@@ -7853,6 +7909,7 @@ impl<'a> Lowerer<'a> {
                         .collect();
                     let conclusion_id = self.intern_prop(conclusion_prop.clone());
                     if proven {
+                        self.assertion_facts.push(conclusion_prop.clone());
                         self.facts.push(conclusion_prop);
                     }
                     lowered.push(self.hir.add_expr(
@@ -7887,6 +7944,7 @@ impl<'a> Lowerer<'a> {
                     }
                     let conclusion_id = self.intern_prop(conclusion_prop.clone());
                     if proven {
+                        self.assertion_facts.push(conclusion_prop.clone());
                         self.facts.push(conclusion_prop);
                     }
                     lowered.push(self.hir.add_expr(
@@ -8156,6 +8214,8 @@ impl<'a> Lowerer<'a> {
         self.local_companions.pop();
         self.local_field_contracts.pop();
         self.last_facts = self.facts.clone();
+        self.last_assertions = self.assertion_facts[assertion_mark..].to_vec();
+        self.assertion_facts.truncate(assertion_mark);
         self.locals = saved;
         self.local_names = saved_names;
         self.facts.truncate(facts_mark);
