@@ -21,6 +21,7 @@ are single-file programs.
 | `proofs/proof-if/` | proof-if (`if [P] { ... } else { ... }`) common propositions |
 | `proofs/case-analysis/` | proof-when case split (`when [P ∨ Q]`) |
 | `proofs/strategies/` | `#simp` / `#linarith` / `#auto` |
+| `proofs/context-tour/` | full context tour: natural facts, contracts, `$`/`$n`, companions, branches, struct constraints, theorem reuse, witnesses, strategies, arithmetic/induction |
 | `proofs/irrational-power/` | there exist irrational `x, y` with rational `x^y` |
 
 Run everything:

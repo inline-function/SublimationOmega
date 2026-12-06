@@ -1,0 +1,67 @@
+# context-tour
+
+A single program that exercises the language → prover bridge and most of the
+prover v2 surface. It is intended as a smoke test: if a context feature or a
+core prover strategy regresses, `check` fails with an `E-*` diagnostic.
+
+## Covered
+
+| Area | What this file uses |
+|---|---|
+| Natural facts | `var x: Nat = 0`; `x = 0`, `x : Nat` |
+| Term identity | function parameter and local variable membership |
+| Declared contracts | pre `<...>`, post `Null<...>`, `$1`, `$` |
+| Call-site obligations | `pin(a)` requires `a > 0` |
+| Postcondition facts | `pin(a)` returns `a + 1`; companion injection |
+| Companion proposition | `seven(n)` gives `n = 7` and `seven(n) = 7` |
+| Function-value companion | `xs.filter({ $ != 0 })` membership bridge |
+| Struct constraint | `struct Positive(n: Int)<n > 0>` construction |
+| Trait member contract | `trait Pinned { fun pin(n): Nat<n ∈ pinned> }` |
+| Branch context | `if (x == 0) { ... } else { ... }` |
+| Proof branches | `if [rr] { ... } else { ... }`, `when [pp ∨ qq] ...` |
+| Propositional rules | `pp ∧ qq`, `pp ∨ qq`, `pp → pp` |
+| `is` narrowing | `when(t) { is Leaf ... is Node ... }` |
+| Definitional unfolding | `inc(2) = 3`, `double(3) = 6`, `treeSize(tree) = 3` |
+| Theorem registration | `@theorem doublePositive` |
+| Theorem reuse | `∵ ∀ p. ... ∴ p + p > 0` |
+| Existential witness | `∴ ∃ k. (k : Nat) ∧ k + 1 = 2` |
+| Strategies | `#simp`, `#ring`, `#linarith`, `#auto`, `#peano` |
+| Linear arithmetic / Farkas | `aa <= bb`, `bb <= aa` ⊢ `aa = bb` |
+| Quantifier instantiation | `∀ k. k >= 0` ⊢ `2 >= 0` |
+| Subtyping | `x : Nat` ⊢ `x : Int` |
+| Nat induction | `∀ k. 2 * k >= k` |
+| ADT induction | `listLength(append(as, bs)) = ...` |
+
+## Run
+
+```powershell
+# Default Auto scheduler
+cargo run -q -p subl-frontend -- check examples/proofs/context-tour
+
+# Each engine on its own
+$env:SUBL_PROVER='forward';    cargo run -q -p subl-frontend -- check examples/proofs/context-tour
+$env:SUBL_PROVER='backward';   cargo run -q -p subl-frontend -- check examples/proofs/context-tour
+$env:SUBL_PROVER='resolution'; cargo run -q -p subl-frontend -- check examples/proofs/context-tour
+Remove-Item Env:SUBL_PROVER
+```
+
+Expected program output (`expected.txt`):
+
+```text
+ok
+4
+3
+1
+7
+```
+
+## Known boundaries
+
+These are not exercised as passing proofs because they are current limits:
+
+- arbitrary expression type facts (`x + 1 : Nat`);
+- definitional equality for block-body functions;
+- source-level `#forward` / `#backward` / `#resolution` (use `SUBL_PROVER`);
+- a dedicated scope diagnostic for `self` outside an extension;
+- `ProofTask` / `Obligation` / proof cache (the bridge is still `Vec<Prop>` +
+  `verify_goal`).

@@ -1,0 +1,183 @@
+// A tour of the language → prover context system and the v2 prover.
+//
+// It deliberately exercises natural facts, contracts, companion
+// propositions, branch context, struct constraints, definitional unfolding,
+// theorem reuse, witnesses, the three strategies and arithmetic/induction.
+
+// ── Declared contracts and the companion proposition ───────────────────────
+
+fun seven(x: Int): Int<x = 7> {
+    axiom x = 7
+    7
+}
+
+// `$1` is the first parameter in the contract. The pre is a call-site
+// obligation; the post is a fact after the call.
+fun pin(n: Nat)<$1 > 0>: Nat<$ = $1 + 1> = n + 1
+
+// Single-expression bodies get a definitional equality fact.
+fun inc(n: Nat): Nat = n + 1
+fun double(n: Nat): Nat = n + n
+
+// ── Struct constraint ──────────────────────────────────────────────────────
+
+struct Positive(n: Int)<n > 0>
+
+// ── Union + `is` narrowing + definitional unfolding ────────────────────────
+
+struct Leaf(value: Nat)
+struct Node(left: Tree, right: Tree)
+type Tree = Leaf | Node
+
+fun treeSize(t: Tree): Nat = when(t) {
+    is Leaf(v) -> v
+    is Node(l, r) -> treeSize(l) + treeSize(r)
+}
+
+// ── Function-value companion: filter membership ────────────────────────────
+
+fun nonzero(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
+    (e ∈ $) → (e ≠ 0)
+> = xs.filter({ $ != 0 })
+
+// ── Trait member contract and witness dispatch ────────────────────────────
+
+trait Pinned {
+    fun pin(n: Nat): Nat<n ∈ pinned>
+}
+
+struct PinnedBox(value: Nat)
+
+fun PinnedBox.pin(n: Nat): Nat<n ∈ pinned> {
+    axiom n ∈ pinned
+    n
+}
+
+fun viaTrait(p: Pinned, k: Nat): Nat {
+    var y = p.pin(k)
+    ∴ k ∈ pinned
+    y
+}
+
+// ── Theorem registration and reuse ─────────────────────────────────────────
+
+@theorem
+fun doublePositive(n: Int)<n > 0>: Null<n + n > 0> {
+    axiom True
+}
+
+fun main(): IO[Null] = do {
+    // Natural facts from a local binding.
+    var x: Nat = 0
+    ∴ x = 0
+    ∴ x : Nat
+
+    // A parameter and a local variable use the same term identity.
+    var xs = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
+    var e: Nat = 1
+    axiom e ∈ xs
+    ∴ e ∈ xs
+
+    // Companion proposition after a call.
+    var n: Int = 1
+    var y = seven(n)
+    ∴ n = 7
+    ∴ seven(n) = 7
+
+    // Precondition obligation, `$`/`$1` postcondition, and local binding.
+    var a: Nat = 3
+    var b = pin(a)
+    ∴ b = a + 1
+    ∴ b > 0
+
+    // Definitional unfolding for single-expression functions.
+    ∴ inc(2) = 3
+    ∴ double(3) = 6
+
+    // Construction of a constrained struct injects its constraint.
+    var positive = Positive(n)
+    ∴ n > 0
+
+    // Branch context.
+    if (x == 0) {
+        ∴ x = 0
+    } else {
+        ∴ ¬(x = 0)
+    }
+
+    // Propositional structure and proof-level branch context.
+    axiom pp
+    axiom qq
+    ∴ pp ∧ qq
+    ∴ pp ∨ qq
+    ∴ pp → pp
+    if [rr] {
+        ∴ rr ∨ ¬rr
+    } else {
+        ∴ rr ∨ ¬rr
+    }
+    when [pp ∨ qq] {
+        pp -> {
+            axiom uu
+            ∴ uu
+        }
+        qq -> {
+            axiom uu
+            ∴ uu
+        }
+    }
+    ∴ uu
+    ∴ rr ∨ ¬rr
+
+    // Linear arithmetic / Farkas and universal instantiation.
+    axiom aa : Int
+    axiom bb : Int
+    axiom aa <= bb
+    axiom bb <= aa
+    ∴ aa = bb
+    axiom ∀ k. (k : Nat) → k >= 0
+    ∴ 2 >= 0
+    ∴ x : Int
+
+    // `is` narrowing and recursive definitional unfolding.
+    var tree = Node(Leaf(1), Leaf(2))
+    ∴ treeSize(tree) = 3
+
+    // Existential witness.
+    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
+
+    // Theorem reuse through `∵`.
+    axiom p : Int
+    axiom p > 0
+    ∵ ∀ p. (p : Int) → p > 0 → p + p > 0,
+      p : Int, p > 0
+    ∴ p + p > 0
+
+    // Filter companion: membership in the result implies the predicate.
+    var ys = nonzero(xs, 1)
+    axiom 1 ∈ ys
+    ∴ 1 ≠ 0
+
+    // Trait member postcondition at a witness call site.
+    var pinnedBox = PinnedBox(0)
+    var pinnedValue = viaTrait(pinnedBox, 7)
+
+    // Source-level strategies.
+    #simp[3 * 2 + 6 = 12]
+    #ring[2 * 2 = 4]
+    #linarith[1 + 1 = 2]
+    #auto[x = 0]
+    #peano[∀ k. (k : Nat) → k + 0 = k]
+
+    // Automatic Nat induction.
+    ∴ ∀ k. (k : Nat) → 2 * k >= k
+
+    // ADT induction over the stdlib list.
+    ∴ ∀ as. (as : stdlib::List[Nat]) → ∀ bs. (bs : stdlib::List[Nat]) → stdlib::listLength(stdlib::listAppend(as, bs)) = stdlib::listLength(as) + stdlib::listLength(bs) ;
+
+    print("ok")
+    print(toStr(b))
+    print(toStr(treeSize(tree)))
+    print(toStr(stdlib::listLength(ys)))
+    print(toStr(pinnedValue))
+}
