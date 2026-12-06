@@ -1,0 +1,22 @@
+struct Pair3[A, B, C](
+    first: A,
+    second: B,
+    third: C,
+)
+
+type Either[A, B] =
+    stdlib::Result[
+        A,
+        B,
+    ]
+
+fun sum3(
+    a: Nat,
+    b: Nat,
+    c: Nat,
+): Nat = a + b + c
+
+fun main(): IO[Null] = do {
+    var p: Pair3[Nat, Nat, Nat] = Pair3(1, 2, 3,)
+    print(toStr(sum3(p.first, p.second, p.third,)))
+}

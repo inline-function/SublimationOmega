@@ -1,0 +1,7 @@
+fun a(n: Nat, fuel: Nat): Nat =
+    if (fuel == 0) n else b(fuel - 1, n)
+
+fun b(fuel: Nat, n: Nat): Nat =
+    if (fuel == 0) n else a(n, fuel - 1)
+
+fun main(): IO[Null] = do { print(toStr(a(5, 3))) }

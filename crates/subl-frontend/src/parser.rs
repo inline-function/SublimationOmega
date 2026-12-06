@@ -649,6 +649,9 @@ impl Parser {
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
+                if self.at(|kind| matches!(kind, TokenKind::RParen)) {
+                    break;
+                }
             }
         }
         if !self.expect(
@@ -739,6 +742,9 @@ impl Parser {
             loop {
                 parents.push(self.parse_type()?);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+                if self.at(|kind| matches!(kind, TokenKind::LBrace)) {
                     break;
                 }
             }
@@ -1064,6 +1070,9 @@ impl Parser {
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
+                if self.at(|kind| matches!(kind, TokenKind::RParen)) {
+                    break;
+                }
             }
         }
         if !self.expect(
@@ -1329,6 +1338,9 @@ impl Parser {
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
+                if self.at(|kind| matches!(kind, TokenKind::RBracket)) {
+                    break;
+                }
             }
         }
         if !self.expect(
@@ -1347,6 +1359,9 @@ impl Parser {
             loop {
                 args.push(self.parse_type()?);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+                if self.at(|kind| matches!(kind, TokenKind::RBracket)) {
                     break;
                 }
             }
@@ -1810,6 +1825,9 @@ impl Parser {
             loop {
                 args.push(self.parse_expr()?.ast);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+                if self.at(|kind| matches!(kind, TokenKind::RParen)) {
                     break;
                 }
             }
@@ -2374,6 +2392,9 @@ impl Parser {
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
                     break;
                 }
+                if self.at(|kind| matches!(kind, TokenKind::Gt)) {
+                    break;
+                }
             }
         }
         if !self.eat(|kind| matches!(kind, TokenKind::Gt)) {
@@ -2388,6 +2409,9 @@ impl Parser {
         }
         let mut prop = self.parse_prop()?;
         while self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+            if self.at(|kind| matches!(kind, TokenKind::Gt)) {
+                break;
+            }
             let next = self.parse_prop()?;
             prop = PropAst::And(Box::new(prop), Box::new(next));
         }
@@ -2649,6 +2673,9 @@ impl Parser {
             loop {
                 args.push(self.parse_prop_expr()?);
                 if !self.eat(|kind| matches!(kind, TokenKind::Comma)) {
+                    break;
+                }
+                if self.at(|kind| matches!(kind, TokenKind::RParen)) {
                     break;
                 }
             }

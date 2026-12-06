@@ -1,0 +1,16 @@
+fun classify(b: Bool): Str = when(b) {
+    True -> "yes"
+    False -> "no"
+}
+
+fun eqZero(x: Nat): Str = when(x == 0) {
+    True -> "zero"
+    False -> "nonzero"
+}
+
+fun main(): IO[Null] = do {
+    print(classify(True))
+    print(classify(False))
+    print(eqZero(0))
+    print(eqZero(2))
+}

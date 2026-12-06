@@ -1,0 +1,11 @@
+whole-nat
+whole-int
+frac-not-int
+pos-nat
+neg-not-nat
+nat
+int
+rat
+3/2
+2
+1

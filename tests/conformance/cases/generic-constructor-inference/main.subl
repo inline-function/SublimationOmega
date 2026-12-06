@@ -1,0 +1,9 @@
+struct Phantom[T]
+struct Duo[A, B](left: Phantom[A], right: Phantom[B])
+
+fun duo[A, B](): Duo[A, B] = Duo(Phantom(), Phantom())
+
+fun main(): IO[Null] = do {
+    var d: Duo[Nat, Str] = duo()
+    print("ok")
+}

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use subl_ir::{
-    BinOp, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FunDef, Hir, MethodResolution,
+    BinOp, Callee, Def, DefId, Diagnostic, ExprId, ExprKind, FunDef, Hir, MethodResolution, Param,
     Pattern, Prim, Term, Type, TypeId, TypeTable,
 };
 
@@ -32,7 +32,13 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
     }
 
     let sccs = tarjan(&adj);
-    let mut checker = Checker { hir, types, diags };
+    let def_map: BTreeMap<DefId, &FunDef> = defs.iter().map(|fun| (fun.id, *fun)).collect();
+    let mut checker = Checker {
+        hir,
+        types,
+        diags,
+        defs: def_map,
+    };
 
     for scc in sccs {
         let group: BTreeSet<DefId> = scc.iter().map(|index| defs[*index].id).collect();
@@ -46,6 +52,7 @@ struct Checker<'a> {
     hir: &'a Hir,
     types: &'a TypeTable,
     diags: &'a mut Vec<Diagnostic>,
+    defs: BTreeMap<DefId, &'a FunDef>,
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +77,90 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// Accept a decrease either positionally or by the callee/caller parameter
+    /// name. The name-based rule is what lets mutually recursive helpers move a
+    /// `fuel` parameter to a different position (for example `eval` and
+    /// `evalAdd`).
+    fn check_decreasing(
+        &self,
+        callee: DefId,
+        actuals: &[ExprId],
+        smaller: &[BTreeSet<Term>],
+        params: &[Param],
+    ) -> Result<(), String> {
+        let terms: Vec<Option<Term>> = actuals
+            .iter()
+            .map(|id| hir_term(self.hir, self.hir.expr(*id)))
+            .collect();
+
+        for (index, term) in terms.iter().enumerate() {
+            if let (Some(term), Some(set)) = (term, smaller.get(index)) {
+                if term_is_smaller(term, set) {
+                    return Ok(());
+                }
+            }
+        }
+
+        if let Some(callee_fun) = self.defs.get(&callee) {
+            for (index, callee_param) in callee_fun.params.iter().enumerate() {
+                let Some(Some(term)) = terms.get(index) else {
+                    continue;
+                };
+                for (caller_index, caller_param) in params.iter().enumerate() {
+                    if caller_param.name == callee_param.name && caller_param.ty == callee_param.ty
+                    {
+                        if let Some(set) = smaller.get(caller_index) {
+                            if term_is_smaller(term, set) {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let callee_name = self
+            .defs
+            .get(&callee)
+            .map(|fun| fun.name.clone())
+            .unwrap_or_else(|| format!("def{}", callee.0));
+        let actual_text = terms
+            .iter()
+            .map(|term| {
+                term.as_ref()
+                    .map(term_text)
+                    .unwrap_or_else(|| "<expr>".to_string())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let callee_params = self
+            .defs
+            .get(&callee)
+            .map(|fun| {
+                fun.params
+                    .iter()
+                    .map(|param| param.name.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let shrinking = params
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                smaller
+                    .get(*index)
+                    .map(|set| !set.is_empty())
+                    .unwrap_or(false)
+            })
+            .map(|(_, param)| param.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Err(format!(
+            "调用 `{callee_name}({actual_text})`；被调用者形参 [{callee_params}]；调用者当前可递减参数 [{shrinking}]"
+        ))
+    }
+
     fn walk(
         &mut self,
         id: ExprId,
@@ -81,16 +172,18 @@ impl<'a> Checker<'a> {
         match kind {
             ExprKind::Call { callee, args } => {
                 if let (Target::Defs(group), Callee::Def(def)) = (target, &callee) {
-                    if group.contains(def) && !has_decreasing_arg(&args, smaller, self.hir) {
-                        let message = if group.len() > 1 {
-                            "递归调用没有在结构上递减的实参（互递归）"
-                        } else {
-                            "递归调用没有在结构上递减的实参"
-                        };
-                        self.diags.push(
-                            Diagnostic::error("E-NOT-TERMINATING", message)
-                                .with_span(self.hir.expr(id).span),
-                        );
+                    if group.contains(def) {
+                        if let Err(detail) = self.check_decreasing(*def, &args, smaller, params) {
+                            let message = if group.len() > 1 {
+                                format!("递归调用没有在结构上递减的实参（互递归）：{detail}")
+                            } else {
+                                format!("递归调用没有在结构上递减的实参：{detail}")
+                            };
+                            self.diags.push(
+                                Diagnostic::error("E-NOT-TERMINATING", message)
+                                    .with_span(self.hir.expr(id).span),
+                            );
+                        }
                     }
                 }
                 for arg in args {
@@ -109,13 +202,13 @@ impl<'a> Checker<'a> {
                     if group.contains(def) {
                         let mut actuals = vec![receiver];
                         actuals.extend(args.iter().copied());
-                        if !has_decreasing_arg(&actuals, smaller, self.hir) {
+                        if let Err(detail) = self.check_decreasing(*def, &actuals, smaller, params)
+                        {
+                            let message =
+                                format!("扩展函数递归调用没有在结构上递减的实参：{detail}");
                             self.diags.push(
-                                Diagnostic::error(
-                                    "E-NOT-TERMINATING",
-                                    "扩展函数递归调用没有在结构上递减的实参",
-                                )
-                                .with_span(self.hir.expr(id).span),
+                                Diagnostic::error("E-NOT-TERMINATING", message)
+                                    .with_span(self.hir.expr(id).span),
                             );
                         }
                     }
@@ -129,11 +222,36 @@ impl<'a> Checker<'a> {
                 if let Target::Local(names) = target {
                     if let ExprKind::Var(callee) = &self.hir.expr(func).kind {
                         if names.contains(callee) && !has_decreasing_arg(&args, smaller, self.hir) {
-                            let message = if names.len() > 1 {
-                                "局部互递归调用没有在结构上递减的实参"
+                            let actual_text = args
+                                .iter()
+                                .map(|arg| {
+                                    hir_term(self.hir, self.hir.expr(*arg))
+                                        .as_ref()
+                                        .map(term_text)
+                                        .unwrap_or_else(|| "<expr>".to_string())
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let shrinking = params
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| {
+                                    smaller
+                                        .get(*index)
+                                        .map(|set| !set.is_empty())
+                                        .unwrap_or(false)
+                                })
+                                .map(|(_, param)| param.name.clone())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let prefix = if names.len() > 1 {
+                                "局部互递归调用"
                             } else {
-                                "局部递归调用没有在结构上递减的实参"
+                                "局部递归调用"
                             };
+                            let message = format!(
+                                "{prefix} `{callee}({actual_text})` 没有在结构上递减的实参；调用者当前可递减参数 [{shrinking}]"
+                            );
                             self.diags.push(
                                 Diagnostic::error("E-NOT-TERMINATING", message)
                                     .with_span(self.hir.expr(id).span),
@@ -355,6 +473,17 @@ fn term_is_smaller(term: &Term, smaller: &BTreeSet<Term>) -> bool {
         return term_is_smaller(receiver, smaller);
     }
     false
+}
+
+fn term_text(term: &Term) -> String {
+    match term {
+        Term::Var(name) => name.clone(),
+        Term::Nat(value) => value.to_string(),
+        Term::Sub(lhs, rhs) => format!("{} - {}", term_text(lhs), term_text(rhs)),
+        Term::Add(lhs, rhs) => format!("{} + {}", term_text(lhs), term_text(rhs)),
+        Term::Field { receiver, name } => format!("{}.{}", term_text(receiver), name),
+        _ => format!("{term:?}"),
+    }
 }
 
 fn augment_condition(

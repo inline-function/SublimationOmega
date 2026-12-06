@@ -1,0 +1,23 @@
+fun classify(x: Rat): Str = when(x) {
+    is Nat -> "nat"
+    is Int -> "int"
+    _ -> "rat"
+}
+
+fun main(): IO[Null] = do {
+    var whole: Rat = 3.0
+    var frac: Rat = 3.5
+    var pos: Int = 7
+    var neg: Int = 0 - 7
+    print(if (whole is Nat) "whole-nat" else "whole-not-nat")
+    print(if (whole is Int) "whole-int" else "whole-not-int")
+    print(if (frac is Int) "frac-int" else "frac-not-int")
+    print(if (pos is Nat) "pos-nat" else "pos-not-nat")
+    print(if (neg is Nat) "neg-nat" else "neg-not-nat")
+    print(classify(whole))
+    print(classify(0.0 - 3.0))
+    print(classify(frac))
+    print(toStr(whole / 2.0))
+    print(toStr(4.0 / 2.0))
+    print(toStr(3 / 2))
+}

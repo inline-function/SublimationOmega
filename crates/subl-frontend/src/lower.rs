@@ -3208,7 +3208,6 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(info) = self.resolve_struct(callee) {
-            let mut arg_ids: Vec<ExprId> = args.iter().map(|arg| self.expr(arg)).collect();
             let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
             if !type_args.is_empty() {
                 if type_args.len() != info.type_params.len() {
@@ -3235,11 +3234,40 @@ impl<'a> Lowerer<'a> {
                     );
                     subst.insert(index as u32, ty);
                 }
-            } else if !info.type_params.is_empty() {
-                for (field, arg) in info.fields.iter().zip(arg_ids.iter()) {
-                    let actual = self.type_of(*arg);
-                    unify_pattern(self.types, field.ty, actual, &mut subst);
+            }
+            // Bidirectional inference: use the expected result type to fill
+            // generic parameters before lowering the arguments.
+            if type_args.is_empty() && !info.type_params.is_empty() {
+                if let Some(expected) = expected {
+                    if self.expected_constrains(expected) {
+                        let params: Vec<TypeId> = (0..info.type_params.len())
+                            .map(|index| self.types.intern(Type::Param(index as u32)))
+                            .collect();
+                        let generic_ty = self.types.intern(Type::Named {
+                            def: info.def,
+                            args: params,
+                        });
+                        unify_pattern(self.types, generic_ty, expected, &mut subst);
+                    }
                 }
+            }
+            let mut arg_ids: Vec<ExprId> = Vec::new();
+            for (index, arg) in args.iter().enumerate() {
+                let field_ty = info
+                    .fields
+                    .get(index)
+                    .map(|field| self.substitute(field.ty, &subst));
+                let expected_arg = field_ty.filter(|ty| {
+                    !type_args.is_empty() || !contains_unbound_param(self.types, *ty, &subst)
+                });
+                let id = self.expr_expected(arg, expected_arg);
+                if type_args.is_empty() {
+                    if let Some(field) = info.fields.get(index) {
+                        let actual = self.type_of(id);
+                        unify_pattern(self.types, field.ty, actual, &mut subst);
+                    }
+                }
+                arg_ids.push(id);
             }
 
             let mut resolved_args = Vec::new();
@@ -8173,6 +8201,12 @@ impl<'a> Lowerer<'a> {
         scrutinee_ty: TypeId,
         span: subl_ir::Span,
     ) -> Option<Prop> {
+        if matches!(pattern, PatternAst::Wild) {
+            return Some(Prop {
+                kind: PropKind::True,
+                span,
+            });
+        }
         let term = self.resolve_term(scrutinee)?;
         match pattern {
             PatternAst::Nat(value) => Some(Prop {
@@ -8183,14 +8217,35 @@ impl<'a> Lowerer<'a> {
                 },
                 span,
             }),
-            PatternAst::Name(name) => {
-                let info = self.resolve_struct(name)?;
-                let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
-                Some(Prop {
-                    kind: PropKind::TypeOf { term, ty },
+            PatternAst::Str(value) => Some(Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: term,
+                    rhs: Term::Str(value.clone()),
+                },
+                span,
+            }),
+            PatternAst::Bool(value) => Some(Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: term,
+                    rhs: Term::Bool(*value),
+                },
+                span,
+            }),
+            PatternAst::Name(name) => match self.resolve_struct(name) {
+                Some(info) => {
+                    let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
+                    Some(Prop {
+                        kind: PropKind::TypeOf { term, ty },
+                        span,
+                    })
+                }
+                None => Some(Prop {
+                    kind: PropKind::True,
                     span,
-                })
-            }
+                }),
+            },
             PatternAst::Is { name, .. } => {
                 if let Some(info) = self.resolve_struct(name) {
                     let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
@@ -8214,6 +8269,22 @@ impl<'a> Lowerer<'a> {
         normalize_union(self.types, types.to_vec())
     }
 
+    /// Whether a value of function type can flow into `expected`. Used to give
+    /// a targeted diagnostic when `-> { ... }` was meant as a block (`:>`).
+    fn expected_accepts_function(&self, expected: Option<TypeId>) -> bool {
+        let Some(ty) = expected else {
+            return true;
+        };
+        match self.types.get(ty) {
+            Type::Fun { .. } | Type::Forall { .. } | Type::Prim(Prim::Any) | Type::Param(_) => true,
+            Type::Contract { base, .. } => self.expected_accepts_function(Some(*base)),
+            Type::Union(members) => members
+                .iter()
+                .any(|member| self.expected_accepts_function(Some(*member))),
+            _ => false,
+        }
+    }
+
     fn lower_when(
         &mut self,
         scrutinee: &ExprAst,
@@ -8229,6 +8300,8 @@ impl<'a> Lowerer<'a> {
 
         let mut covered: BTreeSet<DefId> = BTreeSet::new();
         let mut has_wild = false;
+        let mut bool_true = false;
+        let mut bool_false = false;
         let mut lowered = Vec::new();
         let mut result_ty: Option<TypeId> = None;
         let mut body_types: Vec<TypeId> = Vec::new();
@@ -8237,6 +8310,13 @@ impl<'a> Lowerer<'a> {
         let mut type_coverage: Vec<TypeId> = Vec::new();
 
         for arm in arms {
+            if arm.guard.is_none() {
+                match &arm.pattern {
+                    PatternAst::Bool(true) => bool_true = true,
+                    PatternAst::Bool(false) => bool_false = true,
+                    _ => {}
+                }
+            }
             if let PatternAst::Is { name, bindings } = &arm.pattern {
                 if bindings.is_empty() && self.resolve_struct(name).is_none() {
                     if let Some(ty) = self.resolve_value_type_name(name) {
@@ -8280,6 +8360,7 @@ impl<'a> Lowerer<'a> {
             }
             let saved = self.locals.clone();
             let saved_names = self.local_names.clone();
+            let has_wild_before = has_wild;
             let pattern = self.lower_pattern(
                 &arm.pattern,
                 scrutinee_ty,
@@ -8287,6 +8368,10 @@ impl<'a> Lowerer<'a> {
                 &mut has_wild,
                 arm.span,
             );
+            // A guarded wildcard/binding does not cover the remaining cases.
+            if arm.guard.is_some() && !has_wild_before {
+                has_wild = false;
+            }
 
             let mut branch_prop =
                 self.pattern_branch_prop(&arm.pattern, scrutinee, scrutinee_ty, arm.span);
@@ -8409,6 +8494,24 @@ impl<'a> Lowerer<'a> {
                 self.locals.insert(variable.clone(), narrowed_ty);
             }
 
+            if matches!(arm.body.kind, ExprKindAst::Lambda { params: None, .. })
+                && !self.expected_accepts_function(expected)
+            {
+                let expected_text = expected
+                    .map(|ty| type_label(self.types, self.symbols, ty))
+                    .unwrap_or_else(|| "非函数类型".to_string());
+                self.diags.push(Diagnostic {
+                    code: "W-ARROW-BLOCK".to_string(),
+                    severity: subl_ir::Severity::Warning,
+                    message: format!(
+                        "`->` 后的 `{{ ... }}` 被解析为 lambda，但这里期望 `{expected_text}`；如果要写语句块请使用 `:>`"
+                    ),
+                    span: Some(arm.body.span),
+                    notes: vec![
+                        "块分支语法是 `pattern :> { ... }`，`-> { ... }` 是零参 lambda".to_string(),
+                    ],
+                });
+            }
             let body = self.expr_expected(&arm.body, expected);
             let body = self.align_to_expected(body, expected, arm.span);
             let body_ty = self.type_of(body);
@@ -8439,8 +8542,9 @@ impl<'a> Lowerer<'a> {
         }
 
         self.facts.truncate(outer_len);
-        let mut exhaustive = has_wild;
-        if !has_wild {
+        let scrutinee_is_bool = matches!(self.types.get(scrutinee_ty), Type::Prim(Prim::Bool));
+        let mut exhaustive = has_wild || (scrutinee_is_bool && bool_true && bool_false);
+        if !exhaustive {
             exhaustive = match &union_members {
                 Some(_) => {
                     let members = self.union_members_of(scrutinee_ty);
@@ -8464,22 +8568,39 @@ impl<'a> Lowerer<'a> {
                             .any(|branch| is_subtype(self.types, scrutinee_ty, *branch))
                 }
             };
-            if !exhaustive {
-                self.diags.push(
-                    Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")
-                        .with_span(span),
-                );
-            } else if branch_props.len() > 1 {
-                let mut iter = branch_props.iter().cloned();
-                if let Some(mut disjunction) = iter.next() {
-                    for prop in iter {
-                        disjunction = Prop {
-                            kind: PropKind::Or(Box::new(disjunction), Box::new(prop)),
-                            span,
-                        };
-                    }
-                    self.facts.push(disjunction);
+        }
+        // For primitive scrutinees (notably Bool and guarded Nat patterns) fall
+        // back to the prover: the branch conditions' disjunction is exhaustive
+        // exactly when it is provably true.
+        if !exhaustive && matches!(self.types.get(scrutinee_ty), Type::Prim(_)) {
+            let mut iter = branch_props.iter().cloned();
+            if let Some(mut disjunction) = iter.next() {
+                for prop in iter {
+                    disjunction = Prop {
+                        kind: PropKind::Or(Box::new(disjunction), Box::new(prop)),
+                        span,
+                    };
                 }
+                if prove_with_types(self.types, &self.facts, &disjunction, None, self.nat_ty) {
+                    exhaustive = true;
+                }
+            }
+        }
+        if !exhaustive {
+            self.diags.push(
+                Diagnostic::error("E-NOT-EXHAUSTIVE", "`when` 没有覆盖所有可能分支")
+                    .with_span(span),
+            );
+        } else if !has_wild && branch_props.len() > 1 {
+            let mut iter = branch_props.iter().cloned();
+            if let Some(mut disjunction) = iter.next() {
+                for prop in iter {
+                    disjunction = Prop {
+                        kind: PropKind::Or(Box::new(disjunction), Box::new(prop)),
+                        span,
+                    };
+                }
+                self.facts.push(disjunction);
             }
         }
 
@@ -9585,7 +9706,19 @@ fn rename_prop_callee(prop: &Prop, from: &str, to: &str) -> Prop {
 fn type_label(types: &TypeTable, symbols: &SymbolTable, ty: TypeId) -> String {
     match types.get(ty) {
         Type::Prim(prim) => prim.name().to_string(),
-        Type::Named { def, .. } => symbols.get(*def).name.clone(),
+        Type::Named { def, args } => {
+            let name = symbols.get(*def).name.clone();
+            if args.is_empty() {
+                name
+            } else {
+                let rendered = args
+                    .iter()
+                    .map(|arg| type_label(types, symbols, *arg))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{name}[{rendered}]")
+            }
+        }
         Type::Io(inner) => format!("IO[{}]", type_label(types, symbols, *inner)),
         Type::Param(index) => format!("T{index}"),
         Type::Tuple(items) => {
@@ -11409,5 +11542,40 @@ mod union_tests {
             &expected_subst
         ));
         assert!(is_subtype(&types, actual, expected));
+    }
+}
+
+#[cfg(test)]
+mod feature_tests {
+    #[test]
+    fn warns_about_arrow_block_lambda() {
+        let ir = crate::compile_source(
+            "test.subl",
+            "fun f(x: Nat): Nat = when(x) {\n    0 -> { 1 }\n    _ -> 2\n}\n",
+        )
+        .expect("compile");
+        assert!(
+            ir.diags.iter().any(|diag| diag.code == "W-ARROW-BLOCK"),
+            "expected W-ARROW-BLOCK, got {:?}",
+            ir.diags
+        );
+    }
+
+    #[test]
+    fn type_mismatch_shows_generic_arguments() {
+        let ir = crate::compile_source(
+            "test.subl",
+            "struct Box[T](value: T)\nfun bad(b: Box[Nat]): Box[Str] = b",
+        )
+        .expect("compile");
+        assert!(
+            ir.diags.iter().any(|diag| {
+                diag.code == "E-TYPE-MISMATCH"
+                    && diag.message.contains("Box[Nat]")
+                    && diag.message.contains("Box[Str]")
+            }),
+            "expected generic type labels, got {:?}",
+            ir.diags
+        );
     }
 }

@@ -247,7 +247,9 @@ export const __rat = (numerator, denominator = 1n) => {
     denominator = -denominator;
   }
   const divisor = __gcd(numerator, denominator);
-  return { __rat: true, n: numerator / divisor, d: denominator / divisor };
+  const n = numerator / divisor;
+  const d = denominator / divisor;
+  return d === 1n ? n : { __rat: true, n, d };
 };
 
 export const __ratFromDecimal = (text) => {
@@ -257,7 +259,8 @@ export const __ratFromDecimal = (text) => {
   return __rat(numerator, denominator);
 };
 
-const __toRat = (value) => (__isRat(value) ? value : __rat(BigInt(value), 1n));
+const __toRat = (value) =>
+  __isRat(value) ? value : { __rat: true, n: BigInt(value), d: 1n };
 
 export const __num = {
   add: (a, b) =>
@@ -292,6 +295,11 @@ export const __num = {
           return __rat(a.n * b.d, a.d * b.n);
         })()
       : a / b,
+  ratDiv: (a, b) => {
+    a = __toRat(a);
+    b = __toRat(b);
+    return __rat(a.n * b.d, a.d * b.n);
+  },
   eq: (a, b) =>
     __isRat(a) || __isRat(b)
       ? (() => {
@@ -1621,7 +1629,11 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 BinOp::Add => Some("add"),
                 BinOp::Sub => Some("sub"),
                 BinOp::Mul => Some("mul"),
-                BinOp::Div => Some("div"),
+                BinOp::Div => Some(if is_rat_type(ir, ir.hir.expr(id).ty) {
+                    "ratDiv"
+                } else {
+                    "div"
+                }),
                 BinOp::Eq => Some("eq"),
                 BinOp::Ne => Some("ne"),
                 BinOp::Lt => Some("lt"),
@@ -1815,10 +1827,19 @@ fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
     }
 }
 
+fn is_rat_type(ir: &IrFile, ty: TypeId) -> bool {
+    match ir.types.get(ty) {
+        Type::Prim(Prim::Rat) => true,
+        Type::Union(members) => members.iter().any(|member| is_rat_type(ir, *member)),
+        Type::Contract { base, .. } => is_rat_type(ir, *base),
+        _ => false,
+    }
+}
+
 fn type_test(ir: &IrFile, ty: TypeId) -> String {
     match ir.types.get(ty) {
-        Type::Prim(Prim::Nat) => "(typeof __v === \"bigint\" && __v >= 0n)".to_string(),
-        Type::Prim(Prim::Int) => "(typeof __v === \"bigint\")".to_string(),
+        Type::Prim(Prim::Nat) => "(typeof __v === \"bigint\" && __v >= 0n) || (__v !== null && typeof __v === \"object\" && __v.__rat === true && __v.d === 1n && __v.n >= 0n)".to_string(),
+        Type::Prim(Prim::Int) => "(typeof __v === \"bigint\") || (__v !== null && typeof __v === \"object\" && __v.__rat === true && __v.d === 1n)".to_string(),
         Type::Prim(Prim::Rat) => {
             "(typeof __v === \"bigint\" || (__v !== null && typeof __v === \"object\" && __v.__rat === true))".to_string()
         }
