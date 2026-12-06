@@ -1,3 +1,5 @@
+[中文](../zh/examples.md) | English
+
 # Examples
 
 Every program under [`examples/`](../../examples/) is compiled by

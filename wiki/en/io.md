@@ -1,3 +1,5 @@
+[中文](../zh/io.md) | English
+
 # IO and effects
 
 Sublimation Omega is pure: functions return values, and effects are described

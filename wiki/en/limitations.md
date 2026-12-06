@@ -1,3 +1,5 @@
+[中文](../zh/limitations.md) | English
+
 # Limitations and troubleshooting
 
 This page lists deliberate language limits, current implementation gaps, and
@@ -46,7 +48,7 @@ them produces a dedicated diagnostic or a parse error:
 - `import` (modules are directories);
 - early `return`.
 
-See [`docs/spec/decisions.md`](../spec/decisions.md) D-013 and D-017 for the
+See [`docs/spec/decisions.md`](../../docs/spec/decisions.md) D-013 and D-017 for the
 rationale.
 
 ## Range semantics and status
@@ -98,7 +100,7 @@ the supported fragment, use a strategy (`#linarith`, `#ring`, `#auto`), or use
 `axiom` deliberately.
 
 See [prover](prover.md#known-limits) and
-[`docs/spec/PROVER.md`](../spec/PROVER.md).
+[`docs/spec/PROVER.md`](../../docs/spec/PROVER.md).
 
 ## Tooling gaps
 

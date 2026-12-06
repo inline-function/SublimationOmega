@@ -1,3 +1,5 @@
+[中文](../zh/getting-started.md) | English
+
 # Getting started
 
 This page takes you from a checkout to a running program, then shows the

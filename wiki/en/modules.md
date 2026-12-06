@@ -1,3 +1,5 @@
+[中文](../zh/modules.md) | English
+
 # Modules
 
 Sublimation Omega has **no import statements**. Modules are directories, and

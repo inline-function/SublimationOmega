@@ -1,3 +1,5 @@
+[中文](../zh/prover.md) | English
+
 # The prover
 
 Sublimation Omega has a built-in prover that checks preconditions,
@@ -6,7 +8,7 @@ postconditions, `@theorem`s and explicit proof statements. The v1 prover is
 available facts; if it rejects a valid goal, you must add facts, use a
 different strategy, or restructure the proof.
 
-The measured capability list is in [`docs/spec/PROVER.md`](../spec/PROVER.md).
+The measured capability list is in [`docs/spec/PROVER.md`](../../docs/spec/PROVER.md).
 
 ## Propositions
 
@@ -276,7 +278,7 @@ The filter postcondition says every `e` in the result satisfies the predicate;
 the lambda companion says `$filter(e) ↔ (e != 0)`. Combining them proves
 `e ≠ 0`. The full example is
 [`examples/proofs/context-filter`](../../examples/proofs/context-filter/main.subl),
-and the model is described in [`docs/spec/CONTEXT.md`](../spec/CONTEXT.md).
+and the model is described in [`docs/spec/CONTEXT.md`](../../docs/spec/CONTEXT.md).
 
 ## Definitional equality
 

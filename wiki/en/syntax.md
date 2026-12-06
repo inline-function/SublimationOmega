@@ -1,8 +1,10 @@
+[中文](../zh/syntax.md) | English
+
 # Syntax
 
 This page describes the surface syntax: tokens, expressions, blocks, patterns,
 lambdas, and the newline rules that most often surprise newcomers. The grammar
-draft is [`docs/spec/grammar.ebnf`](../spec/grammar.ebnf); this page explains it
+draft is [`docs/spec/grammar.ebnf`](../../docs/spec/grammar.ebnf); this page explains it
 with examples and notes where the implementation is stricter than the draft.
 
 ## Lexical structure

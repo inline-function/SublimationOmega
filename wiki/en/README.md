@@ -1,3 +1,5 @@
+[中文](../zh/README.md) | English
+
 # Sublimation Omega — Language Wiki
 
 Sublimation Omega is a small, statically typed, pure and total functional
@@ -13,7 +15,7 @@ designed around four ideas:
   `@theorem`s are checked by a built-in prover.
 
 This wiki is a practical, example-driven guide to the language as it exists in
-this repository. The normative material is in [`docs/spec/`](../spec/README.md);
+this repository. The normative material is in [`docs/spec/`](../../docs/spec/README.md);
 when this wiki and the spec disagree, the spec wins, and the difference is worth
 reporting.
 
@@ -99,13 +101,13 @@ A few points this snippet illustrates:
 
 The wiki is based on:
 
-- [`docs/spec/README.md`](../spec/README.md) — the overall language model.
-- [`docs/spec/grammar.ebnf`](../spec/grammar.ebnf) — the grammar draft.
-- [`docs/spec/decisions.md`](../spec/decisions.md) — locked decisions.
-- [`docs/spec/PROVER.md`](../spec/PROVER.md) — measured prover capabilities.
-- [`docs/spec/CONTEXT.md`](../spec/CONTEXT.md) — companion propositions.
-- [`docs/spec/THEOREMS.md`](../spec/THEOREMS.md) — theorem library and tactics.
-- [`docs/spec/PROGRESS.md`](../spec/PROGRESS.md) — implementation status.
+- [`docs/spec/README.md`](../../docs/spec/README.md) — the overall language model.
+- [`docs/spec/grammar.ebnf`](../../docs/spec/grammar.ebnf) — the grammar draft.
+- [`docs/spec/decisions.md`](../../docs/spec/decisions.md) — locked decisions.
+- [`docs/spec/PROVER.md`](../../docs/spec/PROVER.md) — measured prover capabilities.
+- [`docs/spec/CONTEXT.md`](../../docs/spec/CONTEXT.md) — companion propositions.
+- [`docs/spec/THEOREMS.md`](../../docs/spec/THEOREMS.md) — theorem library and tactics.
+- [`docs/spec/PROGRESS.md`](../../docs/spec/PROGRESS.md) — implementation status.
 - [`stdlib/`](../../stdlib/) — the actual v1 standard library.
 - [`examples/`](../../examples/README.md) — runnable, checked programs.
 - [`tests/conformance/cases/`](../../tests/conformance/README.md) — behavior
@@ -126,7 +128,7 @@ The wiki is based on:
 ## Related documents
 
 - [Repository README](../../README.md)
-- [Language spec overview](../spec/README.md)
+- [Language spec overview](../../docs/spec/README.md)
 - [Examples index](../../examples/README.md)
 - [LSP README](../../crates/subl-lsp/README.md)
 - [Conformance harness](../../tests/conformance/README.md)

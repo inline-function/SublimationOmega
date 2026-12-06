@@ -1,3 +1,5 @@
+[中文](../zh/tooling.md) | English
+
 # Tooling
 
 The repository ships four crates:
@@ -188,7 +190,7 @@ cargo run -p subl-frontend -- check examples/large-interpreter
 The frontend logs project load, parse, lower and total timings, plus individual
 function/extension timings above a threshold. The LSP also logs incremental
 analysis counters when this variable is set. See
-[`docs/spec/PERF.md`](../spec/PERF.md).
+[`docs/spec/PERF.md`](../../docs/spec/PERF.md).
 
 ## Formatting and linting
 

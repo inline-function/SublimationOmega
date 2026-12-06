@@ -1,3 +1,5 @@
+[中文](../zh/functions.md) | English
+
 # Functions
 
 Functions are pure, total and immutable. A function may be a top-level

@@ -1,31 +1,33 @@
-# Standard library (v1)
+[English](../en/stdlib.md) | 中文
 
-The v1 standard library lives in [`stdlib/`](../../stdlib/). It is compiled as
-a single module named `stdlib`, so all of its declarations are accessed as
-`stdlib::name` from other modules. There are no per-file submodules.
+# 标准库（v1）
+
+<a id="standard-library-v1"></a>
+
+v1 标准库位于 [`stdlib/`](../../stdlib/)。它被编译为名为 `stdlib` 的单一模块，因此其他模块通过 `stdlib::name` 访问它的所有声明。没有按文件划分的子模块。
 
 ```text
 mount stdlib ../../stdlib
 ```
 
-Mount paths are relative to the project directory. Examples under
-`examples/<name>/` use `../../stdlib`; a project directly under the repository
-root uses `../stdlib`. The two universal builtins are not in `stdlib`:
+挂载路径相对于项目目录。`examples/<name>/` 下的示例使用 `../../stdlib`；直接位于仓库根目录下的项目使用 `../stdlib`。两个通用内建不在 `stdlib` 中：
 
 ```subl
 print: (Str) => IO[Null]
 toStr: (Any) => Str
 ```
 
-The rest of this page lists the public surface. Signatures are copied from the
-`.subl` sources; when in doubt, the source is authoritative.
+本页其余部分列出公开接口。签名复制自 `.subl` 源码；有疑问时，以源码为准。
 
 ## `core`
 
-Host primitives and basic runtime types. All `@root` declarations are in
-[`stdlib/core.subl`](../../stdlib/core.subl).
+<a id="core"></a>
 
-### String, math and JSON helpers
+宿主原语与基本运行时类型。所有 `@root` 声明都在 [`stdlib/core.subl`](../../stdlib/core.subl) 中。
+
+### 字符串、数学与 JSON 辅助函数
+
+<a id="string-math-and-json-helpers"></a>
 
 ```subl
 strConcat(a: Str, b: Str): Str
@@ -41,7 +43,9 @@ jsonAt(json: Str, index: Nat): Str
 jsonToStr(value: Str): Str
 ```
 
-### IO roots
+### IO 根原语
+
+<a id="io-roots"></a>
 
 ```subl
 readLine(): IO[Str]
@@ -53,7 +57,9 @@ now(): IO[Int]
 rand(): IO[Rat]
 ```
 
-### Concurrency and IO constructors
+### 并发与 IO 构造子
+
+<a id="concurrency-and-io-constructors"></a>
 
 ```subl
 ioPure[A](value: A): IO[A]
@@ -74,7 +80,9 @@ raceAll[A](actions: List[IO[A]]): IO[Result[A, Str]]
 ioFinally[A](action: IO[A], cleanup: IO[Null]): IO[A]
 ```
 
-### Streams, servers and TLS
+### 流、服务端与 TLS
+
+<a id="streams-servers-and-tls"></a>
 
 ```subl
 struct Stream(handle: Nat)
@@ -101,11 +109,13 @@ closeStream(stream: Stream): IO[Null]
 withStream[A](stream: Stream, body: (Stream) => IO[Result[A, Str]]): IO[Result[A, Str]]
 ```
 
-See [IO](io.md) for sequencing, `do`, `<-`, cancellation and examples.
+关于串行、`do`、`<-`、取消和示例，参见 [IO](io.md)。
 
 ## `list`
 
-Source: [`stdlib/list.subl`](../../stdlib/list.subl).
+<a id="list"></a>
+
+源码：[`stdlib/list.subl`](../../stdlib/list.subl)。
 
 ```subl
 struct Nil
@@ -113,15 +123,16 @@ struct Cons[T](head: T, tail: List[T])
 type List[T] = Nil | Cons[T]
 ```
 
-`List[T]` is a persistent singly linked list. Values are built with
-`stdlib::Nil` and `stdlib::Cons` from outside the module:
+`List[T]` 是持久化的单链表。从模块外部用 `stdlib::Nil` 和 `stdlib::Cons` 构造值：
 
 ```subl
 var xs: stdlib::List[Nat] =
     stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil)))
 ```
 
-### Functions
+### 函数
+
+<a id="functions"></a>
 
 ```subl
 listLength[T](xs: List[T]): Nat
@@ -155,18 +166,18 @@ listZip[A, B](a: List[A], b: List[B]): List[Pair[A, B]]
 listUpdateAt[T](xs: List[T], index: Nat, value: T): List[T]
 ```
 
-Notes:
+说明：
 
-- `listGet` returns `Err("index out of bounds")` on an out-of-range index.
-- `listHead` / `listLast` return `Err("empty list")` when empty.
-- `listRange(n)` is the older helper; it produces the `n` values
-  `n-1, n-2, ..., 0`. `range(start, end)` is the ascending inclusive range used
-  by the `..` syntax.
-- `listTake`/`listDrop` are count-based and return `Nil` rather than failing.
+- `listGet` 在索引越界时返回 `Err("index out of bounds")`。
+- `listHead` / `listLast` 在列表为空时返回 `Err("empty list")`。
+- `listRange(n)` 是较早的辅助函数；它产生 `n` 个值 `n-1, n-2, ..., 0`。`range(start, end)` 是 `..` 语法使用的升序闭区间范围。
+- `listTake`/`listDrop` 基于数量，返回 `Nil` 而不是失败。
 
-### Extension methods
+### 扩展方法
 
-The same module declares extensions with contracts and companion facts:
+<a id="extension-methods"></a>
+
+同一模块还声明了带契约和伴生事实的扩展：
 
 ```subl
 fun List[T].filter[T](keep: (T) => Bool): List[T]<...>
@@ -177,7 +188,7 @@ fun List[T].take[T](count: Nat): List[T]<...>
 fun List[T].drop[T](count: Nat): List[T]<...>
 ```
 
-They are callable with method syntax:
+它们可以用方法语法调用：
 
 ```subl
 var evens = xs.filter({ x: Nat => stdlib::modNat(x, 2) == 0 })
@@ -185,17 +196,15 @@ var doubled = xs.map({ x: Nat => x * 2 })
 var combined = xs.append(xs)
 ```
 
-`%` is **not** an expression operator in v1; use `stdlib::modNat` or
-`x - (x / n) * n` in an integer context.
+在 v1 中，`%` **不是**表达式运算符；请使用 `stdlib::modNat`，或在整数上下文中使用 `x - (x / n) * n`。
 
-The extensions' postconditions express membership and length properties. Some
-membership facts are currently asserted with `axiom` inside the bodies; the
-interfaces are stable. See
-[`docs/spec/CONTEXT.md`](../spec/CONTEXT.md).
+这些扩展的后置条件表达成员关系和长度性质。目前有些成员关系事实是在函数体内用 `axiom` 断言的；接口是稳定的。参见 [`docs/spec/CONTEXT.md`](../../docs/spec/CONTEXT.md)。
 
 ## `optional`
 
-Source: [`stdlib/optional.subl`](../../stdlib/optional.subl).
+<a id="optional"></a>
+
+源码：[`stdlib/optional.subl`](../../stdlib/optional.subl)。
 
 ```subl
 struct NoValue
@@ -212,7 +221,7 @@ optionAndThen[T, U](o: Option[T], f: (T) => Option[U]): Option[U]
 optionToList[T](o: Option[T]): List[T]
 ```
 
-Example:
+示例：
 
 ```subl
 var o: stdlib::Option[Nat] = stdlib::some(3)
@@ -220,16 +229,17 @@ print(toStr(stdlib::optionGetOr(o, 0)))   // 3
 print(toStr(stdlib::optionGetOr(stdlib::none(), 0))) // 0
 ```
 
-The module also contains a small `NatOpt` demo (`optSome`, `optOrElse`) used by
-older examples. Prefer `Option[T]` in new code.
+该模块还包含一个小的 `NatOpt` 演示（`optSome`、`optOrElse`），供较早的示例使用。新代码中请优先使用 `Option[T]`。
 
-> Naming note: [`docs/spec/decisions.md`](../spec/decisions.md) D-003 describes
-> `Optional[T] = T | None`; the v1 stdlib exposes `Option[T]` with
-> `NoValue` / `SomeValue`. Use the stdlib names.
+> 命名说明：[`docs/spec/decisions.md`](../../docs/spec/decisions.md) D-003 描述的是
+> `Optional[T] = T | None`；v1 标准库提供的是带
+> `NoValue` / `SomeValue` 的 `Option[T]`。请使用标准库中的名称。
 
 ## `result`
 
-Source: [`stdlib/result.subl`](../../stdlib/result.subl).
+<a id="result"></a>
+
+源码：[`stdlib/result.subl`](../../stdlib/result.subl)。
 
 ```subl
 struct Ok[T](value: T)
@@ -247,13 +257,13 @@ resultMapErr[T, E, F](r: Result[T, E], f: (E) => F): Result[T, F]
 resultAndThen[T, U, E](r: Result[T, E], f: (T) => Result[U, E]): Result[U, E]
 ```
 
-`Result` is the language's error channel. There is no `panic`; roots such as
-`readFileResult` return `Result`. `Pair` and `StrPair` are used by the
-concurrency roots.
+`Result` 是语言的错误通道。没有 `panic`；诸如 `readFileResult` 的根原语返回 `Result`。`Pair` 与 `StrPair` 供并发根原语使用。
 
 ## `set`
 
-Source: [`stdlib/set.subl`](../../stdlib/set.subl).
+<a id="set"></a>
+
+源码：[`stdlib/set.subl`](../../stdlib/set.subl)。
 
 ```subl
 struct SetNil
@@ -272,13 +282,13 @@ setIntersect[T](a: Set[T], b: Set[T], eq: (T, T) => Bool): Set[T]
 setDifference[T](a: Set[T], b: Set[T], eq: (T, T) => Bool): Set[T]
 ```
 
-Equality is supplied explicitly as an `eq` function; there is no implicit
-`Eq` instance. A `Nat`-specific demo (`NSet`, `setEmpty`, `setContains`,
-`setAdd`, `setSize`, `setUnion`) is also present.
+相等性通过 `eq` 函数显式提供；没有隐式的 `Eq` 实例。还包含一个针对 `Nat` 的演示（`NSet`、`setEmpty`、`setContains`、`setAdd`、`setSize`、`setUnion`）。
 
 ## `map`
 
-Source: [`stdlib/map.subl`](../../stdlib/map.subl).
+<a id="map"></a>
+
+源码：[`stdlib/map.subl`](../../stdlib/map.subl)。
 
 ```subl
 struct MapNil
@@ -297,12 +307,13 @@ mapToList[K, V](m: Map[K, V]): List[Pair[K, V]]
 mapFromList[K, V](xs: List[Pair[K, V]], eq: (K, K) => Bool): Map[K, V]
 ```
 
-`mapLookup` returns the supplied default on a missing key. A `Nat`-specific
-demo (`NMap`, `mapEmpty`, `mapPut`, `mapGet`, `mapSize`) is also present.
+`mapLookup` 在键缺失时返回提供的默认值。还包含一个针对 `Nat` 的演示（`NMap`、`mapEmpty`、`mapPut`、`mapGet`、`mapSize`）。
 
 ## `math`
 
-Source: [`stdlib/math.subl`](../../stdlib/math.subl).
+<a id="math"></a>
+
+源码：[`stdlib/math.subl`](../../stdlib/math.subl)。
 
 ```subl
 sumTo(n: Nat): Nat
@@ -320,12 +331,13 @@ cube(n: Nat): Nat
 triangle(n: Nat): Nat
 ```
 
-`modNat(a, 0)` returns `a`. `triangle(n)` is `(n * (n + 1)) / 2` and relies on
-integer division in the `Nat` return context.
+`modNat(a, 0)` 返回 `a`。`triangle(n)` 是 `(n * (n + 1)) / 2`，依赖 `Nat` 返回上下文中的整除。
 
 ## `string`
 
-Source: [`stdlib/string.subl`](../../stdlib/string.subl).
+<a id="string"></a>
+
+源码：[`stdlib/string.subl`](../../stdlib/string.subl)。
 
 ```subl
 greet(name: Str): Str
@@ -337,12 +349,13 @@ strJoin(xs: List[Str], sep: Str): Str
 strSurround(left: Str, middle: Str, right: Str): Str
 ```
 
-`greet("ada")` is `"Hello, ada!"`; `shout` upper-cases it. These are ordinary
-library functions built on the `strConcat`/`strUpper` roots.
+`greet("ada")` 得到 `"Hello, ada!"`；`shout` 将其转为大写。这些是基于 `strConcat`/`strUpper` 根原语的普通库函数。
 
 ## `traits`
 
-Source: [`stdlib/traits.subl`](../../stdlib/traits.subl).
+<a id="traits"></a>
+
+源码：[`stdlib/traits.subl`](../../stdlib/traits.subl)。
 
 ```subl
 trait Show {
@@ -358,13 +371,13 @@ trait Ord[T] {
 }
 ```
 
-There are no default implementations and no `Functor`/`Applicative` in v1.
-A type satisfies a trait when visible extensions implement all members. See
-[functions](functions.md#traits-and-witnesses).
+v1 中没有默认实现，也没有 `Functor`/`Applicative`。当可见扩展实现了某个 trait 的全部成员时，该类型就满足这个 trait。参见 [functions](functions.md#traits-and-witnesses)。
 
 ## `theorems`
 
-Source: [`stdlib/theorems.subl`](../../stdlib/theorems.subl).
+<a id="theorems"></a>
+
+源码：[`stdlib/theorems.subl`](../../stdlib/theorems.subl)。
 
 ```subl
 addComm(a: Nat, b: Nat): Null<a + b = b + a>
@@ -374,22 +387,24 @@ mulOne(a: Nat): Null<a * 1 = a>
 mulZero(a: Nat): Null<a * 0 = 0>
 ```
 
-These are real `@theorem` declarations discharged by `#ring`. Use them through
-`∵ form, premises ∴ conclusion`; see [prover](prover.md#theorems) and
-[`docs/spec/THEOREMS.md`](../spec/THEOREMS.md).
+这些是真正的 `@theorem` 声明，由 `#ring` 完成证明。通过 `∵ form, premises ∴ conclusion` 使用它们；参见 [prover](prover.md#theorems) 和 [`docs/spec/THEOREMS.md`](../../docs/spec/THEOREMS.md)。
 
 ## `axioms`
 
-Source: [`stdlib/axioms.subl`](../../stdlib/axioms.subl).
+<a id="axioms"></a>
+
+源码：[`stdlib/axioms.subl`](../../stdlib/axioms.subl)。
 
 ```subl
 axiom 1 + 1 = 2
 axiom 2 + 2 = 4
 ```
 
-These are trusted global facts available when `stdlib` is mounted.
+这些是受信的全局事实，在挂载 `stdlib` 后可用。
 
-## Common usage
+## 常见用法
+
+<a id="common-usage"></a>
 
 ```subl
 fun main(): IO[Null] = do {
@@ -406,10 +421,4 @@ fun main(): IO[Null] = do {
 }
 ```
 
-The runnable example
-[`stdlib-list-v1`](../../tests/conformance/cases/stdlib-list-v1/main.subl)
-covers head/last/concat/flatMap/any/all/elem/sum/repeat/updateAt/zip.
-Additional conformance cases cover every module:
-`stdlib-list-v1`, `stdlib-map-v1`, `stdlib-math-v1`, `stdlib-optional-v1`,
-`stdlib-result-v1`, `stdlib-set-v1`, `stdlib-string-v1`, `stdlib-traits-v1`,
-`stdlib-collections`, `stdlib-list-index-slice-sort`.
+可运行示例 [`stdlib-list-v1`](../../tests/conformance/cases/stdlib-list-v1/main.subl) 覆盖 head/last/concat/flatMap/any/all/elem/sum/repeat/updateAt/zip。其他一致性用例覆盖每个模块：`stdlib-list-v1`、`stdlib-map-v1`、`stdlib-math-v1`、`stdlib-optional-v1`、`stdlib-result-v1`、`stdlib-set-v1`、`stdlib-string-v1`、`stdlib-traits-v1`、`stdlib-collections`、`stdlib-list-index-slice-sort`。

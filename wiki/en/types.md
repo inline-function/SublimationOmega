@@ -1,3 +1,5 @@
+[中文](../zh/types.md) | English
+
 # Types
 
 Sublimation Omega has a small, stable type system: primitive types, nominal

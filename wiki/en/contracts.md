@@ -1,3 +1,5 @@
+[中文](../zh/contracts.md) | English
+
 # Contracts
 
 Contracts are the language's refinement mechanism. A precondition is an
