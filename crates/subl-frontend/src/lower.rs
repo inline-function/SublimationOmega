@@ -80,12 +80,26 @@ fn verify_goal(
         return verify_goal(types, certificates, facts, lhs, self_term, nat_ty)
             && verify_goal(types, certificates, facts, rhs, self_term, nat_ty);
     }
-    if facts.iter().any(|fact| prop_eq_ignore_span(fact, goal)) {
+    // Postconditions mention `$`. Substitute the return term before the cheap
+    // structural/ring checks so `<$ = a + b>` is discharged without entering
+    // the full fact-based prover.
+    let substituted;
+    let fast_goal = match self_term {
+        Some(term) => {
+            substituted = subst_self(goal, Some(term));
+            &substituted
+        }
+        None => goal,
+    };
+    if facts
+        .iter()
+        .any(|fact| prop_eq_ignore_span(fact, fast_goal))
+    {
         return true;
     }
     // Cheap, sound normalization checks first: reflexive semiring identities and
     // closed-term simplification do not need the fact-based proof search.
-    if ring_prove(goal) || simp_prove(goal) {
+    if ring_prove(fast_goal) || simp_prove(fast_goal) {
         return true;
     }
     let proved = prove_with_types(types, facts, goal, self_term, nat_ty);
@@ -209,6 +223,39 @@ enum LookupResult {
 }
 
 pub fn lower(
+    source_hash: [u8; 32],
+    sources: Sources,
+    syntax: Syntax,
+    ast: Ast,
+    modules: Modules,
+    trusted_modules: BTreeSet<String>,
+    diags: Vec<Diagnostic>,
+) -> IrFile {
+    // Lowering recurses over source structure (blocks, bind chains, proof
+    // terms). Run it on a generously sized stack so large programs do not
+    // overflow the caller's default stack.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("subl-lower".to_string())
+            .stack_size(64 * 1024 * 1024)
+            .spawn_scoped(scope, move || {
+                lower_inner(
+                    source_hash,
+                    sources,
+                    syntax,
+                    ast,
+                    modules,
+                    trusted_modules,
+                    diags,
+                )
+            })
+            .expect("spawn lowering thread")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+fn lower_inner(
     source_hash: [u8; 32],
     sources: Sources,
     syntax: Syntax,

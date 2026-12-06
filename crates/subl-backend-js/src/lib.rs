@@ -1202,6 +1202,21 @@ export const __root = {
 "#;
 
 pub fn emit(ir: &IrFile, out_dir: &Path) -> Result<()> {
+    // JS emission is recursive over blocks, bind chains and expressions. A
+    // larger stack keeps deeply nested user programs (long `do` blocks, nested
+    // binds) from overflowing while the emitter walks the HIR.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("subl-emit".to_string())
+            .stack_size(64 * 1024 * 1024)
+            .spawn_scoped(scope, || emit_inner(ir, out_dir))
+            .expect("spawn emit thread")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+fn emit_inner(ir: &IrFile, out_dir: &Path) -> Result<()> {
     fs::create_dir_all(out_dir)
         .with_context(|| format!("创建输出目录 {} 失败", out_dir.display()))?;
     fs::write(out_dir.join("runtime.mjs"), RUNTIME).context("写入 runtime.mjs 失败")?;
@@ -1316,22 +1331,51 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 .join(", ");
             format!("{func}({args})")
         }
-        ExprKind::Then { first, rest } => format!(
-            "__io.then({}, {})",
-            emit_expr(ir, *first)?,
-            emit_expr(ir, *rest)?
-        ),
+        ExprKind::Then { first, rest } => {
+            // `do` blocks lower to a right-nested Then chain. Flatten the chain
+            // iteratively so very long blocks do not overflow the emitter stack.
+            let mut parts = vec![emit_expr(ir, *first)?];
+            let mut tail = *rest;
+            while let ExprKind::Then { first, rest } = ir.hir.expr(tail).kind.clone() {
+                parts.push(emit_expr(ir, first)?);
+                tail = rest;
+            }
+            let mut acc = emit_expr(ir, tail)?;
+            for part in parts.into_iter().rev() {
+                acc = format!("__io.then({part}, {acc})");
+            }
+            acc
+        }
         ExprKind::Pure { value } => format!("__io.pure({})", emit_expr(ir, *value)?),
         ExprKind::Bind {
             action,
             param,
             rest,
-        } => format!(
-            "__io.bind({}, ({}) => {})",
-            emit_expr(ir, *action)?,
-            sanitize(param),
-            emit_expr(ir, *rest)?
-        ),
+        } => {
+            // Flatten nested binds as well; each one becomes a JS arrow, but the
+            // emitter itself no longer recurses once per statement.
+            let mut bindings = vec![(*action, param.clone())];
+            let mut tail = *rest;
+            while let ExprKind::Bind {
+                action,
+                param,
+                rest,
+            } = ir.hir.expr(tail).kind.clone()
+            {
+                bindings.push((action, param));
+                tail = rest;
+            }
+            let mut acc = emit_expr(ir, tail)?;
+            for (action, param) in bindings.into_iter().rev() {
+                acc = format!(
+                    "__io.bind({}, ({}) => {})",
+                    emit_expr(ir, action)?,
+                    sanitize(&param),
+                    acc
+                );
+            }
+            acc
+        }
         ExprKind::Inst { value } => emit_expr(ir, *value)?,
         ExprKind::With {
             receiver,

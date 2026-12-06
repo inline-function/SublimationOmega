@@ -115,7 +115,29 @@ parse：约 20ms → 约 11ms
 并行解析不改变输出：对 `stdlib-usage` 连续 `emit --dump-ir` 三次，dump 的
 SHA256 完全相同。
 
-### 8. 综合结果
+### 9. `$` 后件快速路径
+
+`verify_goal` 在“直接命中事实 / `#ring` / `#simp`”之前，先把后件中的 `$`
+替换成函数体返回项。这样 `<$ = a + b>` 这类后件不会进入完整事实搜索。
+
+实测 `examples/large-interpreter/laws`：
+
+```text
+addNat / doubleNat / sum3 / tokenCount：约 65–84ms → 小于 1ms
+large-interpreter lower：约 800ms → 约 480ms
+```
+
+### 10. 深 IO 链鲁棒性
+
+长 `do` 块和长 `<-` 绑定链会把 HIR 变成很深的 `Then` / `Bind` 嵌套。此前
+JS 发射和前端 lowering 都会栈溢出。
+
+- 后端对 `Then` / `Bind` 链做迭代展平，不再逐层递归发射
+- 前端 lowering 与后端 JS 发射都在 64 MiB 栈线程上运行
+- 新增 conformance 回归：`deep-do-block`（80 条 print）与
+  `deep-bind-chain`（70 条 `<-` 绑定）
+
+### 11. 综合结果
 
 `tests/conformance/cases/stdlib-usage`（12 个文件，完整 stdlib）：
 
@@ -123,6 +145,14 @@ SHA256 完全相同。
 lower bodies：约 458ms → 约 45–55ms
 lower 总计：  约 480ms → 约 49–55ms
 compile 总计：约 500ms → 约 68–73ms
+```
+
+`examples/large-interpreter`（22 个文件，约 1660 行用户代码）：
+
+```text
+parse：约 119ms
+lower：约 480ms
+compile：约 540–950ms（debug，随系统负载波动）
 ```
 
 阶段计时现在还会输出 `lower fn-loop` 与 `lower ext-loop`，便于区分普通函数与
