@@ -2645,7 +2645,9 @@ fn ring_normalize(term: &Term) -> Term {
             let rhs = ring_normalize(rhs);
             match (&lhs, &rhs) {
                 (Term::Nat(0), Term::Nat(value)) if *value != 0 => Term::Nat(0),
-                (Term::Nat(left), Term::Nat(right)) if *right != 0 => Term::Nat(left / right),
+                (Term::Nat(left), Term::Nat(right)) if *right != 0 && left % right == 0 => {
+                    Term::Nat(left / right)
+                }
                 _ => Term::Div(Box::new(lhs), Box::new(rhs)),
             }
         }
@@ -3979,6 +3981,23 @@ mod tests {
             kind: PropKind::Rel { op, lhs, rhs },
             span: Span::new(FileId(0), 0, 0),
         }
+    }
+
+    #[test]
+    fn ring_does_not_truncate_division() {
+        let bad = rel(
+            RelOp::Eq,
+            Term::Div(Box::new(Term::Nat(3)), Box::new(Term::Nat(2))),
+            Term::Nat(1),
+        );
+        assert!(!ring_prove(&bad));
+
+        let exact = rel(
+            RelOp::Eq,
+            Term::Div(Box::new(Term::Nat(4)), Box::new(Term::Nat(2))),
+            Term::Nat(2),
+        );
+        assert!(ring_prove(&exact));
     }
 
     #[test]

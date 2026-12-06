@@ -2327,8 +2327,10 @@ impl<'a> Lowerer<'a> {
                 ast.span,
                 expected,
             ),
-            ExprKindAst::BinOp { op, lhs, rhs } => self.lower_binop(*op, lhs, rhs, ast.span),
-            ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span),
+            ExprKindAst::BinOp { op, lhs, rhs } => {
+                self.lower_binop(*op, lhs, rhs, ast.span, expected)
+            }
+            ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span, expected),
             ExprKindAst::When { scrutinee, arms } => {
                 self.lower_when(scrutinee, arms, ast.span, expected)
             }
@@ -3247,7 +3249,10 @@ impl<'a> Lowerer<'a> {
                             def: info.def,
                             args: params,
                         });
-                        unify_pattern(self.types, generic_ty, expected, &mut subst);
+                        let target = self
+                            .expected_member_type(expected, info.def)
+                            .unwrap_or(expected);
+                        unify_pattern(self.types, generic_ty, target, &mut subst);
                     }
                 }
             }
@@ -5768,12 +5773,20 @@ impl<'a> Lowerer<'a> {
         lhs: &ExprAst,
         rhs: &ExprAst,
         span: subl_ir::Span,
+        expected: Option<TypeId>,
     ) -> ExprId {
-        let lhs_id = self.expr(lhs);
-        let rhs_id = self.expr(rhs);
+        let operand_expected = if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
+            && expected.is_some_and(|ty| is_numeric(self.types, ty))
+        {
+            expected
+        } else {
+            None
+        };
+        let lhs_id = self.expr_expected(lhs, operand_expected);
+        let rhs_id = self.expr_expected(rhs, operand_expected);
         let lhs_ty = self.type_of(lhs_id);
         let rhs_ty = self.type_of(rhs_id);
-        let result_ty = self.binop_type(op, lhs_ty, rhs_ty, span);
+        let result_ty = self.binop_type(op, lhs_ty, rhs_ty, span, expected);
 
         self.hir.add_expr(
             ExprKind::BinOp {
@@ -7584,7 +7597,7 @@ impl<'a> Lowerer<'a> {
         let rest = if rest_stmts.is_empty() {
             self.null_expr(span)
         } else {
-            self.lower_block(rest_stmts, span)
+            self.lower_block(rest_stmts, span, None)
         };
         let rest = self.ensure_io(rest, span);
         let rest_ty = self.type_of(rest);
@@ -7604,7 +7617,12 @@ impl<'a> Lowerer<'a> {
         )
     }
 
-    fn lower_block(&mut self, stmts: &[StmtAst], span: subl_ir::Span) -> ExprId {
+    fn lower_block(
+        &mut self,
+        stmts: &[StmtAst],
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
         let saved = self.locals.clone();
         let saved_names = self.local_names.clone();
         let facts_mark = self.facts.len();
@@ -7881,7 +7899,7 @@ impl<'a> Lowerer<'a> {
                     let base_mark = self.facts.len();
 
                     self.facts.push(cond_prop.clone());
-                    let then_expr = self.lower_block(then_block, *proof_span);
+                    let then_expr = self.lower_block(then_block, *proof_span, None);
                     let then_facts = std::mem::take(&mut self.last_facts);
 
                     let (else_expr, else_facts) = if let Some(else_block) = else_block {
@@ -7890,7 +7908,7 @@ impl<'a> Lowerer<'a> {
                             kind: PropKind::Not(Box::new(cond_prop.clone())),
                             span: *proof_span,
                         });
-                        let expr = self.lower_block(else_block, *proof_span);
+                        let expr = self.lower_block(else_block, *proof_span, None);
                         (Some(expr), std::mem::take(&mut self.last_facts))
                     } else {
                         self.facts.truncate(base_mark);
@@ -7941,7 +7959,7 @@ impl<'a> Lowerer<'a> {
                         let arm_id = self.intern_prop(arm_prop.clone());
                         self.facts.truncate(base_mark);
                         self.facts.push(arm_prop);
-                        let expr = self.lower_block(&arm.body, arm.span);
+                        let expr = self.lower_block(&arm.body, arm.span, None);
                         let arm_facts = std::mem::take(&mut self.last_facts);
                         common = Some(match common {
                             None => {
@@ -8061,7 +8079,11 @@ impl<'a> Lowerer<'a> {
                     ));
                 }
                 StmtAst::Expr(expr) => {
-                    let id = self.expr(expr);
+                    let id = if last {
+                        self.expr_expected(expr, expected)
+                    } else {
+                        self.expr(expr)
+                    };
                     if last {
                         value = Some(id);
                     } else {
@@ -8282,6 +8304,29 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .any(|member| self.expected_accepts_function(Some(*member))),
             _ => false,
+        }
+    }
+
+    /// Given an expected union type and a constructor definition, return the
+    /// union member specialised with the expected type arguments.
+    fn expected_member_type(&mut self, expected: TypeId, member_def: DefId) -> Option<TypeId> {
+        match self.types.get(expected).clone() {
+            Type::Named { def, args } => {
+                let union = self.types.union_def(def)?.clone();
+                let member = *union
+                    .members
+                    .iter()
+                    .find(|member| type_head_def(self.types, **member) == Some(member_def))?;
+                let subst = union_substitution(self.types, &args, &BTreeMap::new());
+                Some(self.substitute(member, &subst))
+            }
+            Type::Union(members) => {
+                let member = *members
+                    .iter()
+                    .find(|member| type_head_def(self.types, **member) == Some(member_def))?;
+                Some(member)
+            }
+            _ => None,
         }
     }
 
@@ -8986,9 +9031,16 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn binop_type(&mut self, op: BinOp, lhs: TypeId, rhs: TypeId, span: subl_ir::Span) -> TypeId {
+    fn binop_type(
+        &mut self,
+        op: BinOp,
+        lhs: TypeId,
+        rhs: TypeId,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> TypeId {
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => {
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 if is_numeric(self.types, lhs) && is_numeric(self.types, rhs) {
                     match unify(self.types, lhs, rhs) {
                         Some(ty) => ty,
@@ -9006,6 +9058,35 @@ impl<'a> Lowerer<'a> {
                             .with_span(span),
                     );
                     lhs
+                }
+            }
+            BinOp::Div => {
+                if !(is_numeric(self.types, lhs) && is_numeric(self.types, rhs)) {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "除法需要数值操作数").with_span(span),
+                    );
+                    return lhs;
+                }
+                let unified = match unify(self.types, lhs, rhs) {
+                    Some(ty) => ty,
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-MISMATCH", "除法两侧类型不一致")
+                                .with_span(span),
+                        );
+                        lhs
+                    }
+                };
+                let expected_prim = expected.and_then(|ty| match self.types.get(ty) {
+                    Type::Prim(prim) => Some(*prim),
+                    _ => None,
+                });
+                match (expected_prim, self.types.get(unified).clone()) {
+                    (Some(Prim::Rat), _) => self.rat_ty,
+                    (Some(Prim::Nat), Type::Prim(Prim::Nat)) => self.nat_ty,
+                    (Some(Prim::Nat), _) => self.rat_ty,
+                    (Some(Prim::Int), Type::Prim(Prim::Nat) | Type::Prim(Prim::Int)) => unified,
+                    _ => self.rat_ty,
                 }
             }
             BinOp::Eq | BinOp::Ne => {

@@ -4,6 +4,14 @@ fun classify(x: Rat): Str = when(x) {
     _ -> "rat"
 }
 
+fun idiv(a: Int, b: Int): Int = a / b
+
+fun ndiv(a: Nat, b: Nat): Nat = a / b
+
+fun blockInteger(): Nat { 3 / 2 }
+
+fun blockRational(): Rat { 3 / 2 }
+
 fun main(): IO[Null] = do {
     var whole: Rat = 3.0
     var frac: Rat = 3.5
@@ -20,4 +28,8 @@ fun main(): IO[Null] = do {
     print(toStr(whole / 2.0))
     print(toStr(4.0 / 2.0))
     print(toStr(3 / 2))
+    print(toStr(idiv(3, 2)))
+    print(toStr(ndiv(3, 2)))
+    print(toStr(blockInteger()))
+    print(toStr(blockRational()))
 }

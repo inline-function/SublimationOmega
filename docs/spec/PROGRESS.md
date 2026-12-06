@@ -82,6 +82,8 @@
 - [x] 泛型构造子双向推断：返回类型可填充 `Phantom()` / `Queue(StackNil, StackNil)` 的类型参数
 - [x] 数值 `is` 值规则：整数 Rat 满足 `is Int`，非负 Int/Rat 满足 `is Nat`
 - [x] 整数 Rat 运行时统一为 BigInt；Rat 除法按结果类型选择有理除法，保持 `3.0 / 2.0 = 3/2`
+- [x] `/` 双向语义：无整数期望时默认 Rat（`3 / 2 = 3/2`）；期望 `Int` / `Nat` 的上下文保留整除
+- [x] `#ring` 只折叠整除，避免把 `3 / 2` 截断成 `1`
 - [x] 类型不匹配诊断打印泛型实参（`Box[Nat]` vs `Box[Str]`）
 - [x] 联合成员参数推断：`rightOf(Right("hi"))` 从 `Mix[A,B]` 的 `Right[B]` 成员推出 `B = Str`
 - [x] 未约束类型参数按变构默认：协变/中性 → `Nothing`，逆变 → `Any`，不变 → `E-CANNOT-INFER`

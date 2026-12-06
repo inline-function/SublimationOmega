@@ -2,7 +2,9 @@
 
 fun maxNat2(left: Nat, right: Nat): Nat = if (left > right) left else right
 
-fun isEvenNat(value: Nat): Bool = value - (value / 2) * 2 == 0
+fun natHalf(value: Nat): Nat = value / 2
+
+fun isEvenNat(value: Nat): Bool = value - natHalf(value) * 2 == 0
 
 fun natSum(values: stdlib::List[Nat]): Nat = when(values) {
     stdlib::Nil -> 0

@@ -25,6 +25,10 @@ fun boolInt(value: Bool): Int = if (value) 1 else 0
 
 fun truth(value: Int): Bool = value != 0
 
+fun intDiv(left: Int, right: Int): Int = left / right
+
+fun intHalf(value: Int): Int = value / 2
+
 fun evalFuel(): Nat = 1000000
 
 // ── Evaluation ──────────────────────────────────────────────────
@@ -172,7 +176,7 @@ fun eval(
 
 fun divResult(left: Int, right: Int): stdlib::Result[Int, Str] =
     if (right == 0) stdlib::Err("division by zero")
-    else stdlib::Ok(left / right)
+    else stdlib::Ok(intDiv(left, right))
 
 // Comparisons are inlined above so `eval` stays the only expression
 // recursion; `compareInts` only maps the operator to 0/1.
@@ -305,7 +309,7 @@ fun builtinMod(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
 
 fun modResult(left: Int, right: Int): stdlib::Result[Int, Str] =
     if (right == 0) stdlib::Err("mod by zero")
-    else stdlib::Ok(left - (left / right) * right)
+    else stdlib::Ok(left - intDiv(left, right) * right)
 
 fun builtinGcd(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
     when(twoArgs("gcd", args)) {
@@ -350,7 +354,7 @@ fun builtinEven(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
     when(oneArg("even", args)) {
         is stdlib::Err(message) -> stdlib::Err(message)
         is stdlib::Ok(value) -> stdlib::Ok(
-            boolInt(value - (value / 2) * 2 == 0)
+            boolInt(value - intHalf(value) * 2 == 0)
         )
     }
 
@@ -358,7 +362,7 @@ fun builtinOdd(args: stdlib::List[Int]): stdlib::Result[Int, Str] =
     when(oneArg("odd", args)) {
         is stdlib::Err(message) -> stdlib::Err(message)
         is stdlib::Ok(value) -> stdlib::Ok(
-            boolInt(value - (value / 2) * 2 != 0)
+            boolInt(value - intHalf(value) * 2 != 0)
         )
     }
 
