@@ -1,0 +1,75 @@
+// A reusable theorem kit.
+//
+// The first two theorems are structural inductions over a binary tree; the
+// next two are container lemmas over `stdlib::List`; `doublePositive` is a
+// pre/post theorem cited later with `∵ ... ∴ ...`.  `squeeze` is a small
+// Farkas-style obligation: `x <= y` and `y <= x` force `x = y`.
+
+struct Leaf
+struct Node(left: Tree, value: Nat, right: Tree)
+type Tree = Leaf | Node
+
+fun size(t: Tree): Nat = when(t) {
+    Leaf -> 0
+    is Node(l, v, r) -> 1 + size(l) + size(r)
+}
+
+fun total(t: Tree): Nat = when(t) {
+    Leaf -> 0
+    is Node(l, v, r) -> total(l) + v + total(r)
+}
+
+fun mirror(t: Tree): Tree = when(t) {
+    Leaf -> Leaf
+    is Node(l, v, r) -> Node(mirror(r), v, mirror(l))
+}
+
+@theorem
+fun mirrorSize(): Null<∀ t. (t : Tree) → size(mirror(t)) = size(t)> {}
+
+@theorem
+fun mirrorTotal(): Null<∀ t. (t : Tree) → total(mirror(t)) = total(t)> {}
+
+@theorem
+fun doublePositive(n: Int)<n > 0>: Null<n + n > 0> {}
+
+@theorem
+fun mapLength[T, U](): Null<
+    ∀ xs. (xs : stdlib::List[T]) → ∀ f. (f : (T) => U) →
+        stdlib::listLength(stdlib::listMap(xs, f)) = stdlib::listLength(xs)
+> {}
+
+@theorem
+fun filterBound[T](): Null<
+    ∀ xs. (xs : stdlib::List[T]) → ∀ keep. (keep : (T) => Bool) →
+        stdlib::listLength(stdlib::listFilter(xs, keep)) <= stdlib::listLength(xs)
+> {}
+
+fun squeeze(x: Int, y: Int)<x <= y ∧ y <= x>: Nat<x = y> = 0
+
+fun main(): IO[Null] = do {
+    var t: Tree = Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Node(Leaf, 4, Leaf)))
+    ∴ size(mirror(t)) = size(t)
+    ∴ total(mirror(t)) = total(t)
+    print(toStr(size(t)))
+    print(toStr(total(t)))
+
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil)))
+    var doubled = stdlib::listMap(xs, { x: Nat => x * 2 })
+    ∴ stdlib::listLength(doubled) = stdlib::listLength(xs)
+    print(toStr(stdlib::listLength(doubled)))
+    print(toStr(stdlib::listSum(doubled)))
+
+    var small = xs.filter({ x: Nat => x > 1 })
+    ∴ stdlib::listLength(small) <= stdlib::listLength(xs)
+    print(toStr(stdlib::listLength(small)))
+
+    axiom n : Int
+    axiom n > 0
+    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0, n : Int, n > 0
+    ∴ n + n > 0
+
+    squeeze(7, 7)
+    ∴ ∃ m. m + 1 = 3
+    print("theorems verified")
+}

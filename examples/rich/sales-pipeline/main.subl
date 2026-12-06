@@ -1,0 +1,93 @@
+// A sales report built from higher-order container operations.
+//
+// The example mixes records, a trait witness, lambdas, `map` / `filter` /
+// `fold`, list sorting and function composition.  `doubleAll`, `positives`
+// and `applyAll` carry length contracts; because the implementations call the
+// stdlib container methods, those postconditions are available at call sites.
+
+struct Sale(id: Str, region: Str, amount: Nat, refunded: Bool)
+
+trait Report {
+    fun line(): Str
+}
+
+fun Sale.line(): Str =
+    stdlib::strConcat(self.id,
+        stdlib::strConcat(":", stdlib::strConcat(self.region,
+            stdlib::strConcat(":", toStr(self.amount)))))
+
+fun Sale.net(): Nat = if (self.refunded) 0 else self.amount
+
+fun eqStr(a: Str, b: Str): Bool = a == b
+
+fun sameRegion(region: Str, s: Sale): Bool = eqStr(s.region, region)
+
+fun regionTotal(sales: stdlib::List[Sale], region: Str): Nat =
+    stdlib::listSum(stdlib::listMap(
+        stdlib::listFilter(sales, { s: Sale => sameRegion(region, s) }),
+        { s: Sale => s.net() }
+    ))
+
+fun doubleAll(xs: stdlib::List[Nat]): stdlib::List[Nat]<
+    stdlib::listLength($) = stdlib::listLength($1)
+> = xs.map({ x: Nat => x * 2 })
+
+fun positives(xs: stdlib::List[Int]): stdlib::List[Int]<
+    stdlib::listLength($) <= stdlib::listLength($1)
+> = xs.filter({ x: Int => x > 0 })
+
+fun applyAll(xs: stdlib::List[Nat], f: (Nat) => Nat): stdlib::List[Nat]<
+    stdlib::listLength($) = stdlib::listLength($1)
+> = xs.map(f)
+
+fun compose[A, B, C](f: (B) => C, g: (A) => B): (A) => C = { x: A => f(g(x)) }
+
+fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
+
+fun joinLines(acc: Str, s: Sale): Str =
+    if (stdlib::strIsEmpty(acc)) s.line()
+    else stdlib::strConcat(acc, stdlib::strConcat(" | ", s.line()))
+
+fun main(): IO[Null] = do {
+    var sales: stdlib::List[Sale] = stdlib::Cons(
+        Sale("s1", "north", 50, False),
+        stdlib::Cons(
+            Sale("s2", "south", 30, False),
+            stdlib::Cons(
+                Sale("s3", "north", 20, True),
+                stdlib::Cons(Sale("s4", "south", 40, False), stdlib::Nil)
+            )
+        )
+    )
+
+    print(toStr(regionTotal(sales, "north")))
+    print(toStr(regionTotal(sales, "south")))
+
+    var sorted = stdlib::listSort(sales, { a: Sale, b: Sale => a.amount < b.amount })
+    print(stdlib::listFold(sorted, "", joinLines))
+
+    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(3, stdlib::Nil)))
+    var doubled = doubleAll(xs)
+    ∴ stdlib::listLength(doubled) = stdlib::listLength(xs)
+    print(toStr(stdlib::listLength(doubled)))
+    print(toStr(stdlib::listSum(doubled)))
+
+    var ints: stdlib::List[Int] = stdlib::Cons(
+        0 - 1,
+        stdlib::Cons(0, stdlib::Cons(2, stdlib::Nil))
+    )
+    var kept = positives(ints)
+    ∴ stdlib::listLength(kept) <= stdlib::listLength(ints)
+    print(toStr(stdlib::listLength(kept)))
+
+    var inc = { x: Nat => x + 1 }
+    var dbl = { x: Nat => x * 2 }
+    var pipeline = compose(dbl, inc)
+    print(toStr(pipeline(5)))
+    print(toStr(applyTwice(inc, 3)))
+
+    var shown: Report = Sale("s5", "west", 99, False)
+    print(shown.line())
+
+    print(toStr(stdlib::listSum(applyAll(xs, inc))))
+}

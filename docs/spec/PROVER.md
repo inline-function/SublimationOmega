@@ -97,12 +97,13 @@ lowering 仍以 `Vec<Prop>` 作为事实流，但已引入 `ProofTask` 和
 
 证明器需要从 `∀ x. ¬Rational<x> → Irrational<x>` 和分支事实 `¬Rational<r>` 推出 `Irrational<r>`，再自动搜索 `∃ x y z` 的见证。这一条同时覆盖了量词实例化、蕴含消去、分支事实与存在见证。
 
-- `examples/proofs/propositional/`
-- `examples/proofs/quantifiers/`
 - `examples/proofs/linear-arithmetic/`
 - `examples/proofs/nat-induction/`
 - `examples/proofs/adt-induction/`
-- `examples/proofs/theorem-library/`
+- `examples/proofs/irrational-power/`
+- `examples/proofs/context-tour/`
+
+Small retired demos moved to `lasatong/`.
 
 ## 目前不能自动证明
 

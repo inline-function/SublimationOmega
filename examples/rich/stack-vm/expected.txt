@@ -1,0 +1,7 @@
+3
+stack[12]
+stack[25]
+stack[1,2]
+error: stack underflow
+error: bad program at dec
+stack[]

@@ -1,0 +1,109 @@
+// A ticket-gate state machine.
+//
+// `Gate` is a union of `Locked` and `Open(entries)`.  Events are values too,
+// so the whole workflow is a pure transition function plus a replay loop.
+// The final IO block renders a deterministic trace.  `insertCoin`,
+// `groupPass` and `closeGate` have checkable postconditions; call sites prove
+// whole-state equalities such as `groupPass(3, 2) = Open(5)`.
+
+struct Locked
+struct Open(entries: Nat)
+type Gate = Locked | Open
+
+struct Coin
+struct Push
+struct Pass
+type Event = Coin | Push | Pass
+
+trait Describe {
+    fun label(): Str
+}
+
+fun Gate.label(): Str = when(self) {
+    Locked -> "locked"
+    is Open(n) -> stdlib::strConcat("open:", toStr(n))
+}
+
+fun Event.label(): Str = when(self) {
+    Coin -> "coin"
+    Push -> "push"
+    Pass -> "pass"
+}
+
+fun entries(g: Gate): Nat = when(g) {
+    Locked -> 0
+    is Open(n) -> n
+}
+
+fun insertCoin(): Gate<$ = Open(0)> = Open(0)
+
+fun groupPass(n: Nat, count: Nat)<count > 0>: Gate<$ = Open($1 + $2)> =
+    Open(n + count)
+
+fun closeGate(): Gate<$ = Locked> = Locked
+
+fun step(g: Gate, e: Event): stdlib::Result[Gate, Str] = when(g) {
+    Locked -> when(e) {
+        Coin -> stdlib::Ok(insertCoin())
+        Push -> stdlib::Err("push while locked")
+        Pass -> stdlib::Err("pass while locked")
+    }
+    is Open(n) -> when(e) {
+        Coin -> stdlib::Err("already open")
+        Push -> stdlib::Ok(closeGate())
+        Pass -> stdlib::Ok(groupPass(n, 1))
+    }
+}
+
+fun replay(g: Gate, es: stdlib::List[Event]): stdlib::Result[Gate, Str] = when(es) {
+    stdlib::Nil -> stdlib::Ok(g)
+    is stdlib::Cons(h, t) -> when(step(g, h)) {
+        is stdlib::Ok(g2) -> replay(g2, t)
+        is stdlib::Err(msg) -> stdlib::Err(msg)
+    }
+}
+
+fun mapJoin[A](xs: stdlib::List[A], f: (A) => Str): Str =
+    stdlib::strJoin(stdlib::listMap(xs, f), " -> ")
+
+fun trace(es: stdlib::List[Event]): Str = mapJoin(es, { e: Event => e.label() })
+
+fun main(): IO[Null] = do {
+    var g0: Gate = Locked
+    var evs: stdlib::List[Event] = stdlib::Cons(
+        Coin,
+        stdlib::Cons(Pass, stdlib::Cons(Pass, stdlib::Nil))
+    )
+    print(trace(evs))
+    when(replay(g0, evs)) {
+        is stdlib::Ok(g) -> do {
+            print(g.label())
+            print(toStr(entries(g)))
+        }
+        is stdlib::Err(msg) -> print(msg)
+    }
+
+    var bad: stdlib::List[Event] = stdlib::Cons(Pass, stdlib::Nil)
+    when(replay(g0, bad)) {
+        is stdlib::Ok(g) -> print(g.label())
+        is stdlib::Err(msg) -> print(msg)
+    }
+
+    var g1 = insertCoin()
+    ∴ g1 = Open(0)
+    print(toStr(entries(g1)))
+
+    var g2 = groupPass(3, 2)
+    ∴ g2 = Open(5)
+    print(toStr(entries(g2)))
+
+    var closed = closeGate()
+    ∴ closed = Locked
+    print(closed.label())
+
+    var d: Describe = g2
+    print(d.label())
+    var ev: Event = Pass
+    var e: Describe = ev
+    print(e.label())
+}

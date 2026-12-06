@@ -1,0 +1,10 @@
+50
+70
+s3:north:20 | s2:south:30 | s4:south:40 | s1:north:50
+3
+12
+1
+12
+5
+s5:west:99
+9

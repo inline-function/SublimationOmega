@@ -1,0 +1,9 @@
+coin -> pass -> pass
+open:2
+2
+pass while locked
+0
+5
+locked
+open:5
+pass

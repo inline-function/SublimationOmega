@@ -1,0 +1,77 @@
+// A contract-rich ledger.
+//
+// `Account` carries a struct invariant (`balance >= 0`).  The arithmetic core
+// uses checked pre/postconditions with `$`, `$1`, `$2`; `applyTx` relies on
+// flow-sensitive facts to discharge the preconditions of `credit`/`debit`.
+// The transaction list is an ADT, so errors travel as `Result` values.
+
+struct Account(owner: Str, balance: Nat)<balance >= 0>
+
+struct Deposit(amount: Nat)
+struct Withdraw(amount: Nat)
+struct Fee(amount: Nat)
+type Tx = Deposit | Withdraw | Fee
+
+fun balanceOf(a: Account): Nat = a.balance
+
+fun openAccount(owner: Str, initial: Nat)<initial >= 0>: Account<$ = Account(owner, initial)> =
+    Account(owner, initial)
+
+fun credit(balance: Nat, amount: Nat)<amount > 0>: Nat<$ = $1 + $2> =
+    balance + amount
+
+fun debit(balance: Nat, amount: Nat)<amount > 0 ∧ amount <= balance>: Nat<$ = $1 - $2> =
+    balance - amount
+
+fun interest(balance: Nat, rate: Nat)<rate <= 100>: Nat<$ = $1 + ($1 * $2) / 100> =
+    balance + (balance * rate) / 100
+
+fun applyTx(balance: Nat, tx: Tx): stdlib::Result[Nat, Str] = when(tx) {
+    is Deposit(amount) -> if (amount < 1) stdlib::Err("zero deposit") else stdlib::Ok(credit(balance, amount))
+    is Withdraw(amount) -> if (amount < 1) stdlib::Err("zero withdrawal") else if (amount > balance) stdlib::Err("insufficient funds") else stdlib::Ok(debit(balance, amount))
+    is Fee(amount) -> if (amount < 1) stdlib::Err("zero fee") else if (amount > balance) stdlib::Err("fee exceeds balance") else stdlib::Ok(debit(balance, amount))
+}
+
+fun process(balance: Nat, txs: stdlib::List[Tx]): stdlib::Result[Nat, Str] = when(txs) {
+    stdlib::Nil -> stdlib::Ok(balance)
+    is stdlib::Cons(h, t) -> when(applyTx(balance, h)) {
+        is stdlib::Ok(next) -> process(next, t)
+        is stdlib::Err(msg) -> stdlib::Err(msg)
+    }
+}
+
+fun showResult(r: stdlib::Result[Nat, Str]): Str = when(r) {
+    is stdlib::Ok(n) -> stdlib::strConcat("balance=", toStr(n))
+    is stdlib::Err(msg) -> stdlib::strConcat("rejected: ", msg)
+}
+
+fun main(): IO[Null] = do {
+    var start = 100
+    var afterDeposit = credit(start, 25)
+    ∴ afterDeposit = 125
+
+    var afterWithdraw = debit(afterDeposit, 40)
+    ∴ afterWithdraw = 85
+    ∴ afterWithdraw + 40 = afterDeposit
+    print(toStr(afterDeposit))
+    print(toStr(afterWithdraw))
+
+    var acct = openAccount("ada", afterDeposit)
+    ∴ acct = Account("ada", 125)
+    print(acct.owner)
+    print(toStr(balanceOf(acct)))
+
+    print(toStr(interest(1000, 5)))
+
+    var txs: stdlib::List[Tx] = stdlib::Cons(
+        Deposit(50),
+        stdlib::Cons(Withdraw(30), stdlib::Cons(Fee(2), stdlib::Nil))
+    )
+    print(showResult(process(100, txs)))
+
+    var overdraw: stdlib::List[Tx] = stdlib::Cons(Withdraw(500), stdlib::Nil)
+    print(showResult(process(100, overdraw)))
+
+    var zero: stdlib::List[Tx] = stdlib::Cons(Deposit(0), stdlib::Nil)
+    print(showResult(process(100, zero)))
+}

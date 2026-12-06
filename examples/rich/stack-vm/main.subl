@@ -1,0 +1,107 @@
+// A tiny stack virtual machine.
+//
+// The instruction set and the machine error are ADTs.  `execute` is total:
+// every failure is returned as `Result`, never thrown.  `addProgram` carries a
+// checked postcondition about the size of the emitted program, so callers can
+// reason about it without inspecting the list.
+
+struct Push(value: Nat)
+struct Add
+struct Mul
+struct Dup
+struct Swap
+struct Dec
+type Instr = Push | Add | Mul | Dup | Swap | Dec
+
+struct Underflow
+struct BadProgram(at: Str)
+type VmError = Underflow | BadProgram
+
+fun showError(e: VmError): Str = when(e) {
+    Underflow -> "stack underflow"
+    is BadProgram(where) -> stdlib::strConcat("bad program at ", where)
+}
+
+fun step(stack: stdlib::List[Nat], instr: Instr): stdlib::Result[stdlib::List[Nat], VmError] = when(instr) {
+    is Push(v) -> stdlib::Ok(stdlib::Cons(v, stack))
+    Add -> when(stack) {
+        stdlib::Nil -> stdlib::Err(Underflow)
+        is stdlib::Cons(a, rest) -> when(rest) {
+            stdlib::Nil -> stdlib::Err(Underflow)
+            is stdlib::Cons(b, tail) -> stdlib::Ok(stdlib::Cons(a + b, tail))
+        }
+    }
+    Mul -> when(stack) {
+        stdlib::Nil -> stdlib::Err(Underflow)
+        is stdlib::Cons(a, rest) -> when(rest) {
+            stdlib::Nil -> stdlib::Err(Underflow)
+            is stdlib::Cons(b, tail) -> stdlib::Ok(stdlib::Cons(a * b, tail))
+        }
+    }
+    Dup -> when(stack) {
+        stdlib::Nil -> stdlib::Err(Underflow)
+        is stdlib::Cons(a, rest) -> stdlib::Ok(stdlib::Cons(a, stdlib::Cons(a, rest)))
+    }
+    Swap -> when(stack) {
+        stdlib::Nil -> stdlib::Err(Underflow)
+        is stdlib::Cons(a, rest) -> when(rest) {
+            stdlib::Nil -> stdlib::Err(Underflow)
+            is stdlib::Cons(b, tail) -> stdlib::Ok(stdlib::Cons(b, stdlib::Cons(a, tail)))
+        }
+    }
+    Dec -> when(stack) {
+        stdlib::Nil -> stdlib::Err(Underflow)
+        is stdlib::Cons(a, rest) -> if (a == 0) stdlib::Err(BadProgram("dec")) else stdlib::Ok(stdlib::Cons(a - 1, rest))
+    }
+}
+
+fun execute(stack: stdlib::List[Nat], code: stdlib::List[Instr]): stdlib::Result[stdlib::List[Nat], VmError] =
+    when(code) {
+        stdlib::Nil -> stdlib::Ok(stack)
+        is stdlib::Cons(h, t) -> when(step(stack, h)) {
+            is stdlib::Ok(next) -> execute(next, t)
+            is stdlib::Err(e) -> stdlib::Err(e)
+        }
+    }
+
+fun codeLength(code: stdlib::List[Instr]): Nat = stdlib::listLength(code)
+
+// The checked postcondition is discharged by unfolding the constructor spine.
+fun addProgram(a: Nat, b: Nat): stdlib::List[Instr]<
+    codeLength($) = 3
+> = stdlib::Cons(Push(a), stdlib::Cons(Push(b), stdlib::Cons(Add, stdlib::Nil)))
+
+fun renderStack(stack: stdlib::List[Nat]): Str =
+    stdlib::strJoin(stdlib::listMap(stack, { x: Nat => toStr(x) }), ",")
+
+fun showResult(r: stdlib::Result[stdlib::List[Nat], VmError]): Str = when(r) {
+    is stdlib::Ok(s) -> stdlib::strConcat("stack[", stdlib::strConcat(renderStack(s), "]"))
+    is stdlib::Err(e) -> stdlib::strConcat("error: ", showError(e))
+}
+
+fun main(): IO[Null] = do {
+    var prog = addProgram(7, 5)
+    ∴ codeLength(prog) = 3
+    print(toStr(codeLength(prog)))
+    print(showResult(execute(stdlib::Nil, prog)))
+
+    var mixed: stdlib::List[Instr] = stdlib::Cons(
+        Push(2),
+        stdlib::Cons(Push(3), stdlib::Cons(Add, stdlib::Cons(Dup, stdlib::Cons(Mul, stdlib::Nil))))
+    )
+    print(showResult(execute(stdlib::Nil, mixed)))
+
+    var swapped: stdlib::List[Instr] = stdlib::Cons(
+        Push(1),
+        stdlib::Cons(Push(2), stdlib::Cons(Swap, stdlib::Nil))
+    )
+    print(showResult(execute(stdlib::Nil, swapped)))
+
+    var underflow: stdlib::List[Instr] = stdlib::Cons(Push(1), stdlib::Cons(Add, stdlib::Nil))
+    print(showResult(execute(stdlib::Nil, underflow)))
+
+    var decZero: stdlib::List[Instr] = stdlib::Cons(Push(0), stdlib::Cons(Dec, stdlib::Nil))
+    print(showResult(execute(stdlib::Nil, decZero)))
+
+    print(showResult(execute(stdlib::Nil, stdlib::Nil)))
+}

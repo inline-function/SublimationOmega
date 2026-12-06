@@ -1,0 +1,140 @@
+// A precedence-aware parser and pretty-printer for a tiny expression
+// language.
+//
+// Tokens and syntax trees are ADTs.  The parser is written as three mutually
+// recursive functions; the `fuel` parameter is decreased on every recursive
+// call so the termination checker accepts the cycle.  Errors are values
+// (`ParseError`), and `parseAll` rejects trailing tokens.
+
+struct TNum(value: Nat)
+struct TIdent(name: Str)
+struct TPlus
+struct TStar
+struct TLParen
+struct TRParen
+type Token = TNum | TIdent | TPlus | TStar | TLParen | TRParen
+
+struct Num(value: Nat)
+struct Var(name: Str)
+struct Add(lhs: Expr, rhs: Expr)
+struct Mul(lhs: Expr, rhs: Expr)
+type Expr = Num | Var | Add | Mul
+
+struct Unexpected(token: Str)
+struct Expected(what: Str)
+struct Trailing(token: Str)
+type ParseError = Unexpected | Expected | Trailing
+
+fun tokenText(t: Token): Str = when(t) {
+    is TNum(n) -> toStr(n)
+    is TIdent(s) -> s
+    TPlus -> "+"
+    TStar -> "*"
+    TLParen -> "("
+    TRParen -> ")"
+}
+
+fun showError(e: ParseError): Str = when(e) {
+    is Unexpected(t) -> stdlib::strConcat("unexpected ", t)
+    is Expected(w) -> stdlib::strConcat("expected ", w)
+    is Trailing(t) -> stdlib::strConcat("trailing ", t)
+}
+
+fun parseAtom(ts: stdlib::List[Token], fuel: Nat): stdlib::Result[stdlib::Pair[Expr, stdlib::List[Token]], ParseError] =
+    if (fuel == 0) stdlib::Err(Expected("fuel"))
+    else when(ts) {
+        stdlib::Nil -> stdlib::Err(Expected("expression"))
+        is stdlib::Cons(h, rest) -> when(h) {
+            is TNum(n) -> stdlib::Ok(stdlib::Pair(Num(n), rest))
+            is TIdent(s) -> stdlib::Ok(stdlib::Pair(Var(s), rest))
+            is TLParen -> when(parseExpr(rest, fuel - 1)) {
+                is stdlib::Ok(inner) -> when(inner.second) {
+                    stdlib::Nil -> stdlib::Err(Expected("closing paren"))
+                    is stdlib::Cons(close, after) -> when(close) {
+                        is TRParen -> stdlib::Ok(stdlib::Pair(inner.first, after))
+                        else -> stdlib::Err(Expected("closing paren"))
+                    }
+                }
+                is stdlib::Err(e) -> stdlib::Err(e)
+            }
+            else -> stdlib::Err(Unexpected(tokenText(h)))
+        }
+    }
+
+fun parseTerm(ts: stdlib::List[Token], fuel: Nat): stdlib::Result[stdlib::Pair[Expr, stdlib::List[Token]], ParseError] =
+    if (fuel == 0) stdlib::Err(Expected("fuel"))
+    else when(parseAtom(ts, fuel - 1)) {
+        is stdlib::Err(e) -> stdlib::Err(e)
+        is stdlib::Ok(p) -> when(p.second) {
+            stdlib::Nil -> stdlib::Ok(p)
+            is stdlib::Cons(h, rest) -> when(h) {
+                is TStar -> when(parseTerm(rest, fuel - 1)) {
+                    is stdlib::Ok(q) -> stdlib::Ok(stdlib::Pair(Mul(p.first, q.first), q.second))
+                    is stdlib::Err(e) -> stdlib::Err(e)
+                }
+                else -> stdlib::Ok(p)
+            }
+        }
+    }
+
+fun parseExpr(ts: stdlib::List[Token], fuel: Nat): stdlib::Result[stdlib::Pair[Expr, stdlib::List[Token]], ParseError] =
+    if (fuel == 0) stdlib::Err(Expected("fuel"))
+    else when(parseTerm(ts, fuel - 1)) {
+        is stdlib::Err(e) -> stdlib::Err(e)
+        is stdlib::Ok(p) -> when(p.second) {
+            stdlib::Nil -> stdlib::Ok(p)
+            is stdlib::Cons(h, rest) -> when(h) {
+                is TPlus -> when(parseExpr(rest, fuel - 1)) {
+                    is stdlib::Ok(q) -> stdlib::Ok(stdlib::Pair(Add(p.first, q.first), q.second))
+                    is stdlib::Err(e) -> stdlib::Err(e)
+                }
+                else -> stdlib::Ok(p)
+            }
+        }
+    }
+
+fun parseAll(ts: stdlib::List[Token]): stdlib::Result[Expr, ParseError] =
+    when(parseExpr(ts, 100)) {
+        is stdlib::Err(e) -> stdlib::Err(e)
+        is stdlib::Ok(p) -> when(p.second) {
+            stdlib::Nil -> stdlib::Ok(p.first)
+            is stdlib::Cons(h, _) -> stdlib::Err(Trailing(tokenText(h)))
+        }
+    }
+
+fun render(e: Expr): Str = when(e) {
+    is Num(n) -> toStr(n)
+    is Var(s) -> s
+    is Add(a, b) -> stdlib::strConcat("(", stdlib::strConcat(render(a), stdlib::strConcat(" + ", stdlib::strConcat(render(b), ")"))))
+    is Mul(a, b) -> stdlib::strConcat("(", stdlib::strConcat(render(a), stdlib::strConcat(" * ", stdlib::strConcat(render(b), ")"))))
+}
+
+fun showResult(r: stdlib::Result[Expr, ParseError]): Str = when(r) {
+    is stdlib::Ok(e) -> render(e)
+    is stdlib::Err(err) -> showError(err)
+}
+
+fun main(): IO[Null] = do {
+    var mul: stdlib::List[Token] = stdlib::Cons(
+        TNum(1),
+        stdlib::Cons(TPlus, stdlib::Cons(TNum(2), stdlib::Cons(TStar, stdlib::Cons(TNum(3), stdlib::Nil))))
+    )
+    print(showResult(parseAll(mul)))
+
+    var paren: stdlib::List[Token] = stdlib::Cons(
+        TLParen,
+        stdlib::Cons(TIdent("x"), stdlib::Cons(TPlus, stdlib::Cons(TNum(2), stdlib::Cons(TRParen, stdlib::Nil))))
+    )
+    print(showResult(parseAll(paren)))
+
+    var missingRhs: stdlib::List[Token] = stdlib::Cons(TNum(1), stdlib::Cons(TStar, stdlib::Nil))
+    print(showResult(parseAll(missingRhs)))
+
+    var missingParen: stdlib::List[Token] = stdlib::Cons(
+        TLParen,
+        stdlib::Cons(TNum(1), stdlib::Cons(TPlus, stdlib::Cons(TNum(2), stdlib::Nil)))
+    )
+    print(showResult(parseAll(missingParen)))
+
+    print(toStr(stdlib::listLength(mul)))
+}

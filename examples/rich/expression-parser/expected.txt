@@ -1,0 +1,5 @@
+(1 + (2 * 3))
+(x + 2)
+expected expression
+expected closing paren
+5

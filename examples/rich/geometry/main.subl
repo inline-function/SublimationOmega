@@ -1,0 +1,65 @@
+// Geometry with integer coordinates and linear-arithmetic contracts.
+//
+// `clamp` is the main proof carrier: given `lo <= hi`, its result is proved to
+// stay inside the interval.  `squash` and `between` have obligations that are
+// discharged purely by linear arithmetic.  `Rect` carries a struct invariant
+// (`x1 <= x2 ∧ y1 <= y2`) checked at every construction.
+
+struct Point(x: Int, y: Int)
+struct Rect(x1: Int, y1: Int, x2: Int, y2: Int)<x1 <= x2 ∧ y1 <= y2>
+
+fun absDiff(a: Int, b: Int): Nat = stdlib::absInt(a - b)
+
+fun manhattan(p: Point, q: Point): Nat =
+    absDiff(p.x, q.x) + absDiff(p.y, q.y)
+
+// Postcondition: the result is inside the requested interval.
+fun clamp(x: Int, lo: Int, hi: Int)<lo <= hi>: Int<lo <= $ ∧ $ <= hi> =
+    if (x < lo) lo else if (x > hi) hi else x
+
+fun width(r: Rect): Int = r.x2 - r.x1
+
+fun height(r: Rect): Int = r.y2 - r.y1
+
+fun area(r: Rect): Int = width(r) * height(r)
+
+fun contains(r: Rect, p: Point): Bool =
+    r.x1 <= p.x && p.x <= r.x2 && r.y1 <= p.y && p.y <= r.y2
+
+fun midpoint(a: Point, b: Point): Point =
+    Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+
+// Farkas-style obligation: two opposite inequalities force equality.
+fun squash(x: Int, y: Int)<x <= y ∧ y <= x>: Nat<x = y> = 0
+
+fun between(x: Int, lo: Int, hi: Int)<lo <= x ∧ x <= hi>: Nat = 0
+
+fun main(): IO[Null] = do {
+    var p = Point(0 - 3, 4)
+    var q = Point(2, 8)
+    print(toStr(manhattan(p, q)))
+
+    var r = Rect(1, 2, 8, 9)
+    print(toStr(width(r)))
+    print(toStr(height(r)))
+    print(toStr(area(r)))
+
+    var inside = Point(5, 5)
+    if (contains(r, inside)) print("inside") else print("outside")
+    var outside = Point(10, 5)
+    if (contains(r, outside)) print("inside") else print("outside")
+
+    print(toStr(clamp(42, 0, 10)))
+    print(toStr(clamp(0 - 7, 0, 10)))
+    print(toStr(clamp(7, 0, 10)))
+    ∴ clamp(42, 0, 10) = 10
+    ∴ clamp(0 - 7, 0, 10) = 0
+
+    var m = midpoint(Point(1, 2), Point(9, 10))
+    print(toStr(m.x))
+    print(toStr(m.y))
+
+    squash(7, 7)
+    between(4, 1, 8)
+    print("geometry verified")
+}
