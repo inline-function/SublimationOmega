@@ -3,7 +3,7 @@
 
 struct Queue[T](front: Stack[T], back: Stack[T])
 
-fun queueEmpty[T](): Queue[T] = Queue[T](StackNil, StackNil)
+fun queueEmpty[T](): Queue[T] = Queue(StackNil, StackNil)
 
 fun queuePush[T](queue: Queue[T], value: T): Queue[T] =
     Queue(queue.front, StackCons(value, queue.back))
