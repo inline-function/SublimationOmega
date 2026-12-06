@@ -471,6 +471,10 @@ fn clone_expr(ast: &parser::ExprAst) -> parser::ExprAst {
             parser::ExprKindAst::Tuple(items) => {
                 parser::ExprKindAst::Tuple(items.iter().map(clone_expr).collect())
             }
+            parser::ExprKindAst::Range { start, end } => parser::ExprKindAst::Range {
+                start: Box::new(clone_expr(start)),
+                end: Box::new(clone_expr(end)),
+            },
             parser::ExprKindAst::Is { value, target } => parser::ExprKindAst::Is {
                 value: Box::new(clone_expr(value)),
                 target: clone_is_target(target),

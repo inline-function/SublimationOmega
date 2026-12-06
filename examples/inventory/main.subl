@@ -10,14 +10,14 @@ fun joinSkus(acc: Str, it: Item): Str =
     stdlib::strConcat(acc, stdlib::strConcat(it.sku, ";"))
 
 fun main(): IO[Null] = do {
-    var items: stdlib::List[Item] = stdlib::Cons(
+    var items = stdlib::Cons(
         Item("apple", 3, 2),
         stdlib::Cons(Item("pear", 5, 1), stdlib::Cons(Item("kiwi", 2, 7), stdlib::Nil))
     )
     print(toStr(stdlib::listSum(stdlib::listMap(items, itemTotal))))
-    var cheap = stdlib::listFilter(items, { it: Item => it.price < 4 })
+    var cheap = stdlib::listFilter(items, { it => it.price < 4 })
     print(toStr(stdlib::listLength(cheap)))
-    var sorted = stdlib::listSort(items, { a: Item, b: Item => a.price < b.price })
+    var sorted = stdlib::listSort(items, { a, b => a.price < b.price })
     print(stdlib::listFold(sorted, "", joinSkus))
     var shown: stdlib::Show = Item("apple", 3, 2)
     print(shown.show())

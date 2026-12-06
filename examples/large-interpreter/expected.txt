@@ -44,4 +44,6 @@ let ident(x) = number(7) in ident(x) + number(1) <end>
 6
 7
 5
+5
+4
 3

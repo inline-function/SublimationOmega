@@ -7,7 +7,7 @@ fun nonzero(xs: stdlib::List[Nat], e: Nat): stdlib::List[Nat]<
 > = xs.filter({ $ != 0 })
 
 fun main(): IO[Null] = do {
-    var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
+    var xs = stdlib::Cons(1, stdlib::Cons(0, stdlib::Nil))
     var ys = nonzero(xs, 1)
     print(toStr(stdlib::listLength(ys)))
 }

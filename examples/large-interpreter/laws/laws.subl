@@ -15,5 +15,7 @@ fun ringCheck(a: Nat, b: Nat): Nat {
 
 fun safeDiv(a: Int, b: Int)<$2 != 0>: Int = a / b
 
+fun safeHalf(value: Nat)<value > 0>: Nat<$ * 2 <= value> = value / 2
+
 fun tokenCount(tokens: stdlib::List[syntax::Token]): Nat<$ = stdlib::listLength(tokens) - 1> =
     stdlib::listLength(tokens) - 1

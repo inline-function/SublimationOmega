@@ -206,6 +206,10 @@ pub enum ExprKindAst {
     ParamRef(u32),
     Var(String),
     Tuple(Vec<ExprAst>),
+    Range {
+        start: Box<ExprAst>,
+        end: Box<ExprAst>,
+    },
     Is {
         value: Box<ExprAst>,
         target: IsTargetAst,
@@ -1411,6 +1415,29 @@ impl Parser {
                 };
                 lhs = ExprNode {
                     ast: ExprAst { kind, span },
+                    node,
+                    start,
+                    end,
+                };
+                continue;
+            }
+            if self.at(|kind| matches!(kind, TokenKind::DotDot)) && min_precedence <= 4 {
+                self.pos += 1;
+                let rhs = self.parse_binary(5)?;
+                let start = lhs.start;
+                let end = rhs.end;
+                let span = lhs.ast.span.merge(rhs.ast.span);
+                let node = self.add_expr_node(start, end, SyntaxKind::Expr);
+                let start_ast = lhs.ast;
+                let end_ast = rhs.ast;
+                lhs = ExprNode {
+                    ast: ExprAst {
+                        kind: ExprKindAst::Range {
+                            start: Box::new(start_ast),
+                            end: Box::new(end_ast),
+                        },
+                        span,
+                    },
                     node,
                     start,
                     end,

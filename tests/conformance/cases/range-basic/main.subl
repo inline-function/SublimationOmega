@@ -1,0 +1,9 @@
+fun main(): IO[Null] = do {
+    print(toStr(stdlib::listLength(1..10)))
+    print(toStr(stdlib::listSum(1..10)))
+    print(toStr(stdlib::listLength(5..1)))
+    print(toStr(stdlib::listLength(1..1)))
+    print(toStr(stdlib::listLength(1 + 1..3 * 2)))
+    print(toStr(stdlib::listSum(stdlib::listMap(1..3, { x: Nat => x * x }))))
+    print(toStr(stdlib::listLength(10..10)))
+}

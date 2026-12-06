@@ -44,9 +44,9 @@ fun eval(e: Expr): stdlib::Result[Int, Str] = when(e) {
 fun safeDiv(a: Int, b: Int)<$2 != 0>: Int = a / b
 
 fun main(): IO[Null] = do {
-    var expr: Expr = Add(Lit(1), Mul(Lit(2), Sub(Lit(10), Lit(4))))
+    var expr = Add(Lit(1), Mul(Lit(2), Sub(Lit(10), Lit(4))))
     print(toStr(stdlib::resultGetOr(eval(expr), 0)))
-    var bad: Expr = Div(Lit(1), Lit(0))
+    var bad = Div(Lit(1), Lit(0))
     print(if (stdlib::resultIsErr(eval(bad))) "error" else "ok")
     print(toStr(safeDiv(10, 2)))
 }

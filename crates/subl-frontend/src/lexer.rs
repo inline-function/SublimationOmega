@@ -230,7 +230,14 @@ impl<'a> Lexer<'a> {
             ':' => TokenKind::Colon,
             '=' => TokenKind::Eq,
             ',' => TokenKind::Comma,
-            '.' => TokenKind::Dot,
+            '.' => {
+                if self.peek_char() == Some('.') {
+                    self.bump_char();
+                    TokenKind::DotDot
+                } else {
+                    TokenKind::Dot
+                }
+            }
             '#' => TokenKind::Hash,
             '@' => TokenKind::At,
             '$' => {

@@ -21,7 +21,7 @@ fun count(t: Tree): Nat = when(t) {
 }
 
 fun main(): IO[Null] = do {
-    var t: Tree = Node(1, Node(2, Node(3, Leaf)))
+    var t = Node(1, Node(2, Node(3, Leaf)))
     print(toStr(count(t)))
     print(if (oddDepth(t)) "odd" else "even")
     print(if (evenDepth(Leaf)) "even" else "odd")

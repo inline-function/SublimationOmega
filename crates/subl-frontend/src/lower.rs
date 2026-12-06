@@ -2330,6 +2330,7 @@ impl<'a> Lowerer<'a> {
             ExprKindAst::BinOp { op, lhs, rhs } => {
                 self.lower_binop(*op, lhs, rhs, ast.span, expected)
             }
+            ExprKindAst::Range { start, end } => self.lower_range(start, end, ast.span),
             ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span, expected),
             ExprKindAst::When { scrutinee, arms } => {
                 self.lower_when(scrutinee, arms, ast.span, expected)
@@ -5795,6 +5796,42 @@ impl<'a> Lowerer<'a> {
                 rhs: rhs_id,
             },
             result_ty,
+            span,
+        )
+    }
+
+    fn lower_range(&mut self, start: &ExprAst, end: &ExprAst, span: subl_ir::Span) -> ExprId {
+        let start_id = self.expr_expected(start, Some(self.nat_ty));
+        let end_id = self.expr_expected(end, Some(self.nat_ty));
+        self.expect_ty(
+            self.type_of(start_id),
+            self.nat_ty,
+            start.span,
+            "range 起点必须是 `Nat`",
+        );
+        self.expect_ty(
+            self.type_of(end_id),
+            self.nat_ty,
+            end.span,
+            "range 终点必须是 `Nat`",
+        );
+        let Some(sig) = self.resolve_sig("stdlib.range") else {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-NAME-UNKNOWN",
+                    "range 语法需要挂载 stdlib（`stdlib::range`）",
+                )
+                .with_span(span),
+            );
+            return self.error_expr(span);
+        };
+        let ret = sig.ret;
+        self.hir.add_expr(
+            ExprKind::Call {
+                callee: Callee::Def(sig.id),
+                args: vec![start_id, end_id],
+            },
+            ret,
             span,
         )
     }

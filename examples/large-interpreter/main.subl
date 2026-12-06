@@ -67,12 +67,12 @@ fun main(): IO[Null] = do {
     print(drawnQueue.render())
 
     print("== nat lists ==")
-    var range = data::natRange(1, 5)
+    var range = 1..5
     print(data::natRender(range))
     print(toStr(data::natSum(range)))
     print(toStr(data::natMax(range, 0)))
     print(toStr(data::natCountEven(range)))
-    print(data::natRender(data::natTake(data::natRange(1, 10), 3)))
+    print(data::natRender(data::natTake(1..10, 3)))
     print(data::natRender(data::natDoubleAll(range)))
     print(data::natRender(data::natEvenOnly(range)))
 
@@ -82,5 +82,7 @@ fun main(): IO[Null] = do {
     print(toStr(laws::sum3(1, 2, 3)))
     print(toStr(laws::ringCheck(2, 5)))
     print(toStr(laws::safeDiv(10, 2)))
+    print(toStr(laws::safeHalf(10)))
+    print(toStr(data::natHalf(9)))
     print(toStr(laws::tokenCount(lexer::lex("\"1 + 2\""))))
 }

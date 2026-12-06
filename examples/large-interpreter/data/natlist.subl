@@ -2,7 +2,7 @@
 
 fun maxNat2(left: Nat, right: Nat): Nat = if (left > right) left else right
 
-fun natHalf(value: Nat): Nat = value / 2
+fun natHalf(value: Nat): Nat<$ * 2 <= value> = value / 2
 
 fun isEvenNat(value: Nat): Bool = value - natHalf(value) * 2 == 0
 

@@ -49,6 +49,12 @@ fun listReverse[T](xs: List[T]): List[T] = listReverseOnto(xs, Nil)
 fun listRange(n: Nat): List[Nat] =
     if (n == 0) Nil else Cons(n - 1, listRange(n - 1))
 
+fun rangeFrom(start: Nat, count: Nat): List[Nat] =
+    if (count == 0) Nil else Cons(start, rangeFrom(start + 1, count - 1))
+
+fun range(start: Nat, end: Nat): List[Nat] =
+    if (start > end) Nil else rangeFrom(start, end - start + 1)
+
 fun listFold[T, U](xs: List[T], init: U, step: (U, T) => U): U = when(xs) {
     Nil -> init
     is Cons(h, t) -> listFold(t, step(init, h), step)
