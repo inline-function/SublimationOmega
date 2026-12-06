@@ -33,9 +33,16 @@
   }
 
   function initLang() {
-    setLang(storage.get('subl-lang', 'zh'));
+    const pageLang = document.documentElement.getAttribute('data-lang') || 'zh';
+    const isDocsPage = document.body.classList.contains('page-docs');
+    setLang(isDocsPage ? pageLang : storage.get('subl-lang', pageLang));
     document.querySelectorAll('[data-set-lang]').forEach((button) => {
       button.addEventListener('click', () => setLang(button.getAttribute('data-set-lang')));
+    });
+    document.querySelectorAll('[data-lang-target]').forEach((link) => {
+      link.addEventListener('click', () => {
+        storage.set('subl-lang', link.getAttribute('data-lang-target'));
+      });
     });
   }
 

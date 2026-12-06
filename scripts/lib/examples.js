@@ -29,6 +29,29 @@ function parseExampleDescriptions(readme) {
   return map;
 }
 
+const DESC_ZH = {
+  calculator: 'ADT、递归求值器、Result、$n 契约、调用点证明',
+  inventory: '记录、List、高阶函数、Show witness',
+  sorting: '比较器作为值、listSort / listFilter / listMap',
+  traits: 'trait 值、witness 派发、隐式上转',
+  mutual: '互递归与大小变化终止检查',
+  'text-io': 'IO、do、<-、文件根',
+  'proofs/linear-arithmetic': 'Int / Rat 上的 Farkas / 线性算术',
+  'proofs/nat-induction': '线性目标的 Nat 自动归纳',
+  'proofs/adt-induction': 'List 上的结构归纳（append 长度）',
+  'proofs/context-tour':
+    '完整上下文巡游：自然事实、契约、$ / $n、伴生命题、分支、结构体约束、定理复用、witness、策略、算术 / 归纳',
+  'proofs/irrational-power': '存在无理数 x、y 使 x^y 为有理数',
+  'proofs/context-filter': '函数值伴生命题与 filter 成员桥',
+  'rich/stack-vm': '栈式虚拟机：Instr / VmError ADT、递归解释器、Result、穷尽 when、codeLength 后件',
+  'rich/ledger': '契约丰富的账本：结构体不变量、$ / $1 / $2、交易 ADT、分支事实、调用点算术',
+  'rich/theorem-kit': '可复用定理库：树与 List 结构归纳、∵ / ∴、witness、Farkas 算术',
+  'rich/turnstile': '状态机：ADT、Result 短路、状态转移后件、trait 扩展、泛型、do IO',
+  'rich/expression-parser': '递归下降解析器与序列化器：优先级、fuel 终止、错误值',
+  'rich/geometry': '整数几何与线性算术契约：区间后件、Farkas 等式、结构体不变量',
+  'rich/sales-pipeline': '高阶容器管线：记录、trait witness、lambda、filter / map / fold / sort、函数值',
+};
+
 function autoTags(description) {
   const text = description.toLowerCase();
   const tags = [];
@@ -96,6 +119,7 @@ function loadExamples(root, base) {
       rich: rel.startsWith('rich/'),
       title: name.replace(/-/g, ' '),
       description,
+      descriptionZh: DESC_ZH[rel] || description,
       tags: info.tags || autoTags(description),
       icon: info.icon || 'cartridge',
       featured: Boolean(info.featured),

@@ -42,13 +42,14 @@ function brand(base) {
 }
 
 function nav(options) {
-  const { base, lang, active = '', docsHref, langHref, langLabel, showLang = true } = options;
+  const { base, lang, active = '', docsHref, langHref, langLabel, langTarget, showLang = true } = options;
   const docs = docsHref || `${base}docs/${lang}/`;
-  const docsAttr = !langHref && active === '' ? ' data-docs-link' : '';
+  const docsAttr = !langHref ? ' data-docs-link' : '';
+  const target = langTarget || (lang === 'zh' ? 'en' : 'zh');
   const toggle = !showLang
     ? ''
     : langHref
-      ? `<a class="lang-link" href="${langHref}" title="Switch language">${langLabel}</a>`
+      ? `<a class="lang-link" href="${langHref}" data-lang-target="${target}" title="Switch language">${langLabel}</a>`
       : `<div class="lang-switch" role="group" aria-label="Language">
 <button type="button" data-set-lang="zh">中</button>
 <button type="button" data-set-lang="en">EN</button>
@@ -98,12 +99,12 @@ function footer(base) {
 }
 
 function shell(options) {
-  const { title, description, base, lang, active, body, bodyClass = '', docsHref, langHref, langLabel, showLang = true, origin } = options;
+  const { title, description, base, lang, active, body, bodyClass = '', docsHref, langHref, langLabel, langTarget, showLang = true, origin } = options;
   return `${head({ title, description, base, lang, origin })}
 <body class="${bodyClass}">
 <div class="scanlines" aria-hidden="true"></div>
 <a class="skip-link" href="#main">SKIP TO CONTENT</a>
-${nav({ base, lang, active, docsHref, langHref, langLabel, showLang })}
+${nav({ base, lang, active, docsHref, langHref, langLabel, langTarget, showLang })}
 <main id="main">${body}</main>
 ${footer(base)}
 ${searchDialog()}
@@ -148,6 +149,7 @@ function docsPage(options) {
   const { page, groups, headings, content, base, lang, counterpart, prev, next, origin } = options;
   const langHref = counterpart ? counterpart.route : `${base}docs/${lang === 'zh' ? 'en' : 'zh'}/`;
   const langLabel = lang === 'zh' ? 'EN' : '中文';
+  const langTarget = lang === 'zh' ? 'en' : 'zh';
   const group = groups.find((item) => item.items.some((entry) => entry.route === page.route)) || groups[0];
   const body = `<div class="docs-shell">
 <button class="docs-menu-btn" type="button" data-toggle-sidebar aria-expanded="false">CONTENTS</button>
@@ -180,6 +182,7 @@ ${toc(headings)}
     bodyClass: 'page-docs',
     langHref,
     langLabel,
+    langTarget,
     origin,
   });
 }

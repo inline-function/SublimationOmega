@@ -9,7 +9,7 @@ const { loadExamples } = require('./lib/examples');
 const { icon } = require('./lib/icons');
 const layout = require('./lib/site-layout');
 
-const { esc, sectionHead, window: pixelWindow, tag, cartIcon } = layout;
+const { esc, window: pixelWindow, tag, cartIcon } = layout;
 
 const ROOT = process.cwd();
 const OUT = path.join(ROOT, 'site', 'dist');
@@ -39,6 +39,14 @@ function bi(tagName, zh, en, className = '') {
   return `<${tagName} class="lang lang-zh${cls}">${zh}</${tagName}><${tagName} class="lang lang-en${cls}">${en}</${tagName}>`;
 }
 
+function biSection(kicker, titleZh, titleEn, leadZh, leadEn) {
+  return `<div class="section-head">
+<div class="section-kicker">${kicker}</div>
+${bi('h2', titleZh, titleEn, 'section-title')}
+${bi('p', leadZh, leadEn, 'section-lead')}
+</div>`;
+}
+
 function terminal(lines, title = 'terminal') {
   const body = lines
     .map((line, index) => {
@@ -53,12 +61,24 @@ function proofPanel() {
   return pixelWindow(
     'proof state',
     `<div class="proof-panel">
-<div class="proof-row"><span class="proof-key">function</span><span class="proof-val">f</span></div>
-<div class="proof-row"><span class="proof-key">goal</span><span class="proof-val goal">n + 1 &gt; 0</span><span class="badge badge-ok">✓ PROVED</span></div>
-<div class="proof-row"><span class="proof-key">context</span><span class="proof-val">n &gt; 0</span></div>
-<div class="proof-row"><span class="proof-key"></span><span class="proof-val">n : Nat</span></div>
+<div class="proof-row"><span class="proof-key">function</span><span class="proof-val">inc</span></div>
+<div class="proof-row"><span class="proof-key">goal</span><span class="proof-val goal">n + 1 &gt; n</span><span class="badge badge-ok">✓ PROVED</span></div>
+<div class="proof-row"><span class="proof-key">context</span><span class="proof-val">n : Nat</span></div>
 <div class="proof-row"><span class="proof-key">locals</span><span class="proof-val">n : Nat</span></div>
 <div class="proof-foot"><span class="status-dot"></span> LSP v2 · interactive proof context</div>
+</div>`,
+  );
+}
+
+function callSitePanel() {
+  return pixelWindow(
+    'contract check',
+    `<div class="proof-panel">
+<div class="proof-row"><span class="proof-key">function</span><span class="proof-val">share</span></div>
+<div class="proof-row"><span class="proof-key">goal</span><span class="proof-val goal">2 != 0</span><span class="badge badge-ok">✓ PROVED</span></div>
+<div class="proof-row"><span class="proof-key">context</span><span class="proof-val">n : Int</span></div>
+<div class="proof-row"><span class="proof-key">locals</span><span class="proof-val">n : Int</span></div>
+<div class="proof-foot"><span class="status-dot"></span> compiler · call-site precondition discharged</div>
 </div>`,
   );
 }
@@ -72,23 +92,23 @@ ${bi('p', bodyZh, bodyEn, 'feature-body')}
 }
 
 function exampleCard(item) {
-  const description = item.description.replace(/`/g, '');
+  const descriptionZh = esc(item.descriptionZh.replace(/`/g, ''));
+  const descriptionEn = esc(item.description.replace(/`/g, ''));
   return `<a class="cartridge" href="${item.route}" data-tags="${item.tags.join(' ')}">
 <div class="cart-top"><span class="cart-notch" aria-hidden="true"></span><span class="cart-label">${item.rich ? 'RICH' : 'DEMO'}</span></div>
 ${cartIcon(item.icon, 56)}
 <h3 class="cart-title">${esc(item.name)}</h3>
-<p class="cart-desc">${esc(description)}</p>
+<p class="cart-desc lang lang-zh">${descriptionZh}</p>
+<p class="cart-desc lang lang-en">${descriptionEn}</p>
 <div class="cart-tags">${item.tags.map(tag).join('')}</div>
 <span class="cart-open">OPEN →</span>
 </a>`;
 }
 
 function landing(wiki, examples) {
-  const heroCode = `fun f(n: Nat)<n > 0>: Nat<n + 1 > 0> {
-    axiom n > 0
-    ∴ n + 1 > 0
-    n + 1
-}`;
+  const heroCode = `fun safeDiv(a: Int, b: Int)<$2 != 0>: Int = a / b
+
+fun share(n: Int): Int = safeDiv(n, 2)`;
   const featured = examples.filter((item) => item.featured).slice(0, 3);
   const tabs = [
     {
@@ -156,16 +176,18 @@ ${pixelWindow(
     `<pre class="code hero-code"><code>${codeLines(heroCode)}</code></pre>`,
     'hero-window',
   )}
-${proofPanel()}
+${callSitePanel()}
 </div>
 </div>
 </section>
 
 <section class="section">
-${sectionHead(
+${biSection(
     'WHY / 为什么',
     '保证不是运行时的祈祷。',
+    'Guarantees are not a runtime prayer.',
     '类型、契约、证明和终止检查在编译期完成。运行时不替你收拾残局。',
+    'Types, contracts, proofs and termination are checked at compile time. The runtime does not clean up after you.',
   )}
 <div class="feature-grid">
 ${featureCard('gate', '总会停机', 'TOTAL BY CONSTRUCTION', '结构递归和终止检查让每个函数都能停下来；没有隐藏的递归炸弹。', 'Structural recursion and termination checks mean every function stops. No hidden recursion bombs.')}
@@ -178,10 +200,12 @@ ${featureCard('cartridge', '可运行输出', 'COMPILES TO JS', '源码编译成
 </section>
 
 <section class="section section-alt">
-${sectionHead(
+${biSection(
     'SEE IT / 看代码',
     '同一门语言，三种硬约束。',
+    'One language, three hard constraints.',
     '左侧是源码，右侧是实际 check 输出。切换标签看看契约、证明和 ADT。',
+    'Source on the left, real check output on the right. Switch tabs for contracts, proofs and ADTs.',
   )}
 <div class="tabs" data-tabs>
 <div class="tab-list" role="tablist" aria-label="Code examples">
@@ -210,7 +234,7 @@ ${bi('p', tab.note, tab.noteEn, 'tab-note')}
 <div class="proof-split">
 <div class="proof-copy">
 <div class="section-kicker">PROOF STATE / 证明状态</div>
-<h2 class="section-title">目标、假设、局部变量，全在光标下。</h2>
+${bi('h2', '目标、假设、局部变量，全在光标下。', 'Goals, hypotheses and locals, right at the cursor.', 'section-title')}
 ${bi(
     'p',
     'LSP v2 把当前目标、上下文和局部绑定摊开给你看。像 Lean 一样交互，像编译器一样严格。',
@@ -218,18 +242,18 @@ ${bi(
     'section-lead',
   )}
 <ul class="check-list">
-<li>目标 <code>n + 1 &gt; 0</code> 是否已证明</li>
-<li>上下文中的 <code>n &gt; 0</code>、分支条件和公理</li>
-<li>局部变量、参数和结构体约束</li>
+${bi('li', '目标 <code>n + 1 &gt; n</code> 是否已证明', 'Whether the goal <code>n + 1 &gt; n</code> is proved')}
+${bi('li', '上下文中的类型事实、分支条件和公理', 'Type facts, branch conditions and axioms in context')}
+${bi('li', '局部变量、参数和结构体约束', 'Locals, parameters and struct invariants')}
 </ul>
-<a class="text-link" href="${BASE}docs/zh/language/proofs/">阅读证明文档 →</a>
+<a class="text-link" href="${BASE}docs/zh/language/proofs/"><span class="lang lang-zh">阅读证明文档 →</span><span class="lang lang-en">READ THE PROOF DOCS →</span></a>
 </div>
 ${proofPanel()}
 </div>
 </section>
 
 <section class="section section-alt">
-${sectionHead('CARTRIDGES / 示例', '选择一个卡带。', '每个示例都实际编译、生成 JavaScript 并运行过。右侧输出不是手写截图。')}
+${biSection('CARTRIDGES / 示例', '选择一个卡带。', 'Select a cartridge.', '每个示例都实际编译、生成 JavaScript 并运行过。右侧输出不是手写截图。', 'Every example was compiled, emitted and run. The output is not a hand-written screenshot.')}
 <div class="cart-grid">
 ${featured.map(exampleCard).join('\n')}
 </div>
@@ -237,11 +261,11 @@ ${featured.map(exampleCard).join('\n')}
 </section>
 
 <section class="section">
-${sectionHead('HOW TO PLAY / 快速开始', '三步跑起来。', '需要 Rust 和 Node。仓库根目录执行。')}
+${biSection('HOW TO PLAY / 快速开始', '三步跑起来。', 'Three steps to run.', '需要 Rust 和 Node。仓库根目录执行。', 'Requires Rust and Node. Run from the repository root.')}
 <div class="steps">
-<div class="step"><span class="step-num">01</span><div class="step-body"><h3>检查</h3>${codeBlock('cargo run -q -p subl-frontend -- check examples/rich/ledger', 'powershell', 'check')}</div></div>
-<div class="step"><span class="step-num">02</span><div class="step-body"><h3>生成 IR</h3>${codeBlock('cargo run -q -p subl-frontend -- emit examples/rich/ledger -o target/demo.sir', 'powershell', 'emit')}</div></div>
-<div class="step"><span class="step-num">03</span><div class="step-body"><h3>构建并运行</h3>${codeBlock('cargo run -q -p subl-backend-js -- build target/demo.sir -o target/dist\nnode target/dist/main.mjs', 'powershell', 'run')}</div></div>
+<div class="step"><span class="step-num">01</span><div class="step-body">${bi('h3', '检查', 'CHECK')}${codeBlock('cargo run -q -p subl-frontend -- check examples/rich/ledger', 'powershell', 'check')}</div></div>
+<div class="step"><span class="step-num">02</span><div class="step-body">${bi('h3', '生成 IR', 'EMIT IR')}${codeBlock('cargo run -q -p subl-frontend -- emit examples/rich/ledger -o target/demo.sir', 'powershell', 'emit')}</div></div>
+<div class="step"><span class="step-num">03</span><div class="step-body">${bi('h3', '构建并运行', 'BUILD &amp; RUN')}${codeBlock('cargo run -q -p subl-backend-js -- build target/demo.sir -o target/dist\nnode target/dist/main.mjs', 'powershell', 'run')}</div></div>
 </div>
 </section>`;
 
@@ -290,8 +314,8 @@ function exampleIndex(examples) {
   const cards = examples.map(exampleCard).join('\n');
   const body = `<section class="examples-index">
 <div class="eyebrow">CARTRIDGES / 示例</div>
-<h1 class="hero-title">20 programs.<br><span class="accent">全部跑过。</span></h1>
-<p class="section-lead">从三行契约到完整解释器。每个目录都有 <code>main.subl</code> 和实际运行得到的 <code>expected.txt</code>。</p>
+${bi('h1', '20 个程序。<br><span class="accent">全部跑过。</span>', '20 programs.<br><span class="accent">All of them ran.</span>', 'hero-title')}
+${bi('p', '从三行契约到完整解释器。每个目录都有 <code>main.subl</code> 和实际运行得到的 <code>expected.txt</code>。', 'From a three-line contract to a complete interpreter. Each directory has <code>main.subl</code> and a measured <code>expected.txt</code>.', 'section-lead')}
 <div class="filter-bar" data-filters>
 ${tags
   .map(
@@ -312,7 +336,6 @@ ${cards}
     active: 'examples',
     body,
     bodyClass: 'page-examples',
-    showLang: false,
     origin: ORIGIN,
   });
 }
@@ -330,20 +353,20 @@ function examplePage(item, examples) {
   const body = `<article class="example-detail">
 <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="${BASE}examples/">EXAMPLES</a><span>/</span><span>${esc(item.name)}</span></nav>
 <header class="example-head">
-<div class="example-title-row">${cartIcon(item.icon, 64)}<div><div class="eyebrow">${item.rich ? 'RICH PROGRAM' : 'EXAMPLE'}</div><h1>${esc(item.title)}</h1></div></div>
-<p class="section-lead">${esc(item.description.replace(/`/g, ''))}</p>
+<div class="example-title-row">${cartIcon(item.icon, 64)}<div>${bi('div', item.rich ? 'RICH 程序' : '示例', item.rich ? 'RICH PROGRAM' : 'EXAMPLE', 'eyebrow')}<h1>${esc(item.title)}</h1></div></div>
+${bi('p', esc(item.descriptionZh.replace(/`/g, '')), esc(item.description.replace(/`/g, '')), 'section-lead')}
 <div class="cart-tags">${item.tags.map(tag).join('')}</div>
-<a class="text-link" href="https://github.com/inline-function/SublimationOmega/tree/master/examples/${item.rel}" target="_blank" rel="noopener">SOURCE ON GITHUB →</a>
+<a class="text-link" href="https://github.com/inline-function/SublimationOmega/tree/master/examples/${item.rel}" target="_blank" rel="noopener"><span class="lang lang-zh">在 GitHub 查看源码 →</span><span class="lang lang-en">SOURCE ON GITHUB →</span></a>
 </header>
 <div class="example-grid">
 <section class="example-source">
-<div class="example-label">SOURCE</div>
+${bi('div', '源码', 'SOURCE', 'example-label')}
 ${codeBlock(item.source, 'subl', 'main.subl')}
 </section>
 <section class="example-side">
-<div class="example-label">OUTPUT</div>
+${bi('div', '输出', 'OUTPUT', 'example-label')}
 ${codeBlock(item.expected || '(no expected output)', 'text', 'expected.txt')}
-<div class="example-label">RUN</div>
+${bi('div', '运行', 'RUN', 'example-label')}
 ${codeBlock(commands, 'powershell', 'commands')}
 </section>
 </div>
@@ -361,7 +384,6 @@ ${next ? `<a class="pager-next" href="${next.route}"><span>NEXT →</span><b>${e
     active: 'examples',
     body,
     bodyClass: 'page-example',
-    showLang: false,
     origin: ORIGIN,
   });
 }
