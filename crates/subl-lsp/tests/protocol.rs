@@ -468,9 +468,16 @@ fun f(n: Nat)<n > 0>: Nat<n + 1 > 0> {
     );
     assert_eq!(response(&messages, 4)["function"], json!("f"));
     let summary = response(&messages, 5);
-    assert_eq!(summary["total"], json!(1));
-    assert_eq!(summary["proven"], json!(1));
-    assert_eq!(summary["goals"][0]["kind"], json!("assert"));
+    assert_eq!(summary["total"], json!(2));
+    assert_eq!(summary["proven"], json!(2));
+    let kinds: Vec<&str> = summary["goals"]
+        .as_array()
+        .expect("goals")
+        .iter()
+        .filter_map(|goal| goal["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"postcondition"), "{kinds:?}");
+    assert!(kinds.contains(&"assert"), "{kinds:?}");
 }
 
 #[test]

@@ -177,3 +177,57 @@ fun f(n: Nat): Null {
     );
     assert!(diagnostic.related_information.is_some());
 }
+
+#[test]
+fn proof_summary_and_state_include_function_postconditions() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("main.subl");
+    let text = r#"
+@theorem
+fun t(n: Int)<n - 1 : Nat> : <n : Nat> {
+    axiom n : Nat
+}
+"#;
+    std::fs::write(&path, text).expect("write source");
+    let ir = subl_frontend::compile_file(&path).expect("compile");
+    let doc = document_for(&path, text);
+    let unit = UnitKey::Single { file: path.clone() };
+    let offset = text.find("axiom").expect("body") as u32;
+    let state = context::proof_state(&ir, &unit, &doc, doc.position_at(offset as usize))
+        .expect("proof state");
+    assert!(
+        state
+            .goals
+            .iter()
+            .any(|goal| goal.kind == "postcondition" && goal.text.contains("n : Nat")),
+        "{:?}",
+        state.goals
+    );
+
+    let summary = context::proof_summary(&ir, &unit, &doc);
+    assert_eq!(summary.total, 1, "{:?}", summary.goals);
+    assert_eq!(summary.proven, 1, "{:?}", summary.goals);
+    assert_eq!(summary.goals[0].kind, "postcondition");
+}
+
+#[test]
+fn failed_postcondition_is_marked_unproved() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("main.subl");
+    let text = r#"
+@theorem
+fun t(n: Int): Null<n : Nat> {
+}
+"#;
+    std::fs::write(&path, text).expect("write source");
+    let ir = subl_frontend::compile_file(&path).expect("compile");
+    let doc = document_for(&path, text);
+    let unit = UnitKey::Single { file: path.clone() };
+    let summary = context::proof_summary(&ir, &unit, &doc);
+    let goal = summary
+        .goals
+        .iter()
+        .find(|goal| goal.kind == "postcondition")
+        .expect("postcondition goal");
+    assert!(!goal.proven, "{goal:?}");
+}

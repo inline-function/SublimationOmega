@@ -72,6 +72,23 @@ pub fn proof_summary(ir: &IrFile, unit: &UnitKey, doc: &TextDocument) -> ProofSu
                     range: doc.range_of(expr.span.start as usize, expr.span.end as usize),
                 });
             }
+            for def in &ir.hir.defs {
+                let Def::Fun(fun) = def;
+                if fun.span.file != file {
+                    continue;
+                }
+                for id in &fun.post {
+                    let Some(prop) = ir.proofs.props.get(id.index()) else {
+                        continue;
+                    };
+                    goals.push(ProofGoalSummary {
+                        text: dump::prop_text(ir, *id),
+                        kind: "postcondition".to_string(),
+                        proven: !postcondition_failed(ir, prop.span),
+                        range: function_signature_range(ir, fun, doc),
+                    });
+                }
+            }
         }
     }
     goals.sort_by_key(|goal| {
@@ -89,6 +106,24 @@ pub fn proof_summary(ir: &IrFile, unit: &UnitKey, doc: &TextDocument) -> ProofSu
         proven,
         total,
     }
+}
+
+fn function_signature_range(ir: &IrFile, fun: &FunDef, doc: &TextDocument) -> Range {
+    let body_start = ir.hir.expr(fun.body).span.start;
+    let end = body_start.min(fun.span.end);
+    doc.range_of(fun.span.start as usize, end as usize)
+}
+
+fn postcondition_failed(ir: &IrFile, span: Span) -> bool {
+    ir.diags.iter().any(|diagnostic| {
+        diagnostic.code == "E-CANNOT-PROVE"
+            && diagnostic.message.contains("后件")
+            && diagnostic.span.is_some_and(|diagnostic_span| {
+                diagnostic_span.file == span.file
+                    && diagnostic_span.start <= span.end
+                    && span.start <= diagnostic_span.end
+            })
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -304,6 +339,18 @@ pub fn proof_state(
                 _ => {}
             }
         }
+    }
+
+    for id in &fun.post {
+        let Some(prop) = ir.proofs.props.get(id.index()) else {
+            continue;
+        };
+        goals.push(GoalView {
+            text: prop_text(ir, *id),
+            kind: "postcondition".to_string(),
+            proven: Some(!postcondition_failed(ir, prop.span)),
+            range: function_signature_range(ir, fun, doc),
+        });
     }
 
     goals.sort_by_key(|goal| {
