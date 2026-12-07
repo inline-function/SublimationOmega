@@ -1709,10 +1709,15 @@ fn resolve_type_in(
             }
 
             let Some(base) = lookup_type(type_names, module, name) else {
-                diags.push(
+                let mut diagnostic =
                     Diagnostic::error("E-TYPE-UNKNOWN", format!("未知类型 `{name}`"))
-                        .with_span(ast.span),
-                );
+                        .with_span(ast.span);
+                if matches!(name.as_str(), "True" | "False") {
+                    diagnostic.notes.push(format!(
+                        "`{name}` 是 Bool 的值/命题，不是类型。后件里要表达返回值，请写 `$ = {name}`；表达类型请写 `$ : Bool`。"
+                    ));
+                }
+                diags.push(diagnostic);
                 return types.prim(Prim::Null);
             };
 
