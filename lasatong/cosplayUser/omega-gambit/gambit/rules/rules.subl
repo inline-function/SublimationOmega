@@ -1,0 +1,126 @@
+// gambit.rules — 落子、合法性、将军/将死/逼和
+
+fun clearRightBit(rights: Nat, value: Nat): Nat =
+    if (gambit::core::hasRight(rights, value)) rights - value else rights
+
+fun clearRightsForSquare(rights: Nat, sq: Nat): Nat =
+    if (sq == 4) clearRightBit(clearRightBit(rights, 1), 2)
+    else if (sq == 7) clearRightBit(rights, 1)
+    else if (sq == 0) clearRightBit(rights, 2)
+    else if (sq == 60) clearRightBit(clearRightBit(rights, 4), 8)
+    else if (sq == 63) clearRightBit(rights, 4)
+    else if (sq == 56) clearRightBit(rights, 8)
+    else rights
+
+fun moveRook(
+    board: stdlib::List[stdlib::List[Nat]],
+    fromSq: Nat,
+    toSq: Nat
+): stdlib::List[stdlib::List[Nat]] {
+    var piece = gambit::board::getSq(board, fromSq)
+    var b1 = gambit::board::setSq(board, fromSq, 0)
+    gambit::board::setSq(b1, toSq, piece)
+}
+
+fun makeMove(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): gambit::core::Position {
+    var mover = pos.side
+    var piece = gambit::board::getSq(pos.board, m.fromSq)
+    var ptype = gambit::core::typeOf(piece)
+    var board1 = gambit::board::setSq(pos.board, m.fromSq, 0)
+
+    var capturedSq = if (gambit::core::isEpCapture(m)) {
+        if (mover == 0) m.toSq - 8 else m.toSq + 8
+    } else gambit::core::noSquare()
+
+    var board2 = if (capturedSq == gambit::core::noSquare()) board1
+        else gambit::board::setSq(board1, capturedSq, 0)
+
+    var placed = if (gambit::core::isPromotion(m)) {
+        if (mover == 0) m.promo else m.promo + 6
+    } else piece
+
+    var board3 = gambit::board::setSq(board2, m.toSq, placed)
+
+    var board4 = if (m.flags == 3) {
+        if (mover == 0) moveRook(board3, 7, 5)
+        else moveRook(board3, 63, 61)
+    } else if (m.flags == 4) {
+        if (mover == 0) moveRook(board3, 0, 3)
+        else moveRook(board3, 56, 59)
+    } else board3
+
+    var rights1 = clearRightsForSquare(pos.rights, m.fromSq)
+    var rights2 = clearRightsForSquare(rights1, m.toSq)
+    var epNext = if (gambit::core::isDoublePush(m)) {
+        gambit::core::natDiv(m.fromSq + m.toSq, 2)
+    } else gambit::core::noSquare()
+
+    var wk2 = if (ptype == 6 && mover == 0) m.toSq else pos.wk
+    var bk2 = if (ptype == 6 && mover == 1) m.toSq else pos.bk
+
+    gambit::core::Position(
+        board4,
+        gambit::core::otherSide(mover),
+        rights2,
+        epNext,
+        wk2,
+        bk2
+    )
+}
+
+fun isInCheck(pos: gambit::core::Position): Bool {
+    var kingSq = if (pos.side == 0) pos.wk else pos.bk
+    gambit::attacks::isAttacked(
+        pos.board,
+        kingSq,
+        gambit::core::otherSide(pos.side)
+    )
+}
+
+// 走完这步之后，行棋方的王是否安全。
+fun kingSafeAfter(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Bool {
+    var child = makeMove(pos, m)
+    var kingSq = if (pos.side == 0) child.wk else child.bk
+    gambit::core::boolNot(
+        gambit::attacks::isAttacked(
+            child.board,
+            kingSq,
+            gambit::core::otherSide(pos.side)
+        )
+    )
+}
+
+fun legalMoves(
+    pos: gambit::core::Position
+): stdlib::List[gambit::core::Move] =
+    stdlib::listFilter(
+        gambit::moves::pseudoMoves(pos),
+        { m: gambit::core::Move => kingSafeAfter(pos, m) }
+    )
+
+fun hasLegalMoves(pos: gambit::core::Position): Bool =
+    gambit::core::boolNot(
+        stdlib::listIsEmpty(legalMoves(pos))
+    )
+
+fun isCheckmate(pos: gambit::core::Position): Bool =
+    isInCheck(pos) && gambit::core::boolNot(hasLegalMoves(pos))
+
+fun isStalemate(pos: gambit::core::Position): Bool =
+    gambit::core::boolNot(isInCheck(pos)) &&
+    gambit::core::boolNot(hasLegalMoves(pos))
+
+fun gameStatus(pos: gambit::core::Position): Str =
+    if (isCheckmate(pos)) "checkmate"
+    else if (isStalemate(pos)) "stalemate"
+    else if (isInCheck(pos)) "check"
+    else "ongoing"
+
+fun movesCount(pos: gambit::core::Position): Nat =
+    stdlib::listLength(legalMoves(pos))

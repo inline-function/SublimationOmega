@@ -1,0 +1,199 @@
+// gambit.analysis — 局面统计
+//
+// 不是搜索，只是把“局面长什么样”翻译成可读数字：子力、
+// 中心占位、机动力、被攻击的己方棋子。
+
+fun padRight(s: Str, width: Nat): Str =
+    if (stdlib::strLength(s) >= width) s
+    else stdlib::strConcat(
+        s,
+        stdlib::strRepeat(" ", width - stdlib::strLength(s))
+    )
+
+fun labelValue(label: Str, value: Str): Str =
+    stdlib::strConcat(
+        padRight(label, 20),
+        value
+    )
+
+fun countPiece(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    t: Nat
+): Nat = countPieceLoop(board, side, t, 0, 64, 0)
+
+fun countPieceLoop(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    t: Nat,
+    sq: Nat,
+    remaining: Nat,
+    acc: Nat
+): Nat =
+    if (remaining == 0) acc
+    else {
+        var p = gambit::board::getSq(board, sq)
+        var hit = if (p > 0 && gambit::core::colorOf(p) == side && gambit::core::typeOf(p) == t) 1 else 0
+        countPieceLoop(board, side, t, sq + 1, remaining - 1, acc + hit)
+    }
+
+fun materialPoints(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat
+): Nat {
+    var p = countPiece(board, side, 1) * 100
+    var n = countPiece(board, side, 2) * 320
+    var b = countPiece(board, side, 3) * 330
+    var r = countPiece(board, side, 4) * 500
+    var q = countPiece(board, side, 5) * 900
+    p + n + b + r + q
+}
+
+fun centerCount(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat
+): Nat {
+    var a = if (gambit::core::colorOf(gambit::board::getSq(board, 27)) == side) 1 else 0
+    var b = if (gambit::core::colorOf(gambit::board::getSq(board, 28)) == side) 1 else 0
+    var c = if (gambit::core::colorOf(gambit::board::getSq(board, 35)) == side) 1 else 0
+    var d = if (gambit::core::colorOf(gambit::board::getSq(board, 36)) == side) 1 else 0
+    a + b + c + d
+}
+
+fun attackedOwn(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat
+): Nat = attackedOwnLoop(board, side, 0, 64, 0)
+
+fun attackedOwnLoop(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    sq: Nat,
+    remaining: Nat,
+    acc: Nat
+): Nat =
+    if (remaining == 0) acc
+    else {
+        var p = gambit::board::getSq(board, sq)
+        var exposed = if (p > 0 && gambit::core::colorOf(p) == side && gambit::attacks::isAttacked(board, sq, gambit::core::otherSide(side))) 1 else 0
+        attackedOwnLoop(board, side, sq + 1, remaining - 1, acc + exposed)
+    }
+
+fun countLine(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    t: Nat
+): Nat = countPiece(board, side, t)
+
+fun pieceCountsText(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat
+): Str =
+    stdlib::strConcat(
+        "P",
+        stdlib::strConcat(
+            toStr(countLine(board, side, 1)),
+            stdlib::strConcat(
+                " N",
+                stdlib::strConcat(
+                    toStr(countLine(board, side, 2)),
+                    stdlib::strConcat(
+                        " B",
+                        stdlib::strConcat(
+                            toStr(countLine(board, side, 3)),
+                            stdlib::strConcat(
+                                " R",
+                                stdlib::strConcat(
+                                    toStr(countLine(board, side, 4)),
+                                    stdlib::strConcat(
+                                        " Q",
+                                        toStr(countLine(board, side, 5))
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+struct MoveStats(
+    captures: Nat,
+    checks: Nat,
+    castles: Nat,
+    promotions: Nat
+)
+
+fun moveStats(pos: gambit::core::Position): MoveStats =
+    statsLoop(
+        pos,
+        gambit::rules::legalMoves(pos),
+        MoveStats(0, 0, 0, 0)
+    )
+
+fun statsLoop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    acc: MoveStats
+): MoveStats = when(moves) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(m, t) :> {
+        var child = gambit::rules::makeMove(pos, m)
+        var cap = if (gambit::notation::isCaptureMove(pos, m)) 1 else 0
+        var chk = if (gambit::rules::isInCheck(child)) 1 else 0
+        var cas = if (m.flags == 3 || m.flags == 4) 1 else 0
+        var pro = if (m.flags == 5) 1 else 0
+        statsLoop(
+            pos,
+            t,
+            MoveStats(
+                acc.captures + cap,
+                acc.checks + chk,
+                acc.castles + cas,
+                acc.promotions + pro
+            )
+        )
+    }
+}
+
+fun statsText(s: MoveStats): Str =
+    stdlib::strConcat(
+        "吃子 ",
+        stdlib::strConcat(
+            toStr(s.captures),
+            stdlib::strConcat(
+                " / 将军 ",
+                stdlib::strConcat(
+                    toStr(s.checks),
+                    stdlib::strConcat(
+                        " / 易位 ",
+                        stdlib::strConcat(
+                            toStr(s.castles),
+                            stdlib::strConcat(
+                                " / 升变 ",
+                                toStr(s.promotions)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun analyze(pos: gambit::core::Position): IO[Null] = do {
+    print("")
+    print("局面分析：")
+    print(labelValue("子力点（白）", toStr(materialPoints(pos.board, 0))))
+    print(labelValue("子力点（黑）", toStr(materialPoints(pos.board, 1))))
+    print(labelValue("白棋子", pieceCountsText(pos.board, 0)))
+    print(labelValue("黑棋子", pieceCountsText(pos.board, 1)))
+    print(labelValue("白中心占位", toStr(centerCount(pos.board, 0))))
+    print(labelValue("黑中心占位", toStr(centerCount(pos.board, 1))))
+    print(labelValue("行棋方机动力", toStr(gambit::rules::movesCount(pos))))
+    print(labelValue("走法分类", statsText(moveStats(pos))))
+    print(labelValue("白被攻击子", toStr(attackedOwn(pos.board, 0))))
+    print(labelValue("黑被攻击子", toStr(attackedOwn(pos.board, 1))))
+    print(labelValue("静态评估", gambit::eval::scoreText(gambit::eval::evaluate(pos))))
+    print(labelValue("状态", gambit::rules::gameStatus(pos)))
+}

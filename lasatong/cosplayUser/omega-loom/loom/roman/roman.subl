@@ -1,0 +1,128 @@
+// loom.roman — 罗马数字与功能和声标签
+
+struct Roman(degree: Nat, inversion: Nat, seventh: Bool)
+
+fun romanNew(degree: Nat, inversion: Nat, seventh: Bool): Roman =
+    Roman(degree, inversion, seventh)
+
+fun romanDegree(r: Roman): Nat = r.degree
+
+fun romanInversion(r: Roman): Nat = r.inversion
+
+fun romanIsSeventh(r: Roman): Bool = r.seventh
+
+fun romanNumeralUpper(d: Nat): Str = when(d) {
+    1 -> "I"
+    2 -> "II"
+    3 -> "III"
+    4 -> "IV"
+    5 -> "V"
+    6 -> "VI"
+    7 -> "VII"
+    _ -> "?"
+}
+
+fun romanNumeralLower(d: Nat): Str = when(d) {
+    1 -> "i"
+    2 -> "ii"
+    3 -> "iii"
+    4 -> "iv"
+    5 -> "v"
+    6 -> "vi"
+    7 -> "vii"
+    _ -> "?"
+}
+
+fun isUpperRomanQuality(q: loom::chord::ChordQuality): Bool = when(q) {
+    loom::chord::MajorTriad -> True
+    loom::chord::AugmentedTriad -> True
+    loom::chord::DominantSeventh -> True
+    loom::chord::MajorSeventh -> True
+    _ -> False
+}
+
+fun inversionFigureTriad(inv: Nat): Str =
+    if (inv == 0) ""
+    else if (inv == 1) "6"
+    else if (inv == 2) "6/4"
+    else ""
+
+fun inversionFigureSeventh(inv: Nat): Str =
+    if (inv == 0) "7"
+    else if (inv == 1) "6/5"
+    else if (inv == 2) "4/3"
+    else if (inv == 3) "4/2"
+    else "7"
+
+fun romanChordAt(
+    s: loom::scale::Scale,
+    r: Roman,
+    rootOctave: Nat
+): loom::chord::Chord =
+    if (r.seventh)
+        loom::chord::diatonicSeventhAt(s, r.degree, rootOctave)
+    else loom::chord::diatonicTriadAt(s, r.degree, rootOctave)
+
+fun romanChord(
+    s: loom::scale::Scale,
+    r: Roman
+): loom::chord::Chord =
+    romanChordAt(s, r, s.tonic.octave)
+
+fun romanText(s: loom::scale::Scale, r: Roman): Str {
+    var chord = romanChord(s, r)
+    var numeral = if (isUpperRomanQuality(chord.quality)) {
+        romanNumeralUpper(r.degree)
+    } else romanNumeralLower(r.degree)
+    var figure = if (r.seventh) {
+        inversionFigureSeventh(r.inversion)
+    } else inversionFigureTriad(r.inversion)
+    stdlib::strConcat(numeral, figure)
+}
+
+fun romanWithQuality(
+    s: loom::scale::Scale,
+    r: Roman
+): Str =
+    stdlib::strConcat(
+        romanText(s, r),
+        stdlib::strConcat(
+            " (",
+            stdlib::strConcat(
+                loom::chord::qualityName(
+                    (romanChord(s, r)).quality
+                ),
+                ")"
+            )
+        )
+    )
+
+fun romanSequenceText(
+    s: loom::scale::Scale,
+    rs: stdlib::List[Roman]
+): Str =
+    stdlib::strJoin(
+        stdlib::listMap(rs, { r: Roman => romanText(s, r) }),
+        " – "
+    )
+
+fun allDiatonicRomans(seventh: Bool): stdlib::List[Roman] =
+    stdlib::Cons(
+        Roman(1, 0, seventh),
+        stdlib::Cons(
+            Roman(2, 0, seventh),
+            stdlib::Cons(
+                Roman(3, 0, seventh),
+                stdlib::Cons(
+                    Roman(4, 0, seventh),
+                    stdlib::Cons(
+                        Roman(5, 0, seventh),
+                        stdlib::Cons(
+                            Roman(6, 0, seventh),
+                            stdlib::Cons(Roman(7, 0, seventh), stdlib::Nil)
+                        )
+                    )
+                )
+            )
+        )
+    )

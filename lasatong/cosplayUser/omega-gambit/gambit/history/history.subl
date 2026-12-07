@@ -1,0 +1,47 @@
+// gambit.history — 局面相等与三次重复
+//
+// Position 没有 zobrist 哈希；直接逐格比较。对 12 步演示足够。
+// 三次重复：当前局面 + 历史中至少两次相同。
+
+fun boardSame(
+    a: stdlib::List[stdlib::List[Nat]],
+    b: stdlib::List[stdlib::List[Nat]]
+): Bool = boardSameLoop(a, b, 0, 64)
+
+fun boardSameLoop(
+    a: stdlib::List[stdlib::List[Nat]],
+    b: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    remaining: Nat
+): Bool =
+    if (remaining == 0) True
+    else if (gambit::board::getSq(a, sq) != gambit::board::getSq(b, sq)) False
+    else boardSameLoop(a, b, sq + 1, remaining - 1)
+
+fun samePosition(
+    a: gambit::core::Position,
+    b: gambit::core::Position
+): Bool =
+    if (a.side != b.side) False
+    else if (a.rights != b.rights) False
+    else if (a.epSq != b.epSq) False
+    else boardSame(a.board, b.board)
+
+fun countInHistory(
+    pos: gambit::core::Position,
+    history: stdlib::List[gambit::core::Position]
+): Nat = when(history) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (samePosition(pos, h)) 1 else 0) + countInHistory(pos, t)
+}
+
+fun threefold(
+    pos: gambit::core::Position,
+    history: stdlib::List[gambit::core::Position]
+): Bool = countInHistory(pos, history) >= 2
+
+fun pushHistory(
+    pos: gambit::core::Position,
+    history: stdlib::List[gambit::core::Position]
+): stdlib::List[gambit::core::Position] =
+    stdlib::Cons(pos, history)

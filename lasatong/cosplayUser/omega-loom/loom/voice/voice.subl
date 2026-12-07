@@ -1,0 +1,187 @@
+// loom.voice — 四声部 voicing、音域与间距
+//
+// SATB：soprano / alto / tenor / bass。
+// 音域取常见的合唱写作范围，方便规则检查。
+
+struct Voicing(
+    s: loom::pitch::Pitch,
+    a: loom::pitch::Pitch,
+    t: loom::pitch::Pitch,
+    b: loom::pitch::Pitch
+)
+
+fun voicingNew(
+    s: loom::pitch::Pitch,
+    a: loom::pitch::Pitch,
+    t: loom::pitch::Pitch,
+    b: loom::pitch::Pitch
+): Voicing = Voicing(s, a, t, b)
+
+fun voiceName(part: Nat): Str = when(part) {
+    0 -> "S"
+    1 -> "A"
+    2 -> "T"
+    3 -> "B"
+    _ -> "?"
+}
+
+fun partLowMidi(part: Nat): Int = when(part) {
+    0 -> 60
+    1 -> 55
+    2 -> 48
+    3 -> 40
+    _ -> 0
+}
+
+fun partHighMidi(part: Nat): Int = when(part) {
+    0 -> 81
+    1 -> 76
+    2 -> 69
+    3 -> 64
+    _ -> 0
+}
+
+fun voiceMidi(v: Voicing, part: Nat): Int =
+    if (part == 0) loom::pitch::pitchMidi(v.s)
+    else if (part == 1) loom::pitch::pitchMidi(v.a)
+    else if (part == 2) loom::pitch::pitchMidi(v.t)
+    else loom::pitch::pitchMidi(v.b)
+
+fun voicePitch(v: Voicing, part: Nat): loom::pitch::Pitch =
+    if (part == 0) v.s
+    else if (part == 1) v.a
+    else if (part == 2) v.t
+    else v.b
+
+fun inRange(part: Nat, p: loom::pitch::Pitch): Bool {
+    var m = loom::pitch::pitchMidi(p)
+    m >= partLowMidi(part) && m <= partHighMidi(part)
+}
+
+fun voicingInRange(v: Voicing): Bool =
+    if (loom::pitch::boolNot(inRange(0, v.s))) False
+    else if (loom::pitch::boolNot(inRange(1, v.a))) False
+    else if (loom::pitch::boolNot(inRange(2, v.t))) False
+    else inRange(3, v.b)
+
+fun voiceOrderOk(v: Voicing): Bool {
+    var s = loom::pitch::pitchMidi(v.s)
+    var a = loom::pitch::pitchMidi(v.a)
+    var t = loom::pitch::pitchMidi(v.t)
+    var b = loom::pitch::pitchMidi(v.b)
+    if (s < a) False else if (a < t) False else t >= b
+}
+
+fun spacingOk(v: Voicing): Bool {
+    var s = loom::pitch::pitchMidi(v.s)
+    var a = loom::pitch::pitchMidi(v.a)
+    var t = loom::pitch::pitchMidi(v.t)
+    var b = loom::pitch::pitchMidi(v.b)
+    if (s - a > 12) False
+    else if (a - t > 12) False
+    else t - b <= 19
+}
+
+fun voiceGap(v: Voicing, upper: Nat, lower: Nat): Int =
+    voiceMidi(v, upper) - voiceMidi(v, lower)
+
+fun voicingText(v: Voicing): Str =
+    stdlib::strConcat(
+        "S ",
+        stdlib::strConcat(
+            loom::pitch::pitchName(v.s),
+            stdlib::strConcat(
+                " | A ",
+                stdlib::strConcat(
+                    loom::pitch::pitchName(v.a),
+                    stdlib::strConcat(
+                        " | T ",
+                        stdlib::strConcat(
+                            loom::pitch::pitchName(v.t),
+                            stdlib::strConcat(
+                                " | B ",
+                                loom::pitch::pitchName(v.b)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun voicingCompact(v: Voicing): Str =
+    stdlib::strConcat(
+        loom::pitch::pitchName(v.s),
+        stdlib::strConcat(
+            "/",
+            stdlib::strConcat(
+                loom::pitch::pitchName(v.a),
+                stdlib::strConcat(
+                    "/",
+                    stdlib::strConcat(
+                        loom::pitch::pitchName(v.t),
+                        stdlib::strConcat("/", loom::pitch::pitchName(v.b))
+                    )
+                )
+            )
+        )
+    )
+
+fun voicingPitches(v: Voicing): stdlib::List[loom::pitch::Pitch] =
+    stdlib::Cons(
+        v.s,
+        stdlib::Cons(v.a, stdlib::Cons(v.t, stdlib::Cons(v.b, stdlib::Nil)))
+    )
+
+fun voicingClasses(v: Voicing): stdlib::List[Int] =
+    stdlib::listMap(
+        voicingPitches(v),
+        { p: loom::pitch::Pitch => loom::pitch::pitchClass(p) }
+    )
+
+fun voicingHasClass(v: Voicing, cls: Int): Bool =
+    voicingClassLoop(voicingClasses(v), cls)
+
+fun voicingClassLoop(xs: stdlib::List[Int], cls: Int): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h == cls) True else voicingClassLoop(t, cls)
+}
+
+fun nonChordPitches(
+    v: Voicing,
+    c: loom::chord::Chord
+): stdlib::List[loom::pitch::Pitch] =
+    stdlib::listFilter(
+        voicingPitches(v),
+        { p: loom::pitch::Pitch =>
+            loom::pitch::boolNot(loom::chord::chordHasPitch(c, p))
+        }
+    )
+
+// 每个声部相对前一个 voicing 的移动方向：-1 / 0 / 1
+fun motion(v1: Voicing, v2: Voicing, part: Nat): Int {
+    var a = voiceMidi(v1, part)
+    var b = voiceMidi(v2, part)
+    if (b > a) 1 else if (b < a) 0 - 1 else 0
+}
+
+fun sameDirection(v1: Voicing, v2: Voicing, p: Nat, q: Nat): Bool {
+    var m1 = motion(v1, v2, p)
+    var m2 = motion(v1, v2, q)
+    m1 != 0 && m1 == m2
+}
+
+fun voiceDistance(v1: Voicing, v2: Voicing, part: Nat): Int =
+    loom::pitch::intAbs(voiceMidi(v2, part) - voiceMidi(v1, part))
+
+// 一个和弦 + 它的四声部实现，供进行与渲染共用。
+struct Harmonized(chord: loom::chord::Chord, voicing: Voicing)
+
+fun harmonized(
+    chord: loom::chord::Chord,
+    voicing: Voicing
+): Harmonized = Harmonized(chord, voicing)
+
+fun chordOfHarmonized(h: Harmonized): loom::chord::Chord = h.chord
+
+fun voicingOfHarmonized(h: Harmonized): Voicing = h.voicing

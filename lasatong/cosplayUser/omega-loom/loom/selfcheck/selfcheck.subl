@@ -1,0 +1,95 @@
+// loom.selfcheck — 项目级自检
+
+struct LoomCheck(label: Str, ok: Bool)
+
+fun loomCheck(label: Str, ok: Bool): LoomCheck = LoomCheck(label, ok)
+
+fun checks(): stdlib::List[LoomCheck] =
+    stdlib::Cons(
+        loomCheck(
+            "规则测试全部通过",
+            loom::tests::countPass(loom::tests::allTests()) ==
+            stdlib::listLength(loom::tests::allTests())
+        ),
+        stdlib::Cons(
+            loomCheck(
+                "三个示例全部通过",
+                loom::progression::progressionValid(loom::progression::exampleOne()) &&
+                loom::progression::progressionValid(loom::progression::exampleTwo()) &&
+                loom::progression::progressionValid(loom::progression::exampleThree())
+            ),
+            stdlib::Cons(
+                loomCheck(
+                    "F 大调有 Bb",
+                    loom::pitch::pitchClass(
+                        loom::scale::scaleDegree(
+                            loom::scale::Scale(
+                                loom::pitch::natural(3, 4),
+                                loom::scale::IonianMode
+                            ),
+                            4
+                        )
+                    ) == 10
+                ),
+                stdlib::Cons(
+                    loomCheck(
+                        "a 和声小调导音是 G#",
+                        loom::pitch::pitchClass(
+                            loom::scale::leadingTone(
+                                loom::scale::Scale(
+                                    loom::pitch::natural(5, 4),
+                                    loom::scale::HarmonicMinorMode
+                                )
+                            )
+                        ) == 8
+                    ),
+                    stdlib::Cons(
+                        loomCheck(
+                            "G7 是七和弦",
+                            loom::chord::isSeventhQuality(
+                                loom::chord::DominantSeventh
+                            )
+                        ),
+                        stdlib::Cons(
+                            loomCheck(
+                                "示例 1 的和声进行为 4 个和弦",
+                                loom::progression::progressionLength(
+                                    loom::progression::exampleOne()
+                                ) == 4
+                            ),
+                            stdlib::Nil
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun countPass(xs: stdlib::List[LoomCheck]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun printFailures(xs: stdlib::List[LoomCheck]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}
+
+fun runSelfCheck(): IO[Null] = do {
+    var xs = checks()
+    print(
+        stdlib::strConcat(
+            "self-check: ",
+            stdlib::strConcat(
+                toStr(countPass(xs)),
+                stdlib::strConcat("/", toStr(stdlib::listLength(xs)))
+            )
+        )
+    )
+    printFailures(xs)
+}

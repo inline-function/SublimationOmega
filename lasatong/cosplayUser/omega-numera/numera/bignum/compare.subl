@@ -1,0 +1,94 @@
+// numera.bignum — 比较
+//
+// Cmp 是本模块内部用的三值比较结果。对外暴露 Bool 版本，
+// 避免调用方需要知道构造子的名字。
+
+struct CmpLt
+struct CmpEq
+struct CmpGt
+type Cmp = CmpLt | CmpEq | CmpGt
+
+// 两个大数先按位数比较，位数相同再逐位比较。
+fun compareBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): Cmp =
+    compareByLength(
+        numera::digits::normalize(a),
+        numera::digits::normalize(b)
+    )
+
+fun compareByLength(a: stdlib::List[Nat], b: stdlib::List[Nat]): Cmp =
+    compareLengths(
+        numera::digits::digitCount(a),
+        numera::digits::digitCount(b),
+        a,
+        b
+    )
+
+fun compareLengths(
+    la: Nat,
+    lb: Nat,
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): Cmp =
+    if (la < lb) CmpLt
+    else if (la > lb) CmpGt
+    else compareMsd(
+        numera::digits::reverseDigits(a),
+        numera::digits::reverseDigits(b)
+    )
+
+fun showCmp(c: Cmp): Str = when(c) {
+    CmpLt -> "lt"
+    CmpEq -> "eq"
+    CmpGt -> "gt"
+}
+
+fun compareMsd(a: stdlib::List[Nat], b: stdlib::List[Nat]): Cmp = when(a) {
+    stdlib::Nil -> when(b) {
+        stdlib::Nil -> CmpEq
+        is stdlib::Cons(_, _) -> CmpLt
+    }
+    is stdlib::Cons(ah, at) -> when(b) {
+        stdlib::Nil -> CmpGt
+        is stdlib::Cons(bh, bt) -> if (ah < bh) CmpLt
+            else if (ah > bh) CmpGt
+            else compareMsd(at, bt)
+    }
+}
+
+fun bigEq(a: stdlib::List[Nat], b: stdlib::List[Nat]): Bool =
+    when(compareBig(a, b)) {
+        CmpEq -> True
+        _ -> False
+    }
+
+fun bigLt(a: stdlib::List[Nat], b: stdlib::List[Nat]): Bool =
+    when(compareBig(a, b)) {
+        CmpLt -> True
+        _ -> False
+    }
+
+fun bigLe(a: stdlib::List[Nat], b: stdlib::List[Nat]): Bool =
+    when(compareBig(a, b)) {
+        CmpGt -> False
+        _ -> True
+    }
+
+fun bigGt(a: stdlib::List[Nat], b: stdlib::List[Nat]): Bool =
+    when(compareBig(a, b)) {
+        CmpGt -> True
+        _ -> False
+    }
+
+fun bigGe(a: stdlib::List[Nat], b: stdlib::List[Nat]): Bool =
+    when(compareBig(a, b)) {
+        CmpLt -> False
+        _ -> True
+    }
+
+fun maxBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): stdlib::List[Nat] =
+    if (bigGe(a, b)) a else b
+
+fun minBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): stdlib::List[Nat] =
+    if (bigLe(a, b)) a else b
+
+fun isZeroViaCompare(x: stdlib::List[Nat]): Bool = bigEq(x, numera::digits::zeroBig())

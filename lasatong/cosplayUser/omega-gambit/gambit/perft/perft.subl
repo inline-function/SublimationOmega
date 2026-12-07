@@ -1,0 +1,50 @@
+// gambit.perft — 逐层 perft
+//
+// 这个语言对互递归的停机检查很严格，所以不做通用的递归 perft，
+// 而是为 1..4 深度各写一层。每层只调用更低一层，形成 DAG。
+
+fun perft1(pos: gambit::core::Position): Nat =
+    stdlib::listLength(gambit::rules::legalMoves(pos))
+
+fun perft(
+    pos: gambit::core::Position,
+    depth: Nat
+): Nat =
+    if (depth == 0) 1
+    else if (depth == 1) perft1(pos)
+    else if (depth == 2) perft2(pos)
+    else if (depth == 3) perft3(pos)
+    else perft4(pos)
+
+fun perft2(pos: gambit::core::Position): Nat =
+    sumDepth1(pos, gambit::rules::legalMoves(pos))
+
+fun sumDepth1(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): Nat = when(moves) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(m, t) -> perft1(gambit::rules::makeMove(pos, m)) + sumDepth1(pos, t)
+}
+
+fun perft3(pos: gambit::core::Position): Nat =
+    sumDepth2(pos, gambit::rules::legalMoves(pos))
+
+fun sumDepth2(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): Nat = when(moves) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(m, t) -> perft2(gambit::rules::makeMove(pos, m)) + sumDepth2(pos, t)
+}
+
+fun perft4(pos: gambit::core::Position): Nat =
+    sumDepth3(pos, gambit::rules::legalMoves(pos))
+
+fun sumDepth3(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): Nat = when(moves) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(m, t) -> perft3(gambit::rules::makeMove(pos, m)) + sumDepth3(pos, t)
+}

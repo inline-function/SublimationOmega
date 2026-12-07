@@ -1,0 +1,31 @@
+// foundations.base — 对象层的符号外壳
+//
+// 这里只声明 MyReal 的符号与谓词指示函数；具体公理按层放在
+// l0/l1/l2 里。myRational(x) = 1 表示“x 是有理数”。
+
+struct MySqrt2
+struct MyR
+struct MyTwo
+type MyReal = MySqrt2 | MyR | MyTwo
+
+fun mySqrt2(): MyReal = MySqrt2
+
+fun myR(): MyReal = MyR
+
+fun myTwo(): MyReal = MyTwo
+
+fun myRational(x: MyReal): Nat = 0
+
+fun myIrrational(x: MyReal): Nat = 0
+
+fun myPow(x: MyReal, y: MyReal, z: MyReal): Nat = 0
+
+fun myMul(x: MyReal, y: MyReal): MyReal = MyTwo
+
+fun mySquare(x: MyReal): MyReal = myMul(x, x)
+
+fun myRealName(x: MyReal): Str = when(x) {
+    MySqrt2 -> "sqrt2"
+    MyR -> "r"
+    MyTwo -> "2"
+}

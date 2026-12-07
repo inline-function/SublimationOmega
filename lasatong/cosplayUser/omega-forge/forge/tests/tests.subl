@@ -1,0 +1,302 @@
+// forge.tests — 解析、冲突、lockfile、批次测试
+
+struct ForgeCheck(label: Str, ok: Bool)
+
+fun check(label: Str, ok: Bool): ForgeCheck = ForgeCheck(label, ok)
+
+fun hasLine(xs: stdlib::List[Str], target: Str): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h == target) True else hasLine(t, target)
+}
+
+fun selectedVersion(
+    r: forge::resolve::SolveResult,
+    id: Nat
+): stdlib::Option[forge::version::Version] =
+    selectedVersionLoop(r.selected, id)
+
+fun selectedVersionLoop(
+    selected: stdlib::List[forge::resolve::Selection],
+    id: Nat
+): stdlib::Option[forge::version::Version] = when(selected) {
+    stdlib::Nil -> stdlib::none[forge::version::Version]()
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) stdlib::some(h.pkg.version)
+        else selectedVersionLoop(t, id)
+}
+
+fun selectedVersionIs(
+    r: forge::resolve::SolveResult,
+    id: Nat,
+    v: forge::version::Version
+): Bool = when(selectedVersion(r, id)) {
+    stdlib::NoValue -> False
+    is stdlib::SomeValue(got) -> forge::version::versionEq(got, v)
+}
+
+fun nthBatchLine(
+    b: forge::graph::BuildResult,
+    index: Nat
+): Str = nthBatchLoop(b.batches, index, 1)
+
+fun nthBatchLoop(
+    bs: stdlib::List[stdlib::List[forge::pkg::Package]],
+    target: Nat,
+    current: Nat
+): Str = when(bs) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> if (current == target) forge::render::batchLine(h, current)
+        else nthBatchLoop(t, target, current + 1)
+}
+
+fun batchCount(b: forge::graph::BuildResult): Nat =
+    stdlib::listLength(b.batches)
+
+fun sortedIdsOk(
+    xs: stdlib::List[forge::resolve::Selection]
+): Bool = when(xs) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (h.pkg.id == 1) sortedIdsOk(t)
+        else if (h.pkg.id == 2) sortedIdsOk(t)
+        else if (h.pkg.id == 3) sortedIdsOk(t)
+        else False
+}
+
+fun conflictChainOk(r: forge::resolve::SolveResult): Bool =
+    hasLine(
+        r.conflict,
+        "  - 要求 C ^2.0.0（来自 root -> A@2.0.0 -> B@2.0.0）"
+    )
+
+fun missingLineOk(r: forge::resolve::SolveResult): Bool =
+    hasLine(r.conflict, "  缺失包：registry 中没有这个 id")
+
+fun allTests(): stdlib::List[ForgeCheck] {
+    var reg = forge::data::registry()
+    var a1 = forge::resolve::resolve(reg, forge::data::rootReqA1())
+    var exact = forge::resolve::resolve(reg, forge::data::rootReqAExact())
+    var badSame = forge::resolve::resolve(reg, forge::data::rootReqA1And2())
+    var badTrans = forge::resolve::resolve(reg, forge::data::rootReqA2C1())
+    var missing = forge::resolve::resolve(reg, forge::data::rootReqF())
+    var cycleR = forge::resolve::resolve(reg, forge::data::rootReqD())
+    var cycleB = forge::graph::buildBatches(cycleR.selected)
+    var b1 = forge::graph::buildBatches(a1.selected)
+    var btilde = forge::resolve::resolve(reg, forge::data::rootReqBtilde())
+    var gcaret = forge::resolve::resolve(reg, forge::data::rootReqGcaret())
+    var gexact = forge::resolve::resolve(reg, forge::data::rootReqGexact())
+    var hres = forge::resolve::resolve(reg, forge::data::rootReqH())
+    var hbuild = forge::graph::buildBatches(hres.selected)
+    stdlib::Cons(
+        check("简单解析成功", a1.ok),
+        stdlib::Cons(
+            check(
+                "范围选择最高稳定版",
+                selectedVersionIs(a1, 1, forge::data::s(1, 2, 0))
+            ),
+            stdlib::Cons(
+                check(
+                    "精确版本锁定",
+                    selectedVersionIs(exact, 1, forge::data::s(1, 0, 0))
+                ),
+                stdlib::Cons(
+                    check(
+                        "同一包两个不兼容约束失败",
+                        forge::version::boolNot(badSame.ok)
+                    ),
+                    stdlib::Cons(
+                        check(
+                            "传递依赖冲突失败",
+                            forge::version::boolNot(badTrans.ok)
+                        ),
+                        stdlib::Cons(
+                            check(
+                                "冲突诊断包含来源链",
+                                conflictChainOk(badTrans)
+                            ),
+                            stdlib::Cons(
+                                check(
+                                    "缺失包诊断",
+                                    missingLineOk(missing)
+                                ),
+                                stdlib::Cons(
+                                    check(
+                                        "循环依赖在构建图被发现",
+                                        cycleR.ok &&
+                                        forge::version::boolNot(cycleB.ok) &&
+                                        stdlib::listLength(cycleB.cycle) >= 2
+                                    ),
+                                    stdlib::Cons(
+                                        check(
+                                            "循环节点包含 D 和 E",
+                                            forge::graph::containsNat(cycleB.cycle, 4) &&
+                                            forge::graph::containsNat(cycleB.cycle, 5)
+                                        ),
+                                        stdlib::Cons(
+                                            check(
+                                                "三个构建批次",
+                                                b1.ok && batchCount(b1) == 3
+                                            ),
+                                            stdlib::Cons(
+                                                check(
+                                                    "批次 1 是 C",
+                                                    nthBatchLine(b1, 1) == "batch 1: C@1.0.0"
+                                                ),
+                                                stdlib::Cons(
+                                                    check(
+                                                        "批次 2 是 B",
+                                                        nthBatchLine(b1, 2) == "batch 2: B@1.2.0"
+                                                    ),
+                                                    stdlib::Cons(
+                                                        check(
+                                                            "批次 3 是 A",
+                                                            nthBatchLine(b1, 3) == "batch 3: A@1.2.0"
+                                                        ),
+                                                        stdlib::Cons(
+                                                            check(
+                                                                "lockfile 两次结果相同",
+                                                                forge::lock::lockDeterministic(
+                                                                    reg,
+                                                                    forge::data::rootReqA1()
+                                                                )
+                                                            ),
+                                                            stdlib::Cons(
+                                                                check(
+                                                                    "lock 包顺序按 id",
+                                                                    sortedIdsOk(
+                                                                        forge::lock::sortedSelections(a1.selected)
+                                                                    )
+                                                                ),
+                                                                stdlib::Cons(
+                                                                    check(
+                                                                        "caret 不跨大版本",
+                                                                        selectedVersionIs(
+                                                                            a1,
+                                                                            1,
+                                                                            forge::data::s(1, 2, 0)
+                                                                        )
+                                                                    ),
+                                                                    stdlib::Cons(
+                                                                        check(
+                                                                            "tilde 不跨小版本",
+                                                                            selectedVersionIs(
+                                                                                btilde,
+                                                                                2,
+                                                                                forge::data::s(1, 0, 0)
+                                                                            )
+                                                                        ),
+                                                                        stdlib::Cons(
+                                                                            check(
+                                                                                "预发布默认不选",
+                                                                                forge::version::boolNot(gcaret.ok)
+                                                                            ),
+                                                                            stdlib::Cons(
+                                                                                check(
+                                                                                    "精确预发布可选",
+                                                                                    gexact.ok
+                                                                                ),
+                                                                                stdlib::Cons(
+                                                                                    check(
+                                                                                        "无依赖包单批次",
+                                                                                        hres.ok &&
+                                                                                        hbuild.ok &&
+                                                                                        batchCount(hbuild) == 1
+                                                                                    ),
+                                                                                    stdlib::Cons(
+                                                                                        check(
+                                                                                            "约束交集非空",
+                                                                                            forge::rangeops::constraintsCompatible(
+                                                                                                stdlib::Cons(
+                                                                                                    forge::data::caretOf(forge::data::s(1, 0, 0)),
+                                                                                                    stdlib::Cons(
+                                                                                                        forge::data::atLeastOf(forge::data::s(1, 2, 0)),
+                                                                                                        stdlib::Nil
+                                                                                                    )
+                                                                                                )
+                                                                                            )
+                                                                                        ),
+                                                                                        stdlib::Cons(
+                                                                                            check(
+                                                                                                "约束交集为空",
+                                                                                                forge::version::boolNot(
+                                                                                                    forge::rangeops::constraintsCompatible(
+                                                                                                        stdlib::Cons(
+                                                                                                            forge::data::caretOf(forge::data::s(1, 0, 0)),
+                                                                                                            stdlib::Cons(
+                                                                                                                forge::data::caretOf(forge::data::s(2, 0, 0)),
+                                                                                                                stdlib::Nil
+                                                                                                            )
+                                                                                                        )
+                                                                                                    )
+                                                                                                )
+                                                                                            ),
+                                                                                            stdlib::Cons(
+                                                                                                check(
+                                                                                                    "manifest 解析可验证",
+                                                                                                    forge::verify::verifyManifest(
+                                                                                                        reg,
+                                                                                                        forge::manifest::demoManifest()
+                                                                                                    )
+                                                                                                ),
+                                                                                                stdlib::Cons(
+                                                                                                    check(
+                                                                                                        "报告 verdict 为 ok",
+                                                                                                        forge::report::verdictText(
+                                                                                                            reg,
+                                                                                                            forge::data::rootReqA1()
+                                                                                                        ) == "ok"
+                                                                                                    ),
+                                                                                                    stdlib::Nil
+                                                                                                )
+                                                                                            )
+                                                                                        )
+                                                                                    )
+                                                                                )
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+}
+
+fun countPass(xs: stdlib::List[ForgeCheck]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun printFailures(xs: stdlib::List[ForgeCheck]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}
+
+fun runTests(): IO[Null] = do {
+    var xs = allTests()
+    print(
+        stdlib::strConcat(
+            "tests: ",
+            stdlib::strConcat(
+                toStr(countPass(xs)),
+                stdlib::strConcat("/", toStr(stdlib::listLength(xs)))
+            )
+        )
+    )
+    printFailures(xs)
+}
+

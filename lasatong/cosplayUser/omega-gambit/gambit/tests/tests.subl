@@ -1,0 +1,242 @@
+// gambit.tests — 特殊规则与终局的定点测试
+//
+// 这些局面是手工构造的，不依赖随机对局。每个检查都返回 Bool，
+// 最后统一计数。
+
+struct ChessCheck(label: Str, ok: Bool)
+
+fun check(label: Str, ok: Bool): ChessCheck = ChessCheck(label, ok)
+
+fun initialPosition(): gambit::core::Position =
+    gambit::core::Position(
+        gambit::board::initialBoard(),
+        0,
+        15,
+        64,
+        4,
+        60
+    )
+
+fun emptyKingsPosition(): gambit::core::Position {
+    var b = gambit::board::emptyBoard()
+    var b1 = gambit::board::setSq(b, 4, 6)
+    var b2 = gambit::board::setSq(b1, 60, 12)
+    gambit::core::Position(b2, 0, 0, 64, 4, 60)
+}
+
+fun hasMove(
+    pos: gambit::core::Position,
+    fromSq: Nat,
+    toSq: Nat,
+    flags: Nat
+): Bool {
+    var moves = gambit::rules::legalMoves(pos)
+    when(moves) {
+        stdlib::Nil -> False
+        is stdlib::Cons(m, t) -> if (
+            m.fromSq == fromSq && m.toSq == toSq && m.flags == flags
+        ) True
+        else hasMoveList(t, fromSq, toSq, flags)
+    }
+}
+
+fun hasMoveList(
+    moves: stdlib::List[gambit::core::Move],
+    fromSq: Nat,
+    toSq: Nat,
+    flags: Nat
+): Bool = when(moves) {
+    stdlib::Nil -> False
+    is stdlib::Cons(m, t) -> if (
+        m.fromSq == fromSq && m.toSq == toSq && m.flags == flags
+    ) True
+    else hasMoveList(t, fromSq, toSq, flags)
+}
+
+fun findMove(
+    moves: stdlib::List[gambit::core::Move],
+    fromSq: Nat,
+    toSq: Nat
+): gambit::core::Move = when(moves) {
+    stdlib::Nil -> gambit::core::quietMove(64, 64)
+    is stdlib::Cons(m, t) -> if (m.fromSq == fromSq && m.toSq == toSq) {
+        m
+    } else findMove(t, fromSq, toSq)
+}
+
+fun play(
+    pos: gambit::core::Position,
+    fromSq: Nat,
+    toSq: Nat
+): gambit::core::Position =
+    gambit::rules::makeMove(
+        pos,
+        findMove(gambit::rules::legalMoves(pos), fromSq, toSq)
+    )
+
+fun castleWhiteKing(): gambit::core::Position {
+    var b0 = gambit::board::initialBoard()
+    var b1 = gambit::board::setSq(b0, 6, 0)
+    var b2 = gambit::board::setSq(b1, 5, 0)
+    gambit::core::Position(b2, 0, 15, 64, 4, 60)
+}
+
+fun castleWhiteQueen(): gambit::core::Position {
+    var b0 = gambit::board::initialBoard()
+    var b1 = gambit::board::setSq(b0, 1, 0)
+    var b2 = gambit::board::setSq(b1, 2, 0)
+    var b3 = gambit::board::setSq(b2, 3, 0)
+    gambit::core::Position(b3, 0, 15, 64, 4, 60)
+}
+
+fun enPassantPosition(): gambit::core::Position {
+    var p1 = play(initialPosition(), 12, 28)
+    var p2 = play(p1, 48, 40)
+    var p3 = play(p2, 28, 36)
+    play(p3, 51, 35)
+}
+
+fun promotionPosition(): gambit::core::Position {
+    var b0 = gambit::board::emptyBoard()
+    var b1 = gambit::board::setSq(b0, 4, 6)
+    var b2 = gambit::board::setSq(b1, 60, 12)
+    var b3 = gambit::board::setSq(b2, 48, 1)
+    gambit::core::Position(b3, 0, 0, 64, 4, 60)
+}
+
+fun foolsMatePosition(): gambit::core::Position {
+    var p1 = play(initialPosition(), 13, 21)
+    var p2 = play(p1, 52, 36)
+    var p3 = play(p2, 14, 30)
+    play(p3, 59, 31)
+}
+
+fun stalematePosition(): gambit::core::Position {
+    var b0 = gambit::board::emptyBoard()
+    var b1 = gambit::board::setSq(b0, 50, 6)
+    var b2 = gambit::board::setSq(b1, 56, 12)
+    var b3 = gambit::board::setSq(b2, 41, 5)
+    gambit::core::Position(b3, 1, 0, 64, 50, 56)
+}
+
+fun epCaptureBoardOk(): Bool {
+    var pos = enPassantPosition()
+    var m = findMove(gambit::rules::legalMoves(pos), 36, 43)
+    var child = gambit::rules::makeMove(pos, m)
+    if (gambit::board::getSq(child.board, 35) != 0) False
+    else gambit::board::getSq(child.board, 43) == 1
+}
+
+fun promotionBoardOk(): Bool {
+    var pos = promotionPosition()
+    var moves = gambit::rules::legalMoves(pos)
+    var m = findMove(moves, 48, 56)
+    var child = gambit::rules::makeMove(pos, m)
+    if (gambit::board::getSq(child.board, 48) != 0) False
+    else gambit::board::getSq(child.board, 56) == 5
+}
+
+fun castleBoardOk(): Bool {
+    var pos = castleWhiteKing()
+    var child = gambit::rules::makeMove(
+        pos,
+        findMove(gambit::rules::legalMoves(pos), 4, 6)
+    )
+    if (gambit::board::getSq(child.board, 4) != 0) False
+    else if (gambit::board::getSq(child.board, 6) != 6) False
+    else if (gambit::board::getSq(child.board, 7) != 0) False
+    else gambit::board::getSq(child.board, 5) == 4
+}
+
+fun allChecks(): stdlib::List[ChessCheck] =
+    stdlib::Cons(
+        check("白王翼易位可走", hasMove(castleWhiteKing(), 4, 6, 3)),
+        stdlib::Cons(
+            check("白后翼易位可走", hasMove(castleWhiteQueen(), 4, 2, 4)),
+            stdlib::Cons(
+                check("易位后车也移动", castleBoardOk()),
+                stdlib::Cons(
+                    check("吃过路兵可走", hasMove(enPassantPosition(), 36, 43, 2)),
+                    stdlib::Cons(
+                        check("吃过路兵移除正确兵", epCaptureBoardOk()),
+                        stdlib::Cons(
+                            check("升变有四个选择", hasMove(promotionPosition(), 48, 56, 5)),
+                            stdlib::Cons(
+                                check("升变落子为后", promotionBoardOk()),
+                                stdlib::Cons(
+                                    check("愚人杀是将死", gambit::rules::isCheckmate(foolsMatePosition())),
+                                    stdlib::Cons(
+                                        check("经典局面是逼和", gambit::rules::isStalemate(stalematePosition())),
+                                        stdlib::Cons(
+                                            check(
+                                                "相同局面判定",
+                                                gambit::history::samePosition(
+                                                    initialPosition(),
+                                                    initialPosition()
+                                                )
+                                            ),
+                                            stdlib::Cons(
+                                                check(
+                                                    "不同局面判定",
+                                                    gambit::core::boolNot(
+                                                        gambit::history::samePosition(
+                                                            initialPosition(),
+                                                            play(initialPosition(), 6, 21)
+                                                        )
+                                                    )
+                                                ),
+                                                stdlib::Cons(
+                                                    check(
+                                                        "三次重复判定",
+                                                        gambit::history::threefold(
+                                                            initialPosition(),
+                                                            stdlib::Cons(
+                                                                initialPosition(),
+                                                                stdlib::Cons(
+                                                                    play(initialPosition(), 6, 21),
+                                                                    stdlib::Cons(initialPosition(), stdlib::Nil)
+                                                                )
+                                                            )
+                                                        )
+                                                    ),
+                                                    stdlib::Nil
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun countPass(checks: stdlib::List[ChessCheck]): Nat = when(checks) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun runChecks(): IO[Null] = do {
+    var checks = allChecks()
+    var total = stdlib::listLength(checks)
+    var passed = countPass(checks)
+    print(
+        stdlib::strConcat(
+            "special-rules check: ",
+            stdlib::strConcat(toStr(passed), stdlib::strConcat("/", toStr(total)))
+        )
+    )
+    printFailures(checks)
+}
+
+fun printFailures(checks: stdlib::List[ChessCheck]): IO[Null] = when(checks) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}

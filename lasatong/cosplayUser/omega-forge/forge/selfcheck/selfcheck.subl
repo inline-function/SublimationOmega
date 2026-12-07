@@ -1,0 +1,81 @@
+// forge.selfcheck — 项目级自检
+
+struct FinalCheck(label: Str, ok: Bool)
+
+fun finalCheck(label: Str, ok: Bool): FinalCheck = FinalCheck(label, ok)
+
+fun checks(): stdlib::List[FinalCheck] {
+    var reg = forge::data::registry()
+    var a1 = forge::resolve::resolve(reg, forge::data::rootReqA1())
+    var bad = forge::resolve::resolve(reg, forge::data::rootReqA2C1())
+    var missing = forge::resolve::resolve(reg, forge::data::rootReqF())
+    var cycleR = forge::resolve::resolve(reg, forge::data::rootReqD())
+    var cycleB = forge::graph::buildBatches(cycleR.selected)
+    stdlib::Cons(
+        finalCheck(
+            "全部规则测试通过",
+            forge::tests::countPass(forge::tests::allTests()) ==
+            stdlib::listLength(forge::tests::allTests())
+        ),
+        stdlib::Cons(
+            finalCheck("lockfile 确定性", forge::lock::lockDeterministic(
+                reg, forge::data::rootReqA1()
+            )),
+            stdlib::Cons(
+                finalCheck(
+                    "简单解析选中 3 个包",
+                    stdlib::listLength(a1.selected) == 3
+                ),
+                stdlib::Cons(
+                    finalCheck(
+                        "传递冲突有来源链",
+                        forge::tests::conflictChainOk(bad)
+                    ),
+                    stdlib::Cons(
+                        finalCheck(
+                            "缺失包有诊断",
+                            forge::tests::missingLineOk(missing)
+                        ),
+                        stdlib::Cons(
+                            finalCheck(
+                                "循环依赖被发现",
+                                forge::version::boolNot(cycleB.ok) &&
+                                stdlib::listLength(cycleB.cycle) >= 2
+                            ),
+                            stdlib::Nil
+                        )
+                    )
+                )
+            )
+        )
+    )
+}
+
+fun countPass(xs: stdlib::List[FinalCheck]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun printFailures(xs: stdlib::List[FinalCheck]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}
+
+fun runSelfCheck(): IO[Null] = do {
+    var xs = checks()
+    print(
+        stdlib::strConcat(
+            "self-check: ",
+            stdlib::strConcat(
+                toStr(countPass(xs)),
+                stdlib::strConcat("/", toStr(stdlib::listLength(xs)))
+            )
+        )
+    )
+    printFailures(xs)
+}

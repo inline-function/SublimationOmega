@@ -1,0 +1,7 @@
+fun main(): IO[Null] = do {
+    print("Omega Foundations — 公理下降实验")
+    print(foundations::l0::l0Summary())
+    print("L1: derived r^sqrt2 = 2 from a power-composition instance")
+    print("L2: MyNat add/mul laws proved; MyInt/MyRat algebra still blocked")
+    print("L3: sqrt2 cut defined, generic induction/parity proof still blocked")
+}

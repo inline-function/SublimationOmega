@@ -1,0 +1,62 @@
+// forge.package — 包与依赖声明
+
+struct Dep(
+    target: Nat,
+    name: Str,
+    constraint: forge::constraint::Constraint
+)
+
+struct Package(
+    id: Nat,
+    name: Str,
+    version: forge::version::Version,
+    deps: stdlib::List[Dep]
+)
+
+fun depNew(
+    target: Nat,
+    name: Str,
+    constraint: forge::constraint::Constraint
+): Dep = Dep(target, name, constraint)
+
+fun packageNew(
+    id: Nat,
+    name: Str,
+    version: forge::version::Version,
+    deps: stdlib::List[Dep]
+): Package = Package(id, name, version, deps)
+
+fun depText(d: Dep): Str =
+    stdlib::strConcat(
+        d.name,
+        stdlib::strConcat(" ", forge::constraint::constraintText(d.constraint))
+    )
+
+fun depsText(ds: stdlib::List[Dep]): Str =
+    stdlib::strJoin(
+        stdlib::listMap(ds, { d: Dep => depText(d) }),
+        ", "
+    )
+
+fun packageLabel(p: Package): Str =
+    stdlib::strConcat(
+        p.name,
+        stdlib::strConcat("@", forge::version::versionText(p.version))
+    )
+
+fun packageId(p: Package): Nat = p.id
+
+fun packageNameOf(p: Package): Str = p.name
+
+fun packageVersion(p: Package): forge::version::Version = p.version
+
+fun packageDeps(p: Package): stdlib::List[Dep] = p.deps
+
+fun packageVersionText(p: Package): Str =
+    forge::version::versionText(p.version)
+
+fun packageHeader(p: Package): Str =
+    stdlib::strConcat(
+        packageLabel(p),
+        stdlib::strConcat(" (#", stdlib::strConcat(toStr(p.id), ")"))
+    )

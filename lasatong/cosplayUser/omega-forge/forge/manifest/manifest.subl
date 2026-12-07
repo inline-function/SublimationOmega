@@ -1,0 +1,89 @@
+// forge.manifest — 项目清单（不解析外部文件）
+//
+// 清单在代码里构造；这样测试完全可复现，也不依赖文本解析。
+
+struct ManifestEntry(
+    target: Nat,
+    name: Str,
+    constraint: forge::constraint::Constraint
+)
+
+struct Manifest(
+    name: Str,
+    entries: stdlib::List[ManifestEntry]
+)
+
+fun manifestEntry(
+    target: Nat,
+    name: Str,
+    c: forge::constraint::Constraint
+): ManifestEntry = ManifestEntry(target, name, c)
+
+fun manifestNew(
+    name: Str,
+    entries: stdlib::List[ManifestEntry]
+): Manifest = Manifest(name, entries)
+
+fun manifestRootReqs(m: Manifest): stdlib::List[forge::resolve::Req] =
+    entryReqs(m.entries, stdlib::Cons(
+        stdlib::strConcat("manifest ", m.name),
+        stdlib::Nil
+    ))
+
+fun entryReqs(
+    xs: stdlib::List[ManifestEntry],
+    chain: stdlib::List[Str]
+): stdlib::List[forge::resolve::Req] = when(xs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::Cons(
+        forge::resolve::Req(h.target, h.name, h.constraint, chain),
+        entryReqs(t, chain)
+    )
+}
+
+fun manifestText(m: Manifest): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("manifest ", m.name),
+        stdlib::strConcat(":\n", entryLines(m.entries))
+    )
+
+fun entryLines(xs: stdlib::List[ManifestEntry]): Str = when(xs) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        stdlib::strConcat(
+            stdlib::strConcat("  ", h.name),
+            stdlib::strConcat(
+                " ",
+                stdlib::strConcat(
+                    forge::constraint::constraintText(h.constraint),
+                    "\n"
+                )
+            )
+        ),
+        entryLines(t)
+    )
+}
+
+fun entryCount(m: Manifest): Nat =
+    stdlib::listLength(m.entries)
+
+fun directIds(m: Manifest): stdlib::List[Nat] =
+    directLoop(m.entries)
+
+fun directLoop(xs: stdlib::List[ManifestEntry]): stdlib::List[Nat] =
+    when(xs) {
+        stdlib::Nil -> stdlib::Nil
+        is stdlib::Cons(h, t) -> stdlib::Cons(h.target, directLoop(t))
+    }
+
+fun demoManifest(): Manifest =
+    manifestNew(
+        "demo-app",
+        stdlib::Cons(
+            manifestEntry(1, "A", forge::data::caretOf(forge::data::s(1, 0, 0))),
+            stdlib::Cons(
+                manifestEntry(7, "H", forge::data::caretOf(forge::data::s(1, 0, 0))),
+                stdlib::Nil
+            )
+        )
+    )

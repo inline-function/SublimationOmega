@@ -1,0 +1,30 @@
+// foundations.l1 — 下沉 r^sqrt2 = 2
+//
+// 证明器不能可靠实例化多变量/函数项量词，因此使用一条
+// “组合规则的具体实例”公理。它不是目标本身：
+//   (sqrt2^sqrt2=r ∧ sqrt2^2=2 ∧ sqrt2*sqrt2=2) → r^sqrt2=2
+// 结论用显式 ∃ 见证陈述。
+
+axiom myIrrational(mySqrt2()) = 1
+axiom myPow(mySqrt2(), mySqrt2(), myR()) = 1
+axiom myPow(mySqrt2(), myTwo(), myTwo()) = 1
+axiom myMul(mySqrt2(), mySqrt2()) = myTwo()
+axiom myRational(myTwo()) = 1
+axiom ¬(myRational(myR()) = 1) → myIrrational(myR()) = 1
+
+axiom ((myPow(mySqrt2(), mySqrt2(), myR()) = 1) ∧ (myPow(mySqrt2(), myTwo(), myTwo()) = 1) ∧ (myMul(mySqrt2(), mySqrt2()) = myTwo())) → (myPow(myR(), mySqrt2(), myTwo()) = 1)
+
+fun derivePowR(): Null {
+    ∴ myPow(myR(), mySqrt2(), myTwo()) = 1
+}
+
+fun theoremL1(): Null {
+    derivePowR()
+    if [myRational(myR()) = 1] {
+        ∃ x = mySqrt2(), y = mySqrt2(), z = myR() . myIrrational(x) = 1 ∧ myIrrational(y) = 1 ∧ myPow(x, y, z) = 1 ∧ myRational(z) = 1
+    } else {
+        ∴ myIrrational(myR()) = 1
+        ∴ myPow(myR(), mySqrt2(), myTwo()) = 1
+        ∃ x = myR(), y = mySqrt2(), z = myTwo() . myIrrational(x) = 1 ∧ myIrrational(y) = 1 ∧ myPow(x, y, z) = 1 ∧ myRational(z) = 1
+    }
+}

@@ -1,0 +1,173 @@
+// numera.bignum — 幂、阶乘、斐波那契、整数平方根
+
+fun powBig(base: stdlib::List[Nat], exp: Nat): stdlib::List[Nat] =
+    powBigFuel(base, exp, exp)
+
+fun powBigFuel(
+    base: stdlib::List[Nat],
+    exp: Nat,
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (exp == 0) numera::digits::oneBig()
+    else if (fuel == 0) numera::digits::oneBig()
+    else mulBig(base, powBigFuel(base, exp - 1, fuel - 1))
+
+// 平方求幂：递归调用指数减半，fuel 保证停机检查能通过。
+fun powBigFast(
+    base: stdlib::List[Nat],
+    exp: Nat,
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (exp == 0) numera::digits::oneBig()
+    else if (fuel == 0) numera::digits::oneBig()
+    else powFastStep(base, exp, fuel, powBigFast(base, exp / 2, fuel - 1))
+
+fun powFastStep(
+    base: stdlib::List[Nat],
+    exp: Nat,
+    fuel: Nat,
+    half: stdlib::List[Nat]
+): stdlib::List[Nat] = if (numera::digits::natMod2(exp) == 0) {
+        squareBig(half)
+    } else {
+        mulBig(base, squareBig(half))
+    }
+
+fun pow10Big(k: Nat): stdlib::List[Nat] = numera::digits::pow10(k)
+
+fun twoPow(exp: Nat): stdlib::List[Nat] =
+    powBigFast(numera::digits::twoBig(), exp, exp)
+
+fun factorial(n: Nat): stdlib::List[Nat] =
+    factorialLoop(numera::digits::oneBig(), n)
+
+fun factorialLoop(
+    acc: stdlib::List[Nat],
+    n: Nat
+): stdlib::List[Nat] =
+    if (n == 0) acc
+    else factorialLoop(mulSmall(acc, n), n - 1)
+
+fun fibonacci(n: Nat): stdlib::List[Nat] =
+    fibonacciLoop(
+        numera::digits::zeroBig(),
+        numera::digits::oneBig(),
+        n
+    )
+
+fun fibonacciLoop(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    n: Nat
+): stdlib::List[Nat] =
+    if (n == 0) a
+    else fibonacciLoop(b, addBig(a, b), n - 1)
+
+fun doubleFactorial(n: Nat): stdlib::List[Nat] =
+    doubleFactorialLoop(numera::digits::oneBig(), n, n)
+
+fun doubleFactorialLoop(
+    acc: stdlib::List[Nat],
+    n: Nat,
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (fuel == 0) acc
+    else if (n == 0) acc
+    else if (n == 1) acc
+    else doubleFactorialLoop(mulSmall(acc, n), n - 2, fuel - 1)
+
+// C(n, k) = n! / (k! (n-k)!)，用大数除法算精确值。
+fun binomial(n: Nat, k: Nat): stdlib::List[Nat] =
+    if (k > n) numera::digits::zeroBig()
+    else quotientBig(
+        factorial(n),
+        mulBig(factorial(k), factorial(n - k))
+    )
+
+fun binomialFast(n: Nat, k: Nat): stdlib::List[Nat] =
+    if (k > n) numera::digits::zeroBig()
+    else
+        binomialProduct(
+            numera::digits::oneBig(),
+            n,
+            minBigNat(k, n - k),
+            1,
+            minBigNat(k, n - k)
+        )
+
+// 迭代 C(n, i) = C(n, i-1) * (n-i+1) / i。除法的每一步都整除。
+// `remaining` 只用于让停机检查看到递减参数。
+fun binomialProduct(
+    acc: stdlib::List[Nat],
+    n: Nat,
+    k: Nat,
+    i: Nat,
+    remaining: Nat
+): stdlib::List[Nat] =
+    if (remaining == 0) acc
+    else binomialProduct(
+        divSmallQuotient(
+            mulSmall(acc, n - k + i),
+            i
+        ),
+        n,
+        k,
+        i + 1,
+        remaining - 1
+    )
+
+fun minBigNat(a: Nat, b: Nat): Nat = if (a < b) a else b
+
+// floor(sqrt(n))，牛顿迭代。
+fun isqrtBig(n: stdlib::List[Nat]): stdlib::List[Nat] =
+    if (numera::digits::isZeroBig(n)) numera::digits::zeroBig()
+    else isqrtLoop(
+        n,
+        isqrtStart(n),
+        numera::digits::digitCount(n) * 2 + 20
+    )
+
+fun isqrtStart(n: stdlib::List[Nat]): stdlib::List[Nat] =
+    numera::digits::pow10(
+        (numera::digits::digitCount(n) + 1) / 2
+    )
+
+fun isqrtLoop(
+    n: stdlib::List[Nat],
+    x: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (fuel == 0) x
+    else if (bigGe(divSmallQuotient(addBig(x, quotientBig(n, x)), 2), x)) x
+    else isqrtLoop(
+        n,
+        divSmallQuotient(addBig(x, quotientBig(n, x)), 2),
+        fuel - 1
+    )
+
+fun sqrtBig(n: stdlib::List[Nat]): stdlib::List[Nat] = isqrtBig(n)
+
+// n 的十进制数字个数（对 0 返回 1，便于展示）。
+fun decimalLengthOrOne(n: stdlib::List[Nat]): Nat =
+    if (numera::digits::isZeroBig(n)) 1
+    else numera::digits::digitCount(n)
+
+fun sumDigitsBig(n: stdlib::List[Nat]): Nat = when(n) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> h + sumDigitsBig(t)
+}
+
+fun digitalRoot(n: stdlib::List[Nat]): Nat =
+    digitalRootStep(sumDigitsBig(n), sumDigitsBig(n))
+
+fun digitalRootStep(s: Nat, fuel: Nat): Nat =
+    if (fuel == 0) s
+    else if (s < 10) s
+    else digitalRootStep(sumDigitsBig(numera::digits::fromNat(s)), fuel - 1)
+
+fun sumDigitsNat(n: Nat): Nat = sumDigitsBig(numera::digits::fromNat(n))
+
+fun reverseBig(n: stdlib::List[Nat]): stdlib::List[Nat] =
+    numera::digits::normalize(
+        stdlib::listReverse(numera::digits::normalize(n))
+    )

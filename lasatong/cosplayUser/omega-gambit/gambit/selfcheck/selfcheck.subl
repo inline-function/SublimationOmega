@@ -1,0 +1,74 @@
+// gambit.selfcheck — 关键数字的最终核对
+
+struct SCheck(label: Str, ok: Bool)
+
+fun sCheck(label: Str, ok: Bool): SCheck = SCheck(label, ok)
+
+fun perftOk(depth: Nat, expected: Nat): Bool =
+    gambit::perft::perft(gambit::game::initialPosition(), depth) == expected
+
+fun allChecks(): stdlib::List[SCheck] =
+    stdlib::Cons(
+        sCheck("perft 1 = 20", perftOk(1, 20)),
+        stdlib::Cons(
+            sCheck("perft 2 = 400", perftOk(2, 400)),
+            stdlib::Cons(
+                sCheck("perft 3 = 8902", perftOk(3, 8902)),
+                stdlib::Cons(
+                    sCheck(
+                        "特殊规则全部通过",
+                        gambit::tests::countPass(gambit::tests::allChecks()) ==
+                        stdlib::listLength(gambit::tests::allChecks())
+                    ),
+                    stdlib::Cons(
+                        sCheck(
+                            "初始评估为 0",
+                            gambit::eval::evaluateWhite(
+                                gambit::board::initialBoard()
+                            ) == 0
+                        ),
+                        stdlib::Cons(
+                            sCheck(
+                                "初始 legal = 20",
+                                gambit::rules::movesCount(
+                                    gambit::game::initialPosition()
+                                ) == 20
+                            ),
+                            stdlib::Nil
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun countPass(checks: stdlib::List[SCheck]): Nat = when(checks) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun printFailures(checks: stdlib::List[SCheck]): IO[Null] = when(checks) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}
+
+fun runSelfCheck(): IO[Null] = do {
+    var checks = allChecks()
+    var passed = countPass(checks)
+    var total = stdlib::listLength(checks)
+    print(
+        stdlib::strConcat(
+            "self-check: ",
+            stdlib::strConcat(
+                toStr(passed),
+                stdlib::strConcat("/", toStr(total))
+            )
+        )
+    )
+    printFailures(checks)
+}

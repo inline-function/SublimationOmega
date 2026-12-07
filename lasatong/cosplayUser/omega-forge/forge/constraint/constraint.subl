@@ -1,0 +1,96 @@
+// forge.constraint — 版本约束
+//
+// 支持 exact / caret / tilde / >= / 半开区间 / any。
+// 预发布默认不参与匹配，除非约束本身写了一个预发布版本。
+
+struct Exact(v: forge::version::Version)
+struct Caret(v: forge::version::Version)
+struct Tilde(v: forge::version::Version)
+struct AtLeast(v: forge::version::Version)
+struct Between(lower: forge::version::Version, upper: forge::version::Version)
+struct AnyVersion
+type Constraint =
+    Exact |
+    Caret |
+    Tilde |
+    AtLeast |
+    Between |
+    AnyVersion
+
+fun exact(v: forge::version::Version): Constraint = Exact(v)
+
+fun caret(v: forge::version::Version): Constraint = Caret(v)
+
+fun tilde(v: forge::version::Version): Constraint = Tilde(v)
+
+fun atLeast(v: forge::version::Version): Constraint = AtLeast(v)
+
+fun between(
+    lower: forge::version::Version,
+    upper: forge::version::Version
+): Constraint = Between(lower, upper)
+
+fun anyVersion(): Constraint = AnyVersion
+
+fun caretUpper(v: forge::version::Version): forge::version::Version =
+    if (v.major > 0) forge::version::stable(v.major + 1, 0, 0)
+    else if (v.minor > 0) forge::version::stable(0, v.minor + 1, 0)
+    else forge::version::stable(0, 0, v.patch + 1)
+
+fun tildeUpper(v: forge::version::Version): forge::version::Version =
+    forge::version::stable(v.major, v.minor + 1, 0)
+
+fun constraintText(c: Constraint): Str = when(c) {
+    is Exact(v) -> stdlib::strConcat("=", forge::version::versionText(v))
+    is Caret(v) -> stdlib::strConcat("^", forge::version::versionText(v))
+    is Tilde(v) -> stdlib::strConcat("~", forge::version::versionText(v))
+    is AtLeast(v) -> stdlib::strConcat(">=", forge::version::versionText(v))
+    is Between(lower, upper) -> stdlib::strConcat(
+        ">=",
+        stdlib::strConcat(
+            forge::version::versionText(lower),
+            stdlib::strConcat(
+                " <",
+                forge::version::versionText(upper)
+            )
+        )
+    )
+    AnyVersion -> "*"
+}
+
+fun satisfies(
+    v: forge::version::Version,
+    c: Constraint
+): Bool = when(c) {
+    is Exact(x) -> forge::version::versionEq(v, x)
+    is Caret(x) -> forge::version::versionGe(v, x) && forge::version::versionLess(v, caretUpper(x))
+    is Tilde(x) -> forge::version::versionGe(v, x) && forge::version::versionLess(v, tildeUpper(x))
+    is AtLeast(x) -> forge::version::versionGe(v, x)
+    is Between(lower, upper) -> forge::version::versionGe(v, lower) && forge::version::versionLess(v, upper)
+    AnyVersion -> True
+}
+
+fun constraintAllowsPre(c: Constraint): Bool = when(c) {
+    is Exact(v) -> v.pre != 0
+    is Caret(v) -> v.pre != 0
+    is Tilde(v) -> v.pre != 0
+    is AtLeast(v) -> v.pre != 0
+    is Between(lower, upper) -> lower.pre != 0 || upper.pre != 0
+    AnyVersion -> False
+}
+
+fun satisfiesAll(
+    v: forge::version::Version,
+    cs: stdlib::List[Constraint]
+): Bool = when(cs) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (satisfies(v, h)) satisfiesAll(v, t)
+        else False
+}
+
+fun constraintsText(cs: stdlib::List[Constraint]): Str =
+    stdlib::strJoin(
+        stdlib::listMap(cs, { c: Constraint => constraintText(c) }),
+        " & "
+    )
+

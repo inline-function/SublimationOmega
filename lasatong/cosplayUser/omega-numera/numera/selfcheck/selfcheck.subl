@@ -1,0 +1,292 @@
+// numera.selfcheck — 一组不依赖外部文件的自检
+//
+// 用 Result 包装可能失败的除法，用 Option/Set 处理素因子，
+// 最后统计通过数。它不是“测试框架”，只是让工作台在结尾
+// 自己核对一遍核心性质。
+
+struct CheckCase(label: Str, ok: Bool)
+
+fun checkBig(
+    label: Str,
+    expected: stdlib::List[Nat],
+    actual: stdlib::List[Nat]
+): CheckCase = CheckCase(label, numera::bignum::bigEq(expected, actual))
+
+fun checkNat(label: Str, expected: Nat, actual: Nat): CheckCase =
+    CheckCase(label, expected == actual)
+
+fun checkBool(label: Str, expected: Bool, actual: Bool): CheckCase =
+    CheckCase(label, expected == actual)
+
+fun safeDivBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::Result[stdlib::List[Nat], Str] =
+    if (numera::digits::isZeroBig(b))
+        stdlib::Err("division by zero")
+    else stdlib::Ok(numera::bignum::quotientBig(a, b))
+
+fun safeDivIs(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    expected: stdlib::List[Nat]
+): Bool = when(safeDivBig(a, b)) {
+    is stdlib::Ok(v) -> numera::bignum::bigEq(v, expected)
+    is stdlib::Err(_) -> False
+}
+
+fun safeDivRejectsZero(a: stdlib::List[Nat]): Bool =
+    when(safeDivBig(a, numera::digits::zeroBig())) {
+        is stdlib::Ok(_) -> False
+        is stdlib::Err(_) -> True
+    }
+
+fun factorOption(n: Nat): stdlib::Option[Nat] = when(
+    numera::primes::factorSmall(n)
+) {
+    stdlib::Nil -> stdlib::none[Nat]()
+    is stdlib::Cons(h, _) -> stdlib::some(h)
+}
+
+fun distinctFactorCount(n: Nat): Nat {
+    var s = stdlib::setFromList(
+        numera::primes::factorSmall(n),
+        { a: Nat, b: Nat => a == b }
+    )
+    stdlib::setCount(s)
+}
+
+fun allChecks(): stdlib::List[CheckCase] =
+    stdlib::Cons(
+        checkBig(
+            "10! = 3628800",
+            numera::digits::fromNat(3628800),
+            numera::bignum::factorial(10)
+        ),
+        stdlib::Cons(
+            checkBig(
+                "fib(20) = 6765",
+                numera::digits::fromNat(6765),
+                numera::bignum::fibonacci(20)
+            ),
+            stdlib::Cons(
+                checkBig(
+                    "C(10,5) = 252",
+                    numera::digits::fromNat(252),
+                    numera::bignum::binomialFast(10, 5)
+                ),
+                stdlib::Cons(
+                    checkBool(
+                        "pow 朴素 = 快速",
+                        numera::bignum::bigEq(
+                            numera::bignum::powBig(
+                                numera::digits::twoBig(),
+                                100
+                            ),
+                            numera::bignum::powBigFast(
+                                numera::digits::twoBig(),
+                                100,
+                                100
+                            )
+                        ),
+                        True
+                    ),
+                    stdlib::Cons(
+                        checkBool(
+                            "商*除数+余数",
+                            numera::bignum::bigEq(
+                                numera::bignum::addBig(
+                                    numera::bignum::mulBig(
+                                        numera::bignum::quotientBig(
+                                            numera::digits::fromNat(987654321),
+                                            numera::digits::fromNat(12345)
+                                        ),
+                                        numera::digits::fromNat(12345)
+                                    ),
+                                    numera::bignum::remainderBig(
+                                        numera::digits::fromNat(987654321),
+                                        numera::digits::fromNat(12345)
+                                    )
+                                ),
+                                numera::digits::fromNat(987654321)
+                            ),
+                            True
+                        ),
+                        stdlib::Cons(
+                            checkBig(
+                                "2^100 mod 1e9+7",
+                                numera::digits::fromNat(976371285),
+                                numera::modular::modPow(
+                                    numera::digits::twoBig(),
+                                    100,
+                                    numera::digits::fromNat(1000000007)
+                                )
+                            ),
+                            stdlib::Cons(
+                                checkBool(
+                                    "17 的模逆元",
+                                    numera::bignum::bigEq(
+                                        numera::modular::modMul(
+                                            numera::digits::fromNat(17),
+                                            numera::modular::modInverse(
+                                                numera::digits::fromNat(17),
+                                                numera::digits::fromNat(1000000007)
+                                            ),
+                                            numera::digits::fromNat(1000000007)
+                                        ),
+                                        numera::digits::oneBig()
+                                    ),
+                                    True
+                                ),
+                                stdlib::Cons(
+                                    checkBig(
+                                        "gcd(48,18)=6",
+                                        numera::digits::fromNat(6),
+                                        numera::modular::gcdBig(
+                                            numera::digits::fromNat(48),
+                                            numera::digits::fromNat(18)
+                                        )
+                                    ),
+                                    stdlib::Cons(
+                                        checkBool(
+                                            "1000000007 是素数",
+                                            numera::primes::isPrimeBig(
+                                                numera::digits::fromNat(1000000007)
+                                            ),
+                                            True
+                                        ),
+                                        stdlib::Cons(
+                                            checkBool(
+                                                "1000000008 不是素数",
+                                                numera::primes::isPrimeBig(
+                                                    numera::digits::fromNat(1000000008)
+                                                ),
+                                                False
+                                            ),
+                                            stdlib::Cons(
+                                                checkNat(
+                                                    "510510 的相异素因子数",
+                                                    7,
+                                                    distinctFactorCount(510510)
+                                                ),
+                                                stdlib::Cons(
+                                                    checkBool(
+                                                        "1/3 + 1/6 = 1/2",
+                                                        numera::rational::ratEq(
+                                                            numera::rational::ratAdd(
+                                                                numera::rational::ratNew(
+                                                                    numera::digits::oneBig(),
+                                                                    numera::digits::fromNat(3)
+                                                                ),
+                                                                numera::rational::ratNew(
+                                                                    numera::digits::oneBig(),
+                                                                    numera::digits::fromNat(6)
+                                                                )
+                                                            ),
+                                                            numera::rational::ratNew(
+                                                                numera::digits::oneBig(),
+                                                                numera::digits::fromNat(2)
+                                                            )
+                                                        ),
+                                                        True
+                                                    ),
+                                                    stdlib::Cons(
+                                                        checkNat(
+                                                            "Collatz(27) 步数",
+                                                            111,
+                                                            numera::dynamics::collatzStepsNat(27, 1000)
+                                                        ),
+                                                        stdlib::Cons(
+                                                            checkBool(
+                                                                "19 是快乐数",
+                                                                numera::dynamics::isHappy(19, 200),
+                                                                True
+                                                            ),
+                                                            stdlib::Cons(
+                                                                checkBool(
+                                                                    "153 是自幂数",
+                                                                    numera::dynamics::isArmstrong(153),
+                                                                    True
+                                                                ),
+                                                                stdlib::Cons(
+                                                                    checkBool(
+                                                                        "除零返回 Err",
+                                                                        safeDivRejectsZero(
+                                                                            numera::digits::fromNat(42)
+                                                                        ),
+                                                                        True
+                                                                    ),
+                                                                    stdlib::Cons(
+                                                                        checkBool(
+                                                                            "42/7 成功",
+                                                                            safeDivIs(
+                                                                                numera::digits::fromNat(42),
+                                                                                numera::digits::fromNat(7),
+                                                                                numera::digits::fromNat(6)
+                                                                            ),
+                                                                            True
+                                                                        ),
+                                                                        stdlib::Nil
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun countPass(cases: stdlib::List[CheckCase]): Nat = when(cases) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun failedLabels(cases: stdlib::List[CheckCase]): stdlib::List[Str] =
+    stdlib::listMap(
+        stdlib::listFilter(cases, { c: CheckCase =>
+            numera::digits::boolNot(c.ok)
+        }),
+        { c: CheckCase => c.label }
+    )
+
+fun runChecks(): IO[Null] = do {
+    var cases = allChecks()
+    var total = stdlib::listLength(cases)
+    var passed = countPass(cases)
+    print(
+        numera::text::labelValue(
+            "self-check",
+            stdlib::strConcat(
+                toStr(passed),
+                stdlib::strConcat("/", toStr(total))
+            ),
+            24
+        )
+    )
+    var failed = failedLabels(cases)
+    if (stdlib::listIsEmpty(failed)) {
+        print("  所有自检通过")
+    } else {
+        print(stdlib::strConcat("  失败：", stdlib::strJoin(failed, ", ")))
+    }
+}
+
+fun firstFactorText(n: Nat): Str =
+    stdlib::strConcat(
+        "首个因子：",
+        toStr(
+            stdlib::optionGetOr(
+                factorOption(n),
+                0
+            )
+        )
+    )

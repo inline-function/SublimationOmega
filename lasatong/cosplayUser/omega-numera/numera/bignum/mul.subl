@@ -1,0 +1,74 @@
+// numera.bignum — 乘法
+
+fun mulSmall(
+    a: stdlib::List[Nat],
+    m: Nat
+): stdlib::List[Nat] =
+    if (m == 0) numera::digits::zeroBig()
+    else numera::digits::normalize(
+        mulSmallCarry(numera::digits::normalize(a), m, 0)
+    )
+
+fun mulSmallCarry(
+    a: stdlib::List[Nat],
+    m: Nat,
+    carry: Nat
+): stdlib::List[Nat] = when(a) {
+    stdlib::Nil -> if (carry == 0) stdlib::Nil else numera::digits::fromNat(carry)
+    is stdlib::Cons(h, t) -> stdlib::Cons(
+            numera::digits::natMod10(h * m + carry),
+            mulSmallCarry(t, m, numera::digits::natDiv10(h * m + carry))
+        )
+}
+
+// 乘以 10^k：在低位补 k 个 0。
+fun mulPow10(a: stdlib::List[Nat], k: Nat): stdlib::List[Nat] =
+    numera::digits::normalize(
+        stdlib::listAppend(stdlib::listRepeat(0, k), numera::digits::normalize(a))
+    )
+
+// 教科书式长乘法：按 b 的每一位展开，累加到 acc。
+fun mulBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    mulBigAcc(
+        numera::digits::normalize(a),
+        numera::digits::normalize(b),
+        numera::digits::zeroBig(),
+        0
+    )
+
+fun mulBigAcc(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    acc: stdlib::List[Nat],
+    shift: Nat
+): stdlib::List[Nat] = when(b) {
+    stdlib::Nil -> numera::digits::normalize(acc)
+    is stdlib::Cons(bh, bt) -> mulBigAcc(
+            a,
+            bt,
+            addBig(acc, mulPow10(mulSmall(a, bh), shift)),
+            shift + 1
+        )
+}
+
+fun squareBig(a: stdlib::List[Nat]): stdlib::List[Nat] = mulBig(a, a)
+
+fun mulTwo(a: stdlib::List[Nat]): stdlib::List[Nat] = mulSmall(a, 2)
+
+fun mulThree(a: stdlib::List[Nat]): stdlib::List[Nat] = mulSmall(a, 3)
+
+// 连乘 lo..hi 的封装，供阶乘和组合数使用。
+fun productRange(lo: Nat, hi: Nat): stdlib::List[Nat] =
+    if (lo > hi) numera::digits::oneBig()
+    else productRangeLoop(numera::digits::oneBig(), lo, hi - lo + 1)
+
+fun productRangeLoop(
+    acc: stdlib::List[Nat],
+    lo: Nat,
+    count: Nat
+): stdlib::List[Nat] =
+    if (count == 0) acc
+    else productRangeLoop(mulSmall(acc, lo), lo + 1, count - 1)

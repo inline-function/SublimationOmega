@@ -1,0 +1,384 @@
+// gambit.moves — 伪合法走法生成
+//
+// 生成不检查“走完后自己的王是否被攻击”；合法性在 rules 里过滤。
+// 但易位会在这里额外检查“王经过的格子不被攻击”，因为最终的
+// 王安全过滤只覆盖终点。
+
+struct Dir(modeF: Nat, modeR: Nat)
+
+fun dir(modeF: Nat, modeR: Nat): Dir = Dir(modeF, modeR)
+
+fun dirsBishop(): stdlib::List[Dir] =
+    stdlib::Cons(
+        dir(1, 1),
+        stdlib::Cons(
+            dir(1, 2),
+            stdlib::Cons(
+                dir(2, 1),
+                stdlib::Cons(dir(2, 2), stdlib::Nil)
+            )
+        )
+    )
+
+fun dirsRook(): stdlib::List[Dir] =
+    stdlib::Cons(
+        dir(0, 1),
+        stdlib::Cons(
+            dir(0, 2),
+            stdlib::Cons(
+                dir(1, 0),
+                stdlib::Cons(dir(2, 0), stdlib::Nil)
+            )
+        )
+    )
+
+fun dirsQueen(): stdlib::List[Dir] =
+    stdlib::listAppend(dirsBishop(), dirsRook())
+
+fun stepOk(v: Nat, mode: Nat): Bool =
+    if (mode == 0) True
+    else if (mode == 1) v < 7
+    else if (mode == 2) v > 0
+    else False
+
+fun stepNat(v: Nat, mode: Nat): Nat =
+    if (mode == 0) v
+    else if (mode == 1) v + 1
+    else v - 1
+
+// 沿一个方向一直走，直到边界、己方棋子或敌子。
+// 返回可以落子的目标格（空格和敌子格都算），fuel 控制停机。
+fun slideTargets(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    modeF: Nat,
+    modeR: Nat,
+    side: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (fuel == 0) acc
+    else if (gambit::core::boolNot(stepOk(f, modeF))) acc
+    else if (gambit::core::boolNot(stepOk(r, modeR))) acc
+    else {
+        var nf = stepNat(f, modeF)
+        var nr = stepNat(r, modeR)
+        var sq = gambit::core::squareOf(nf, nr)
+        var p = gambit::board::getSq(board, sq)
+        if (p == 0) slideTargets(board, nf, nr, modeF, modeR, side, fuel - 1, stdlib::Cons(sq, acc))
+        else if (gambit::core::colorOf(p) != side) stdlib::Cons(sq, acc)
+        else acc
+    }
+}
+
+fun targetsToMoves(
+    fromSq: Nat,
+    targets: stdlib::List[Nat]
+): stdlib::List[gambit::core::Move] = when(targets) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::Cons(
+        gambit::core::quietMove(fromSq, h),
+        targetsToMoves(fromSq, t)
+    )
+}
+
+fun slidingMoves(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    dirs: stdlib::List[Dir]
+): stdlib::List[gambit::core::Move] = when(dirs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(d, rest) -> stdlib::listAppend(
+        targetsToMoves(
+            fromSq,
+            slideTargets(
+                board,
+                gambit::core::fileOf(fromSq),
+                gambit::core::rankOf(fromSq),
+                d.modeF,
+                d.modeR,
+                side,
+                7,
+                stdlib::Nil
+            )
+        ),
+        slidingMoves(board, side, fromSq, rest)
+    )
+}
+
+fun maybeMove(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    toSq: Nat,
+    acc: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var p = gambit::board::getSq(board, toSq)
+    if (p == 0) stdlib::Cons(gambit::core::quietMove(fromSq, toSq), acc)
+    else if (gambit::core::colorOf(p) != side) {
+        stdlib::Cons(gambit::core::quietMove(fromSq, toSq), acc)
+    } else acc
+}
+
+fun promoList(
+    fromSq: Nat,
+    toSq: Nat,
+    acc: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] =
+    stdlib::Cons(
+        gambit::core::promoMove(fromSq, toSq, 5),
+        stdlib::Cons(
+            gambit::core::promoMove(fromSq, toSq, 4),
+            stdlib::Cons(
+                gambit::core::promoMove(fromSq, toSq, 3),
+                stdlib::Cons(
+                    gambit::core::promoMove(fromSq, toSq, 2),
+                    acc
+                )
+            )
+        )
+    )
+
+fun pawnCaptureTarget(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    toSq: Nat,
+    epSq: Nat,
+    promote: Bool,
+    acc: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var p = gambit::board::getSq(board, toSq)
+    if (p == 0) {
+        if (toSq == epSq) stdlib::Cons(gambit::core::epMove(fromSq, toSq), acc)
+        else acc
+    } else if (gambit::core::colorOf(p) != side) {
+        if (promote) promoList(fromSq, toSq, acc)
+        else stdlib::Cons(gambit::core::quietMove(fromSq, toSq), acc)
+    } else acc
+}
+
+fun pawnMoves(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    epSq: Nat,
+    acc0: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var f = gambit::core::fileOf(fromSq)
+    var r = gambit::core::rankOf(fromSq)
+    if (side == 0) {
+        if (r == 7) acc0
+        else {
+            var one = fromSq + 8
+            var acc1 = if (gambit::board::getSq(board, one) == 0) {
+                if (r == 6) promoList(fromSq, one, acc0)
+                else stdlib::Cons(gambit::core::quietMove(fromSq, one), acc0)
+            } else acc0
+            var acc2 = if (r == 1 && gambit::board::getSq(board, one) == 0 && gambit::board::getSq(board, fromSq + 16) == 0) {
+                stdlib::Cons(gambit::core::doublePushMove(fromSq, fromSq + 16), acc1)
+            } else acc1
+            var acc3 = if (f > 0) {
+                pawnCaptureTarget(board, side, fromSq, fromSq + 7, epSq, r == 6, acc2)
+            } else acc2
+            if (f < 7) {
+                pawnCaptureTarget(board, side, fromSq, fromSq + 9, epSq, r == 6, acc3)
+            } else acc3
+        }
+    } else {
+        if (r == 0) acc0
+        else {
+            var one = fromSq - 8
+            var acc1 = if (gambit::board::getSq(board, one) == 0) {
+                if (r == 1) promoList(fromSq, one, acc0)
+                else stdlib::Cons(gambit::core::quietMove(fromSq, one), acc0)
+            } else acc0
+            var acc2 = if (r == 6 && gambit::board::getSq(board, one) == 0 && gambit::board::getSq(board, fromSq - 16) == 0) {
+                stdlib::Cons(gambit::core::doublePushMove(fromSq, fromSq - 16), acc1)
+            } else acc1
+            var acc3 = if (f > 0) {
+                pawnCaptureTarget(board, side, fromSq, fromSq - 9, epSq, r == 1, acc2)
+            } else acc2
+            if (f < 7) {
+                pawnCaptureTarget(board, side, fromSq, fromSq - 7, epSq, r == 1, acc3)
+            } else acc3
+        }
+    }
+}
+
+fun knightMoves(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    acc0: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var f = gambit::core::fileOf(fromSq)
+    var r = gambit::core::rankOf(fromSq)
+    var a1 = if (f < 7 && r < 6) maybeMove(board, side, fromSq, fromSq + 17, acc0) else acc0
+    var a2 = if (f < 6 && r < 7) maybeMove(board, side, fromSq, fromSq + 10, a1) else a1
+    var a3 = if (f < 6 && r > 0) maybeMove(board, side, fromSq, fromSq - 6, a2) else a2
+    var a4 = if (f < 7 && r > 1) maybeMove(board, side, fromSq, fromSq - 15, a3) else a3
+    var a5 = if (f > 0 && r > 1) maybeMove(board, side, fromSq, fromSq - 17, a4) else a4
+    var a6 = if (f > 1 && r > 0) maybeMove(board, side, fromSq, fromSq - 10, a5) else a5
+    var a7 = if (f > 1 && r < 7) maybeMove(board, side, fromSq, fromSq + 6, a6) else a6
+    if (f > 0 && r < 6) maybeMove(board, side, fromSq, fromSq + 15, a7) else a7
+}
+
+fun kingSteps(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    acc0: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var f = gambit::core::fileOf(fromSq)
+    var r = gambit::core::rankOf(fromSq)
+    var a1 = if (f > 0 && r > 0) maybeMove(board, side, fromSq, fromSq - 9, acc0) else acc0
+    var a2 = if (r > 0) maybeMove(board, side, fromSq, fromSq - 8, a1) else a1
+    var a3 = if (f < 7 && r > 0) maybeMove(board, side, fromSq, fromSq - 7, a2) else a2
+    var a4 = if (f > 0) maybeMove(board, side, fromSq, fromSq - 1, a3) else a3
+    var a5 = if (f < 7) maybeMove(board, side, fromSq, fromSq + 1, a4) else a4
+    var a6 = if (f > 0 && r < 7) maybeMove(board, side, fromSq, fromSq + 7, a5) else a5
+    var a7 = if (r < 7) maybeMove(board, side, fromSq, fromSq + 8, a6) else a6
+    if (f < 7 && r < 7) maybeMove(board, side, fromSq, fromSq + 9, a7) else a7
+}
+
+fun whiteKingSideOk(
+    board: stdlib::List[stdlib::List[Nat]],
+    rights: Nat
+): Bool =
+    gambit::core::hasRight(rights, 1) &&
+    gambit::board::getSq(board, 5) == 0 &&
+    gambit::board::getSq(board, 6) == 0 &&
+    gambit::board::getSq(board, 7) == 4 &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 4, 1)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 5, 1)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 6, 1))
+
+fun whiteQueenSideOk(
+    board: stdlib::List[stdlib::List[Nat]],
+    rights: Nat
+): Bool =
+    gambit::core::hasRight(rights, 2) &&
+    gambit::board::getSq(board, 1) == 0 &&
+    gambit::board::getSq(board, 2) == 0 &&
+    gambit::board::getSq(board, 3) == 0 &&
+    gambit::board::getSq(board, 0) == 4 &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 4, 1)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 3, 1)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 2, 1))
+
+fun blackKingSideOk(
+    board: stdlib::List[stdlib::List[Nat]],
+    rights: Nat
+): Bool =
+    gambit::core::hasRight(rights, 4) &&
+    gambit::board::getSq(board, 61) == 0 &&
+    gambit::board::getSq(board, 62) == 0 &&
+    gambit::board::getSq(board, 63) == 10 &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 60, 0)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 61, 0)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 62, 0))
+
+fun blackQueenSideOk(
+    board: stdlib::List[stdlib::List[Nat]],
+    rights: Nat
+): Bool =
+    gambit::core::hasRight(rights, 8) &&
+    gambit::board::getSq(board, 57) == 0 &&
+    gambit::board::getSq(board, 58) == 0 &&
+    gambit::board::getSq(board, 59) == 0 &&
+    gambit::board::getSq(board, 56) == 10 &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 60, 0)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 59, 0)) &&
+    gambit::core::boolNot(gambit::attacks::isAttacked(board, 58, 0))
+
+fun kingMoves(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    rights: Nat,
+    acc0: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    var acc1 = kingSteps(board, side, fromSq, acc0)
+    if (side == 0) {
+        var a2 = if (whiteKingSideOk(board, rights)) {
+            stdlib::Cons(gambit::core::castleKingMove(4, 6), acc1)
+        } else acc1
+        if (whiteQueenSideOk(board, rights)) {
+            stdlib::Cons(gambit::core::castleQueenMove(4, 2), a2)
+        } else a2
+    } else {
+        var a2 = if (blackKingSideOk(board, rights)) {
+            stdlib::Cons(gambit::core::castleKingMove(60, 62), acc1)
+        } else acc1
+        if (blackQueenSideOk(board, rights)) {
+            stdlib::Cons(gambit::core::castleQueenMove(60, 58), a2)
+        } else a2
+    }
+}
+
+fun pieceMoves(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    fromSq: Nat,
+    epSq: Nat,
+    rights: Nat,
+    pieceType: Nat
+): stdlib::List[gambit::core::Move] = when(pieceType) {
+    1 -> pawnMoves(board, side, fromSq, epSq, stdlib::Nil)
+    2 -> knightMoves(board, side, fromSq, stdlib::Nil)
+    3 -> slidingMoves(board, side, fromSq, dirsBishop())
+    4 -> slidingMoves(board, side, fromSq, dirsRook())
+    5 -> slidingMoves(board, side, fromSq, dirsQueen())
+    6 -> kingMoves(board, side, fromSq, rights, stdlib::Nil)
+    _ -> stdlib::Nil
+}
+
+fun pseudoMoves(
+    pos: gambit::core::Position
+): stdlib::List[gambit::core::Move] =
+    genSquares(
+        pos.board,
+        pos.side,
+        pos.epSq,
+        pos.rights,
+        0,
+        64,
+        stdlib::Nil
+    )
+
+fun genSquares(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    epSq: Nat,
+    rights: Nat,
+    sq: Nat,
+    remaining: Nat,
+    acc: stdlib::List[gambit::core::Move]
+): stdlib::List[gambit::core::Move] {
+    if (remaining == 0) acc
+    else {
+        var p = gambit::board::getSq(board, sq)
+        var generated = if (p > 0 && gambit::core::colorOf(p) == side) {
+            pieceMoves(
+                board,
+                side,
+                sq,
+                epSq,
+                rights,
+                gambit::core::typeOf(p)
+            )
+        } else stdlib::Nil
+        genSquares(
+            board,
+            side,
+            epSq,
+            rights,
+            sq + 1,
+            remaining - 1,
+            stdlib::listAppend(generated, acc)
+        )
+    }
+}

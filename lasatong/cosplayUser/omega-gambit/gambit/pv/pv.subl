@@ -1,0 +1,51 @@
+// gambit.pv — 主变着（principal variation）
+//
+// 搜索只返回最佳走法；这里把 1/2/3 层的最佳走法串起来，
+// 形成一条可读的主变着。仍然是显式深度，不引入搜索互递归。
+
+fun pv1(pos: gambit::core::Position): stdlib::List[gambit::core::Move] {
+    var moves = gambit::rules::legalMoves(pos)
+    if (stdlib::listIsEmpty(moves)) stdlib::Nil
+    else stdlib::Cons(gambit::search::pick1(pos).move, stdlib::Nil)
+}
+
+fun pv2(pos: gambit::core::Position): stdlib::List[gambit::core::Move] {
+    var moves = gambit::rules::legalMoves(pos)
+    if (stdlib::listIsEmpty(moves)) stdlib::Nil
+    else {
+        var best = gambit::search::pick2(pos)
+        stdlib::Cons(
+            best.move,
+            pv1(gambit::rules::makeMove(pos, best.move))
+        )
+    }
+}
+
+fun pv3(pos: gambit::core::Position): stdlib::List[gambit::core::Move] {
+    var moves = gambit::rules::legalMoves(pos)
+    if (stdlib::listIsEmpty(moves)) stdlib::Nil
+    else {
+        var best = gambit::search::pick3(pos)
+        stdlib::Cons(
+            best.move,
+            pv2(gambit::rules::makeMove(pos, best.move))
+        )
+    }
+}
+
+fun pvSanList(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): stdlib::List[Str] = when(moves) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(m, t) -> stdlib::Cons(
+        gambit::notation::sanMove(pos, m),
+        pvSanList(gambit::rules::makeMove(pos, m), t)
+    )
+}
+
+fun pvLine3(pos: gambit::core::Position): Str =
+    stdlib::strJoin(pvSanList(pos, pv3(pos)), " ")
+
+fun pvLine2(pos: gambit::core::Position): Str =
+    stdlib::strJoin(pvSanList(pos, pv2(pos)), " ")

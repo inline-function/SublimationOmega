@@ -1,0 +1,298 @@
+// numera.primes — 素性测试、素数生成、分解与完全数
+//
+// 小范围用试除法；大数用 Miller–Rabin。指数是 Big 时走
+// numera.modular.modPowBigExp（二进制位 + 平方乘）。
+
+fun isPrimeSmall(n: Nat): Bool =
+    if (n < 2) False
+    else if (n == 2) True
+    else if (numera::digits::natMod2(n) == 0) False
+    else isPrimeSmallLoop(n, 3, n)
+
+fun isPrimeSmallLoop(n: Nat, d: Nat, fuel: Nat): Bool =
+    if (fuel == 0) True
+    else if (d * d > n) True
+    else if (numera::digits::natMod(n, d) == 0) False
+    else isPrimeSmallLoop(n, d + 2, fuel - 1)
+
+fun isPrimeBig(n: stdlib::List[Nat]): Bool =
+    if (numera::digits::digitCount(n) <= 7)
+        isPrimeSmall(numera::digits::toNat(n))
+    else if (isEvenBig(n)) False
+    else millerRabinTest(n)
+
+fun isEvenBig(n: stdlib::List[Nat]): Bool =
+    numera::bignum::isEvenBig(n)
+
+fun mrBases(): stdlib::List[stdlib::List[Nat]] =
+    stdlib::Cons(
+        numera::digits::fromNat(2),
+        stdlib::Cons(
+            numera::digits::fromNat(3),
+            stdlib::Cons(
+                numera::digits::fromNat(5),
+                stdlib::Cons(
+                    numera::digits::fromNat(7),
+                    stdlib::Cons(
+                        numera::digits::fromNat(11),
+                        stdlib::Cons(
+                            numera::digits::fromNat(13),
+                            stdlib::Nil
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+// 把 e 写成 d * 2^s，返回 (d, s)。
+fun decomposeTwos(
+    e: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::Pair[stdlib::List[Nat], Nat] {
+    if (fuel == 0) {
+        stdlib::Pair(e, 0)
+    } else if (numera::bignum::isEvenBig(e)) {
+        var half = numera::bignum::divBy2(e)
+        var rest = decomposeTwos(half, fuel - 1)
+        stdlib::Pair(rest.first, rest.second + 1)
+    } else {
+        stdlib::Pair(e, 0)
+    }
+}
+
+fun millerRabinTest(n: stdlib::List[Nat]): Bool {
+    var nm1 = subSmallBig(n, 1)
+    var dec = decomposeTwos(
+        nm1,
+        numera::digits::digitCount(n) * 4 + 4
+    )
+    mrAllBases(n, dec.first, dec.second, mrBases())
+}
+
+fun mrAllBases(
+    n: stdlib::List[Nat],
+    d: stdlib::List[Nat],
+    s: Nat,
+    bases: stdlib::List[stdlib::List[Nat]]
+): Bool = when(bases) {
+    stdlib::Nil -> True
+    is stdlib::Cons(a, rest) -> if (mrWitness(n, d, s, a)) {
+            False
+        } else {
+            mrAllBases(n, d, s, rest)
+        }
+}
+
+// 返回 True 表示 a 是 n 合数的见证。
+fun mrWitness(
+    n: stdlib::List[Nat],
+    d: stdlib::List[Nat],
+    s: Nat,
+    a: stdlib::List[Nat]
+): Bool {
+    var x = numera::modular::modPowBigExp(a, d, n)
+    var nm1 = subSmallBig(n, 1)
+    if (numera::bignum::bigEq(x, numera::digits::oneBig())) False
+    else if (numera::bignum::bigEq(x, nm1)) False
+    else mrSquareLoop(x, s - 1, n)
+}
+
+fun mrSquareLoop(
+    x: stdlib::List[Nat],
+    count: Nat,
+    n: stdlib::List[Nat]
+): Bool {
+    if (count == 0) True
+    else {
+        var x2 = numera::modular::modMul(x, x, n)
+        if (numera::bignum::bigEq(x2, subSmallBig(n, 1))) False
+        else if (numera::bignum::bigEq(x2, numera::digits::oneBig())) True
+        else mrSquareLoop(x2, count - 1, n)
+    }
+}
+
+fun subSmallBig(a: stdlib::List[Nat], n: Nat): stdlib::List[Nat] =
+    numera::bignum::subSmall(a, n)
+
+fun nextPrimeBig(
+    n: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (isPrimeBig(n)) n
+    else if (fuel == 0) n
+    else nextPrimeBig(numera::bignum::addSmall(n, 1), fuel - 1)
+
+// 小于等于 limit 的所有素数（升序）。
+fun primesBelow(limit: Nat): stdlib::List[Nat] =
+    primesBelowLoop(2, limit, limit, stdlib::Nil)
+
+fun primesBelowLoop(
+    i: Nat,
+    limit: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (fuel == 0) stdlib::listReverse(acc)
+    else if (i > limit) stdlib::listReverse(acc)
+    else {
+        var p = isPrimeSmall(i)
+        primesBelowLoop(
+            i + 1,
+            limit,
+            fuel - 1,
+            if (p) stdlib::Cons(i, acc) else acc
+        )
+    }
+}
+
+// 前 count 个素数。
+fun firstPrimes(count: Nat): stdlib::List[Nat] =
+    firstPrimesLoop(2, count, count * 40 + 10, stdlib::Nil)
+
+fun firstPrimesLoop(
+    i: Nat,
+    remaining: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (remaining == 0) stdlib::listReverse(acc)
+    else if (fuel == 0) stdlib::listReverse(acc)
+    else {
+        var p = isPrimeSmall(i)
+        firstPrimesLoop(
+            i + 1,
+            if (p) remaining - 1 else remaining,
+            fuel - 1,
+            if (p) stdlib::Cons(i, acc) else acc
+        )
+    }
+}
+
+// 小范围分解，返回升序、带重数的素因子表。
+fun factorSmall(n: Nat): stdlib::List[Nat] =
+    factorSmallLoop(n, 2, n, stdlib::Nil)
+
+fun factorSmallLoop(
+    n: Nat,
+    d: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (n <= 1) stdlib::listReverse(acc)
+    else if (fuel == 0) stdlib::listReverse(stdlib::Cons(n, acc))
+    else if (d * d > n) stdlib::listReverse(stdlib::Cons(n, acc))
+    else if (numera::digits::natMod(n, d) == 0) {
+        factorSmallLoop(
+            numera::digits::natQuot(n, d),
+            d,
+            fuel - 1,
+            stdlib::Cons(d, acc)
+        )
+    } else factorSmallLoop(n, d + 1, fuel - 1, acc)
+}
+
+fun primeFactorText(n: Nat): Str =
+    factorTextLoop(factorSmall(n), "")
+
+fun factorTextLoop(fs: stdlib::List[Nat], acc: Str): Str = when(fs) {
+    stdlib::Nil -> if (stdlib::strLength(acc) == 0) "1" else acc
+    is stdlib::Cons(h, t) -> factorTextLoop(
+        t,
+        if (stdlib::strLength(acc) == 0) toStr(h)
+        else stdlib::strConcat(acc, stdlib::strConcat(" * ", toStr(h)))
+    )
+}
+
+// 把升序因子表合并成 (p, exponent)，保持升序。
+fun groupFactors(
+    fs: stdlib::List[Nat]
+): stdlib::List[stdlib::Pair[Nat, Nat]] =
+    stdlib::listReverse(groupFold(fs, stdlib::Nil))
+
+fun groupFold(
+    fs: stdlib::List[Nat],
+    acc: stdlib::List[stdlib::Pair[Nat, Nat]]
+): stdlib::List[stdlib::Pair[Nat, Nat]] = when(fs) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(h, t) -> groupFold(t, addFactor(h, acc))
+}
+
+fun addFactor(
+    p: Nat,
+    acc: stdlib::List[stdlib::Pair[Nat, Nat]]
+): stdlib::List[stdlib::Pair[Nat, Nat]] = when(acc) {
+    stdlib::Nil -> stdlib::Cons(stdlib::Pair(p, 1), stdlib::Nil)
+    is stdlib::Cons(g, rest) -> if (g.first == p) stdlib::Cons(stdlib::Pair(p, g.second + 1), rest)
+        else stdlib::Cons(stdlib::Pair(p, 1), stdlib::Cons(g, rest))
+}
+
+fun natPow(base: Nat, exp: Nat): Nat =
+    if (exp == 0) 1 else base * natPow(base, exp - 1)
+
+fun divisorSum(n: Nat): Nat =
+    divisorSumGroups(groupFactors(factorSmall(n)))
+
+fun geometricSum(p: Nat, e: Nat): Nat =
+    numera::digits::natQuot(natPow(p, e + 1) - 1, p - 1)
+
+fun divisorSumGroups(
+    gs: stdlib::List[stdlib::Pair[Nat, Nat]]
+): Nat = when(gs) {
+    stdlib::Nil -> 1
+    is stdlib::Cons(g, t) -> geometricSum(g.first, g.second) * divisorSumGroups(t)
+}
+
+fun divisorCount(n: Nat): Nat =
+    divisorCountGroups(groupFactors(factorSmall(n)))
+
+fun divisorCountGroups(
+    gs: stdlib::List[stdlib::Pair[Nat, Nat]]
+): Nat = when(gs) {
+    stdlib::Nil -> 1
+    is stdlib::Cons(g, t) -> (g.second + 1) * divisorCountGroups(t)
+}
+
+// 完全数：真因子之和等于自身，即 sigma(n) = 2n。
+fun isPerfect(n: Nat): Bool =
+    n > 1 && divisorSum(n) == 2 * n
+
+fun perfectNumbersUpTo(limit: Nat): stdlib::List[Nat] =
+    perfectLoop(2, limit, limit, stdlib::Nil)
+
+fun perfectLoop(
+    n: Nat,
+    limit: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (fuel == 0) stdlib::listReverse(acc)
+    else if (n > limit) stdlib::listReverse(acc)
+    else perfectLoop(
+        n + 1,
+        limit,
+        fuel - 1,
+        if (isPerfect(n)) stdlib::Cons(n, acc) else acc
+    )
+}
+
+fun twinPrimesBelow(limit: Nat): stdlib::List[stdlib::Pair[Nat, Nat]] =
+    twinLoop(3, limit, limit, stdlib::Nil)
+
+fun twinLoop(
+    n: Nat,
+    limit: Nat,
+    fuel: Nat,
+    acc: stdlib::List[stdlib::Pair[Nat, Nat]]
+): stdlib::List[stdlib::Pair[Nat, Nat]] {
+    if (fuel == 0) stdlib::listReverse(acc)
+    else if (n + 2 > limit) stdlib::listReverse(acc)
+    else if (isPrimeSmall(n) && isPrimeSmall(n + 2)) {
+        twinLoop(
+            n + 2,
+            limit,
+            fuel - 1,
+            stdlib::Cons(stdlib::Pair(n, n + 2), acc)
+        )
+    } else twinLoop(n + 1, limit, fuel - 1, acc)
+}

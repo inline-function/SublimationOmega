@@ -1,0 +1,278 @@
+// loom.chord — 三和弦、七和弦、自然音阶和弦
+//
+// Chord 只保存根音和质量；具体音高由 qualityIntervals 叠三度得到，
+// 因此 C 大三和弦永远是 C-E-G，而不是随便三个半音。
+
+struct MajorTriad
+struct MinorTriad
+struct DiminishedTriad
+struct AugmentedTriad
+struct DominantSeventh
+struct MajorSeventh
+struct MinorSeventh
+struct HalfDiminishedSeventh
+struct DiminishedSeventh
+type ChordQuality =
+    MajorTriad |
+    MinorTriad |
+    DiminishedTriad |
+    AugmentedTriad |
+    DominantSeventh |
+    MajorSeventh |
+    MinorSeventh |
+    HalfDiminishedSeventh |
+    DiminishedSeventh
+
+struct Chord(rootPitch: loom::pitch::Pitch, quality: ChordQuality)
+
+fun chordNew(rootPitch: loom::pitch::Pitch, quality: ChordQuality): Chord =
+    Chord(rootPitch, quality)
+
+fun rootOf(c: Chord): loom::pitch::Pitch = c.rootPitch
+
+fun qualityOf(c: Chord): ChordQuality = c.quality
+
+fun qualityName(q: ChordQuality): Str = when(q) {
+    MajorTriad -> "major triad"
+    MinorTriad -> "minor triad"
+    DiminishedTriad -> "diminished triad"
+    AugmentedTriad -> "augmented triad"
+    DominantSeventh -> "dominant seventh"
+    MajorSeventh -> "major seventh"
+    MinorSeventh -> "minor seventh"
+    HalfDiminishedSeventh -> "half-diminished seventh"
+    DiminishedSeventh -> "diminished seventh"
+}
+
+fun qualitySuffix(q: ChordQuality): Str = when(q) {
+    MajorTriad -> ""
+    MinorTriad -> "m"
+    DiminishedTriad -> "dim"
+    AugmentedTriad -> "aug"
+    DominantSeventh -> "7"
+    MajorSeventh -> "maj7"
+    MinorSeventh -> "m7"
+    HalfDiminishedSeventh -> "m7b5"
+    DiminishedSeventh -> "dim7"
+}
+
+fun chordSymbol(c: Chord): Str =
+    stdlib::strConcat(
+        loom::pitch::pitchNameNoOctave(c.rootPitch),
+        qualitySuffix(c.quality)
+    )
+
+fun qualityIntervals(q: ChordQuality): stdlib::List[loom::interval::Interval] =
+    when(q) {
+        MajorTriad -> stdlib::Cons(
+            loom::interval::majorThird(),
+            stdlib::Cons(loom::interval::perfectFifth(), stdlib::Nil)
+        )
+        MinorTriad -> stdlib::Cons(
+            loom::interval::minorThird(),
+            stdlib::Cons(loom::interval::perfectFifth(), stdlib::Nil)
+        )
+        DiminishedTriad -> stdlib::Cons(
+            loom::interval::minorThird(),
+            stdlib::Cons(loom::interval::diminishedFifth(), stdlib::Nil)
+        )
+        AugmentedTriad -> stdlib::Cons(
+            loom::interval::majorThird(),
+            stdlib::Cons(loom::interval::augmentedInterval(5), stdlib::Nil)
+        )
+        DominantSeventh -> stdlib::Cons(
+            loom::interval::majorThird(),
+            stdlib::Cons(
+                loom::interval::perfectFifth(),
+                stdlib::Cons(loom::interval::minorSeventh(), stdlib::Nil)
+            )
+        )
+        MajorSeventh -> stdlib::Cons(
+            loom::interval::majorThird(),
+            stdlib::Cons(
+                loom::interval::perfectFifth(),
+                stdlib::Cons(loom::interval::majorSeventh(), stdlib::Nil)
+            )
+        )
+        MinorSeventh -> stdlib::Cons(
+            loom::interval::minorThird(),
+            stdlib::Cons(
+                loom::interval::perfectFifth(),
+                stdlib::Cons(loom::interval::minorSeventh(), stdlib::Nil)
+            )
+        )
+        HalfDiminishedSeventh -> stdlib::Cons(
+            loom::interval::minorThird(),
+            stdlib::Cons(
+                loom::interval::diminishedFifth(),
+                stdlib::Cons(loom::interval::minorSeventh(), stdlib::Nil)
+            )
+        )
+        DiminishedSeventh -> stdlib::Cons(
+            loom::interval::minorThird(),
+            stdlib::Cons(
+                loom::interval::diminishedFifth(),
+                stdlib::Cons(loom::interval::diminishedInterval(7), stdlib::Nil)
+            )
+        )
+    }
+
+fun chordPitches(c: Chord): stdlib::List[loom::pitch::Pitch] =
+    stdlib::Cons(
+        c.rootPitch,
+        stdlib::listMap(
+            qualityIntervals(c.quality),
+            { i: loom::interval::Interval =>
+                loom::interval::transposePitch(c.rootPitch, i)
+            }
+        )
+    )
+
+fun chordPitchNames(c: Chord): Str =
+    loom::pitch::pitchTextList(chordPitches(c))
+
+fun chordClasses(c: Chord): stdlib::List[Int] =
+    stdlib::listMap(
+        chordPitches(c),
+        { p: loom::pitch::Pitch => loom::pitch::pitchClass(p) }
+    )
+
+fun chordHasClass(c: Chord, cls: Int): Bool =
+    classLoop(chordClasses(c), cls)
+
+fun classLoop(xs: stdlib::List[Int], cls: Int): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h == cls) True else classLoop(t, cls)
+}
+
+fun chordHasPitch(c: Chord, p: loom::pitch::Pitch): Bool =
+    chordHasClass(c, loom::pitch::pitchClass(p))
+
+fun isSeventhQuality(q: ChordQuality): Bool = when(q) {
+    DominantSeventh -> True
+    MajorSeventh -> True
+    MinorSeventh -> True
+    HalfDiminishedSeventh -> True
+    DiminishedSeventh -> True
+    _ -> False
+}
+
+fun fitAbove(
+    ref: loom::pitch::Pitch,
+    p: loom::pitch::Pitch,
+    fuel: Nat
+): loom::pitch::Pitch =
+    if (fuel == 0) p
+    else if (loom::pitch::pitchMidi(p) <= loom::pitch::pitchMidi(ref))
+        fitAbove(ref, loom::pitch::shiftOctave(p, True), fuel - 1)
+    else if (loom::pitch::pitchMidi(p) > loom::pitch::pitchMidi(ref) + 12)
+        fitAbove(ref, loom::pitch::shiftOctave(p, False), fuel - 1)
+    else p
+
+fun classifyTriad(
+    rootPitch: loom::pitch::Pitch,
+    third: loom::pitch::Pitch,
+    fifth: loom::pitch::Pitch
+): ChordQuality {
+    var t = loom::interval::intervalSemitones(
+        loom::interval::intervalBetweenUp(rootPitch, third)
+    )
+    var f = loom::interval::intervalSemitones(
+        loom::interval::intervalBetweenUp(rootPitch, fifth)
+    )
+    if (t == 4 && f == 7) MajorTriad
+    else if (t == 3 && f == 7) MinorTriad
+    else if (t == 3 && f == 6) DiminishedTriad
+    else if (t == 4 && f == 8) AugmentedTriad
+    else MajorTriad
+}
+
+fun classifySeventh(
+    rootPitch: loom::pitch::Pitch,
+    third: loom::pitch::Pitch,
+    fifth: loom::pitch::Pitch,
+    seventh: loom::pitch::Pitch
+): ChordQuality {
+    var t = loom::interval::intervalSemitones(
+        loom::interval::intervalBetweenUp(rootPitch, third)
+    )
+    var f = loom::interval::intervalSemitones(
+        loom::interval::intervalBetweenUp(rootPitch, fifth)
+    )
+    var s = loom::interval::intervalSemitones(
+        loom::interval::intervalBetweenUp(rootPitch, seventh)
+    )
+    if (t == 4 && f == 7 && s == 10) DominantSeventh
+    else if (t == 4 && f == 7 && s == 11) MajorSeventh
+    else if (t == 3 && f == 7 && s == 10) MinorSeventh
+    else if (t == 3 && f == 6 && s == 10) HalfDiminishedSeventh
+    else if (t == 3 && f == 6 && s == 9) DiminishedSeventh
+    else DominantSeventh
+}
+
+fun diatonicTriadAt(
+    s: loom::scale::Scale,
+    degree: Nat,
+    rootOctave: Nat
+): Chord {
+    var baseRoot = loom::scale::scaleDegree(s, degree)
+    var rootPitch = loom::pitch::pitchWithOctave(baseRoot, rootOctave)
+    var third = fitAbove(
+        rootPitch,
+        loom::scale::scaleDegreeExtended(s, degree + 2),
+        3
+    )
+    var fifth = fitAbove(
+        rootPitch,
+        loom::scale::scaleDegreeExtended(s, degree + 4),
+        3
+    )
+    Chord(rootPitch, classifyTriad(rootPitch, third, fifth))
+}
+
+fun diatonicSeventhAt(
+    s: loom::scale::Scale,
+    degree: Nat,
+    rootOctave: Nat
+): Chord {
+    var baseRoot = loom::scale::scaleDegree(s, degree)
+    var rootPitch = loom::pitch::pitchWithOctave(baseRoot, rootOctave)
+    var third = fitAbove(
+        rootPitch,
+        loom::scale::scaleDegreeExtended(s, degree + 2),
+        3
+    )
+    var fifth = fitAbove(
+        rootPitch,
+        loom::scale::scaleDegreeExtended(s, degree + 4),
+        3
+    )
+    var seventh = fitAbove(
+        rootPitch,
+        loom::scale::scaleDegreeExtended(s, degree + 6),
+        3
+    )
+    Chord(rootPitch, classifySeventh(rootPitch, third, fifth, seventh))
+}
+
+fun diatonicTriad(s: loom::scale::Scale, degree: Nat): Chord =
+    diatonicTriadAt(s, degree, s.tonic.octave)
+
+fun diatonicSeventh(s: loom::scale::Scale, degree: Nat): Chord =
+    diatonicSeventhAt(s, degree, s.tonic.octave)
+
+// 给一个音高，找出它是否是某个和弦的根音/三音/五音/七音。
+fun chordDegreeOfPitch(c: Chord, p: loom::pitch::Pitch): Nat =
+    chordDegreeLoop(chordPitches(c), p, 1)
+
+fun chordDegreeLoop(
+    xs: stdlib::List[loom::pitch::Pitch],
+    p: loom::pitch::Pitch,
+    d: Nat
+): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> if (loom::pitch::pitchClass(h) == loom::pitch::pitchClass(p)) d
+        else chordDegreeLoop(t, p, d + 1)
+}
+
+

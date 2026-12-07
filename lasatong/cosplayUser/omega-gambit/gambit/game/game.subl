@@ -1,0 +1,136 @@
+// gambit.game — 搜索演示与自对弈
+
+fun initialPosition(): gambit::core::Position =
+    gambit::core::Position(
+        gambit::board::initialBoard(),
+        0,
+        15,
+        64,
+        4,
+        60
+    )
+
+fun sideLabel(side: Nat): Str =
+    if (side == 0) "白" else "黑"
+
+fun bestMoveReport(
+    pos: gambit::core::Position,
+    depth: Nat
+): IO[Null] = do {
+    var t0 <- stdlib::now()
+    var best = gambit::search::bestMove(pos, depth)
+    var t1 <- stdlib::now()
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("深度 ", toStr(depth)),
+            stdlib::strConcat(
+                " 最佳走法：",
+                gambit::notation::sanMove(pos, best.move)
+            )
+        )
+    )
+    print(
+        stdlib::strConcat(
+            "评估：",
+            stdlib::strConcat(
+                gambit::eval::scoreText(best.score),
+                stdlib::strConcat(
+                    "    用时：",
+                    stdlib::strConcat(toStr(t1 - t0), " ms")
+                )
+            )
+        )
+    )
+}
+
+fun selfPlayLoop(
+    pos: gambit::core::Position,
+    history: stdlib::List[gambit::core::Position],
+    remaining: Nat,
+    ply: Nat,
+    depth: Nat
+): IO[Null] {
+    if (remaining == 0) do {
+        print("")
+        print("自对弈结束局面：")
+        gambit::render::printBoard(pos)
+    } else if (gambit::history::threefold(pos, history)) do {
+        print("")
+        print("三次重复，和棋。")
+        gambit::render::printBoard(pos)
+    } else if (stdlib::listIsEmpty(gambit::rules::legalMoves(pos))) do {
+        print("")
+        print(
+            stdlib::strConcat(
+                "对局结束：",
+                gambit::rules::gameStatus(pos)
+            )
+        )
+        gambit::render::printBoard(pos)
+    } else do {
+        var best = gambit::search::bestMove(pos, depth)
+        print(
+            stdlib::strConcat(
+                toStr(ply + 1),
+                stdlib::strConcat(
+                    ". ",
+                    stdlib::strConcat(
+                        sideLabel(pos.side),
+                        stdlib::strConcat(
+                            " ",
+                            stdlib::strConcat(
+                                gambit::notation::sanMove(pos, best.move),
+                                stdlib::strConcat(
+                                    "  ",
+                                    gambit::eval::scoreText(best.score)
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        var next = gambit::rules::makeMove(pos, best.move)
+        if (ply + 1 - (ply + 1) / 4 * 4 == 0) {
+            do {
+                gambit::render::printBoard(next)
+                selfPlayLoop(next, gambit::history::pushHistory(pos, history), remaining - 1, ply + 1, depth)
+            }
+        } else {
+            selfPlayLoop(next, gambit::history::pushHistory(pos, history), remaining - 1, ply + 1, depth)
+        }
+    }
+}
+
+fun runSelfPlay(): IO[Null] = do {
+    var pos = initialPosition()
+    print("")
+    print("initial position:")
+    gambit::render::printBoard(pos)
+    print("")
+    print("search preview:")
+    bestMoveReport(pos, 2)
+    bestMoveReport(pos, 3)
+    print("")
+    print("self-play, 12 ply, depth 2:")
+    selfPlayLoop(pos, stdlib::Nil, 12, 0, 2)
+}
+
+// 一个便于展示的短对局：1.e4 e5 2.Nf3 Nc6 3.Bb5。
+fun scriptedOpening(): IO[Null] = do {
+    var p1 = gambit::tests::play(initialPosition(), 12, 28)
+    var p2 = gambit::tests::play(p1, 52, 36)
+    var p3 = gambit::tests::play(p2, 6, 21)
+    var p4 = gambit::tests::play(p3, 57, 42)
+    var p5 = gambit::tests::play(p4, 5, 33)
+    print("")
+    print("scripted: 1.e4 e5 2.Nf3 Nc6 3.Bb5")
+    gambit::render::printBoard(p5)
+    print(
+        stdlib::strConcat(
+            "legal moves: ",
+            toStr(gambit::rules::movesCount(p5))
+        )
+    )
+}
+

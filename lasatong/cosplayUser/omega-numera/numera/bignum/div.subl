@@ -1,0 +1,158 @@
+// numera.bignum — 除法与取余
+//
+// 大数除法用十进制长除法：从最高位开始，每次把一位落下来，
+// 试出 0..9 的商位（对 9 向下线性试，最多 10 次比较）。
+// 这对本项目里的规模（几百位）已经足够。
+
+fun mulPow10One(a: stdlib::List[Nat]): stdlib::List[Nat] =
+    mulPow10(a, 1)
+
+// 前提：除数不为 0。
+fun divModBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::Pair[stdlib::List[Nat], stdlib::List[Nat]] =
+    divModStart(
+        numera::digits::normalize(a),
+        numera::digits::normalize(b)
+    )
+
+fun divModStart(
+    an: stdlib::List[Nat],
+    bn: stdlib::List[Nat]
+): stdlib::Pair[stdlib::List[Nat], stdlib::List[Nat]] =
+    if (numera::digits::isZeroBig(bn))
+        stdlib::Pair(numera::digits::zeroBig(), an)
+    else
+        divModDigits(
+            numera::digits::zeroBig(),
+            numera::digits::reverseDigits(an),
+            bn,
+            numera::digits::zeroBig()
+        )
+
+fun divModDigits(
+    rem: stdlib::List[Nat],
+    ds: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    qacc: stdlib::List[Nat]
+): stdlib::Pair[stdlib::List[Nat], stdlib::List[Nat]] = when(ds) {
+    stdlib::Nil -> stdlib::Pair(numera::digits::normalize(qacc), numera::digits::normalize(rem))
+    is stdlib::Cons(d, dt) -> divModDigits(
+            subBig(curLimb(rem, d), mulSmall(b, quotientLimb(rem, d, b))),
+            dt,
+            b,
+            stdlib::Cons(quotientLimb(rem, d, b), qacc)
+        )
+}
+
+fun curLimb(rem: stdlib::List[Nat], d: Nat): stdlib::List[Nat] =
+    addSmall(mulPow10One(rem), d)
+
+fun quotientLimb(
+    rem: stdlib::List[Nat],
+    d: Nat,
+    b: stdlib::List[Nat]
+): Nat = quotientDigit(curLimb(rem, d), b, 9)
+
+// 找出最大的 q <= 9 使得 b*q <= cur。
+fun quotientDigit(
+    cur: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    q: Nat
+): Nat =
+    if (q == 0) 0
+    else if (bigLe(mulSmall(b, q), cur)) q
+    else quotientDigit(cur, b, q - 1)
+
+fun quotientBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::List[Nat] = pairFirstBig(divModBig(a, b))
+
+fun remainderBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::List[Nat] = pairSecondBig(divModBig(a, b))
+
+fun pairFirstBig(
+    p: stdlib::Pair[stdlib::List[Nat], stdlib::List[Nat]]
+): stdlib::List[Nat] = p.first
+
+fun pairSecondBig(
+    p: stdlib::Pair[stdlib::List[Nat], stdlib::List[Nat]]
+): stdlib::List[Nat] = p.second
+
+// 除以一个小的 Nat（m != 0），同时返回余数。
+fun divSmallBig(
+    a: stdlib::List[Nat],
+    m: Nat
+): stdlib::Pair[stdlib::List[Nat], Nat] =
+    divSmallLoop(
+        numera::digits::reverseDigits(a),
+        m,
+        0,
+        stdlib::Nil
+    )
+
+fun divSmallLoop(
+    rev: stdlib::List[Nat],
+    m: Nat,
+    rem: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::Pair[stdlib::List[Nat], Nat] = when(rev) {
+    stdlib::Nil -> stdlib::Pair(numera::digits::normalize(acc), rem)
+    is stdlib::Cons(d, t) -> divSmallLoop(
+            t,
+            m,
+            smallRemainder(rem, d, m),
+            stdlib::Cons(smallQuotient(rem, d, m), acc)
+        )
+}
+
+fun smallQuotient(rem: Nat, d: Nat, m: Nat): Nat =
+    natDiv(rem * 10 + d, m)
+
+fun smallRemainder(rem: Nat, d: Nat, m: Nat): Nat =
+    rem * 10 + d - natDiv(rem * 10 + d, m) * m
+
+fun natDiv(a: Nat, b: Nat): Nat = a / b
+
+fun divSmallQuotient(a: stdlib::List[Nat], m: Nat): stdlib::List[Nat] =
+    pairFirstSmall(divSmallBig(a, m))
+
+fun divSmallRemainder(a: stdlib::List[Nat], m: Nat): Nat =
+    pairSecondSmall(divSmallBig(a, m))
+
+fun pairFirstSmall(
+    p: stdlib::Pair[stdlib::List[Nat], Nat]
+): stdlib::List[Nat] = p.first
+
+fun pairSecondSmall(
+    p: stdlib::Pair[stdlib::List[Nat], Nat]
+): Nat = p.second
+
+fun divBy10(a: stdlib::List[Nat]): stdlib::List[Nat] =
+    divSmallQuotient(a, 10)
+
+fun divBy2(a: stdlib::List[Nat]): stdlib::List[Nat] =
+    divSmallQuotient(a, 2)
+
+fun isEvenBig(a: stdlib::List[Nat]): Bool =
+    divSmallRemainder(a, 2) == 0
+
+fun isOddBig(a: stdlib::List[Nat]): Bool =
+    divSmallRemainder(a, 2) == 1
+
+fun isDivisibleByBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): Bool =
+    numera::digits::isZeroBig(remainderBig(a, b))
+
+fun isDivisibleBySmall(a: stdlib::List[Nat], m: Nat): Bool =
+    divSmallRemainder(a, m) == 0
+
+// 十进制左移（乘以 10 的幂）。
+fun shiftLeftDecimal(a: stdlib::List[Nat], k: Nat): stdlib::List[Nat] =
+    mulPow10(a, k)

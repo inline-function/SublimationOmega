@@ -1,0 +1,79 @@
+// gambit.eval — 简单评估函数
+//
+// 子力价值 + 兵的前进奖励 + 马/象的中心奖励。没有王安全、
+// 兵型或残局表；对演示搜索足够，也便于解释。
+
+fun pieceValue(t: Nat): Int =
+    if (t == 1) 100
+    else if (t == 2) 320
+    else if (t == 3) 330
+    else if (t == 4) 500
+    else if (t == 5) 900
+    else if (t == 6) 20000
+    else 0
+
+fun isCentral(sq: Nat): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    f >= 2 && f <= 5 && r >= 2 && r <= 5
+}
+
+fun pawnFileBonus(f: Nat): Int =
+    if (f == 3 || f == 4) 10
+    else if (f == 2 || f == 5) 5
+    else 0
+
+fun positionalBonus(t: Nat, sq: Nat, side: Nat): Int {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (t == 1) {
+        var advance = if (side == 0) r else 7 - r
+        advance * 6 + pawnFileBonus(f)
+    } else if (t == 2) {
+        var advance = if (side == 0) r else 7 - r
+        (if (isCentral(sq)) 12 else 0) + advance * 4
+    } else if (t == 3) {
+        var advance = if (side == 0) r else 7 - r
+        (if (isCentral(sq)) 8 else 0) + advance * 3
+    } else 0
+}
+
+fun pieceScore(p: Nat, sq: Nat): Int {
+    if (p == 0) 0
+    else {
+        var t = gambit::core::typeOf(p)
+        var side = gambit::core::colorOf(p)
+        var v = pieceValue(t) + positionalBonus(t, sq, side)
+        if (side == 0) v else 0 - v
+    }
+}
+
+fun evalScan(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    remaining: Nat,
+    acc: Int
+): Int =
+    if (remaining == 0) acc
+    else evalScan(
+        board,
+        sq + 1,
+        remaining - 1,
+        acc + pieceScore(gambit::board::getSq(board, sq), sq)
+    )
+
+fun evaluateWhite(
+    board: stdlib::List[stdlib::List[Nat]]
+): Int = evalScan(board, 0, 64, 0)
+
+fun evaluate(pos: gambit::core::Position): Int {
+    var white = evaluateWhite(pos.board)
+    if (pos.side == 0) white else 0 - white
+}
+
+fun materialBalance(pos: gambit::core::Position): Int =
+    evaluateWhite(pos.board)
+
+fun scoreText(score: Int): Str =
+    if (score > 0) stdlib::strConcat("+", toStr(score))
+    else toStr(score)

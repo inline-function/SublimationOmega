@@ -1,0 +1,207 @@
+// numera.rational — 大数有理数
+//
+// 只处理非负有理数（大数本身没有符号）。分母始终为正，
+// 每次构造都用 gcd 约分。
+
+struct Rat2(num: stdlib::List[Nat], den: stdlib::List[Nat])
+
+fun ratZero(): Rat2 = Rat2(numera::digits::zeroBig(), numera::digits::oneBig())
+
+fun ratOne(): Rat2 = Rat2(numera::digits::oneBig(), numera::digits::oneBig())
+
+fun ratFromNat(n: Nat): Rat2 =
+    Rat2(numera::digits::fromNat(n), numera::digits::oneBig())
+
+fun ratNew(
+    n: stdlib::List[Nat],
+    d: stdlib::List[Nat]
+): Rat2 {
+    if (numera::digits::isZeroBig(d)) {
+        Rat2(numera::digits::zeroBig(), numera::digits::oneBig())
+    } else if (numera::digits::isZeroBig(n)) {
+        Rat2(numera::digits::zeroBig(), numera::digits::oneBig())
+    } else {
+        var g = numera::modular::gcdBig(n, d)
+        Rat2(
+            numera::bignum::quotientBig(n, g),
+            numera::bignum::quotientBig(d, g)
+        )
+    }
+}
+
+fun ratAdd(a: Rat2, b: Rat2): Rat2 =
+    ratNew(
+        numera::bignum::addBig(
+            numera::bignum::mulBig(a.num, b.den),
+            numera::bignum::mulBig(b.num, a.den)
+        ),
+        numera::bignum::mulBig(a.den, b.den)
+    )
+
+// 前提：a >= b。
+fun ratSub(a: Rat2, b: Rat2): Rat2 =
+    ratNew(
+        numera::bignum::subBig(
+            numera::bignum::mulBig(a.num, b.den),
+            numera::bignum::mulBig(b.num, a.den)
+        ),
+        numera::bignum::mulBig(a.den, b.den)
+    )
+
+fun ratMul(a: Rat2, b: Rat2): Rat2 =
+    ratNew(
+        numera::bignum::mulBig(a.num, b.num),
+        numera::bignum::mulBig(a.den, b.den)
+    )
+
+// 前提：b 不为 0。
+fun ratDiv(a: Rat2, b: Rat2): Rat2 =
+    ratNew(
+        numera::bignum::mulBig(a.num, b.den),
+        numera::bignum::mulBig(a.den, b.num)
+    )
+
+fun ratScale(a: Rat2, n: Nat): Rat2 =
+    ratNew(
+        numera::bignum::mulSmall(a.num, n),
+        a.den
+    )
+
+fun ratEq(a: Rat2, b: Rat2): Bool =
+    numera::bignum::bigEq(
+        numera::bignum::mulBig(a.num, b.den),
+        numera::bignum::mulBig(b.num, a.den)
+    )
+
+fun ratLt(a: Rat2, b: Rat2): Bool =
+    numera::bignum::bigLt(
+        numera::bignum::mulBig(a.num, b.den),
+        numera::bignum::mulBig(b.num, a.den)
+    )
+
+fun ratLe(a: Rat2, b: Rat2): Bool = ratLt(a, b) || ratEq(a, b)
+
+fun ratGt(a: Rat2, b: Rat2): Bool = ratLt(b, a)
+
+fun ratGe(a: Rat2, b: Rat2): Bool = ratLe(b, a)
+
+fun ratIsZero(a: Rat2): Bool = numera::digits::isZeroBig(a.num)
+
+fun ratIsInteger(a: Rat2): Bool = numera::bignum::bigEq(a.den, numera::digits::oneBig())
+
+fun ratFloor(a: Rat2): stdlib::List[Nat] =
+    numera::bignum::quotientBig(a.num, a.den)
+
+fun ratRemainder(a: Rat2): stdlib::List[Nat] =
+    numera::bignum::remainderBig(a.num, a.den)
+
+fun ratToStr(a: Rat2): Str =
+    if (ratIsInteger(a)) numera::digits::toStrBig(a.num)
+    else stdlib::strConcat(
+        numera::digits::toStrBig(a.num),
+        stdlib::strConcat("/", numera::digits::toStrBig(a.den))
+    )
+
+fun ratMax(a: Rat2, b: Rat2): Rat2 = if (ratGe(a, b)) a else b
+
+fun ratMin(a: Rat2, b: Rat2): Rat2 = if (ratLe(a, b)) a else b
+
+fun ratSumList(xs: stdlib::List[Rat2]): Rat2 = when(xs) {
+    stdlib::Nil -> ratZero()
+    is stdlib::Cons(h, t) -> ratAdd(h, ratSumList(t))
+}
+
+fun ratProductList(xs: stdlib::List[Rat2]): Rat2 = when(xs) {
+    stdlib::Nil -> ratOne()
+    is stdlib::Cons(h, t) -> ratMul(h, ratProductList(t))
+}
+
+fun ratPowNat(a: Rat2, e: Nat): Rat2 =
+    if (e == 0) ratOne() else ratMul(a, ratPowNat(a, e - 1))
+
+// 有理数的十进制展开：整数部分 + places 位小数。
+fun ratToDecimal(a: Rat2, places: Nat): Str =
+    if (places == 0) numera::digits::toStrBig(ratFloor(a))
+    else stdlib::strConcat(
+        numera::digits::toStrBig(ratFloor(a)),
+        stdlib::strConcat(
+            ".",
+            fractionDigits(
+                ratRemainder(a),
+                a.den,
+                places,
+                ""
+            )
+        )
+    )
+
+fun fractionDigits(
+    rem: stdlib::List[Nat],
+    den: stdlib::List[Nat],
+    places: Nat,
+    acc: Str
+): Str {
+    if (places == 0) acc
+    else {
+        var scaled = numera::bignum::mulSmall(rem, 10)
+        var d = numera::bignum::quotientBig(scaled, den)
+        var r = numera::bignum::remainderBig(scaled, den)
+        fractionDigits(
+            r,
+            den,
+            places - 1,
+            stdlib::strConcat(acc, numera::digits::toStrBig(d))
+        )
+    }
+}
+
+// √2 的连分数收敛子：[1; 2, 2, 2, ...]
+// 递推 p' = 2p + pprev, q' = 2q + qprev。
+fun sqrt2Convergent(index: Nat): Rat2 =
+    sqrt2Step(
+        numera::digits::oneBig(),
+        numera::digits::oneBig(),
+        numera::digits::oneBig(),
+        numera::digits::zeroBig(),
+        index
+    )
+
+fun sqrt2Step(
+    p: stdlib::List[Nat],
+    q: stdlib::List[Nat],
+    pprev: stdlib::List[Nat],
+    qprev: stdlib::List[Nat],
+    remaining: Nat
+): Rat2 =
+    if (remaining == 0) Rat2(p, q)
+    else sqrt2Step(
+        numera::bignum::addBig(numera::bignum::doubleBig(p), pprev),
+        numera::bignum::addBig(numera::bignum::doubleBig(q), qprev),
+        p,
+        q,
+        remaining - 1
+    )
+
+// 一般连分数 [a0; a1, a2, ...] 的收敛子，terms 为最高位在前。
+// 从最后一项向前折叠：x = a + 1/x。
+fun continuedFraction(
+    terms: stdlib::List[Nat]
+): Rat2 =
+    cfRev(stdlib::listReverse(terms), ratZero(), False)
+
+fun cfRev(
+    terms: stdlib::List[Nat],
+    acc: Rat2,
+    started: Bool
+): Rat2 = when(terms) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(a, rest) -> if (started) {
+            cfRev(
+                rest,
+                ratAdd(ratFromNat(a), ratDiv(ratOne(), acc)),
+                True
+            )
+        } else {
+            cfRev(rest, ratFromNat(a), True)
+        }
+}

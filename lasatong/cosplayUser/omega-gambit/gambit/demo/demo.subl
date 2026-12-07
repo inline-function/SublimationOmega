@@ -1,0 +1,79 @@
+// gambit.demo — 工作台入口
+
+fun rule(): Str =
+    stdlib::strRepeat("─", 64)
+
+fun section(title: Str): IO[Null] = do {
+    print("")
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("── ", title),
+            stdlib::strConcat(" ", rule())
+        )
+    )
+}
+
+fun timedPerft(
+    pos: gambit::core::Position,
+    depth: Nat
+): IO[Null] = do {
+    var t0 <- stdlib::now()
+    var n = gambit::perft::perft(pos, depth)
+    var t1 <- stdlib::now()
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("perft ", toStr(depth)),
+            stdlib::strConcat(
+                ": ",
+                stdlib::strConcat(
+                    toStr(n),
+                    stdlib::strConcat(
+                        "   (",
+                        stdlib::strConcat(toStr(t1 - t0), " ms)")
+                    )
+                )
+            )
+        )
+    )
+}
+
+fun runAll(): IO[Null] = do {
+    print("Omega Gambit — 纯函数国际象棋引擎")
+    print(rule())
+    print("棋盘：8x8 List[List[Nat]]；走法：伪合法 + 王安全过滤。")
+    print("perft 从初始局面逐层统计，特殊规则另有定点测试。")
+
+    var pos = gambit::game::initialPosition()
+
+    section("perft（初始局面）")
+    timedPerft(pos, 1)
+    timedPerft(pos, 2)
+    timedPerft(pos, 3)
+    timedPerft(pos, 4)
+
+    section("特殊规则与终局")
+    gambit::tests::runChecks()
+
+    section("perft divide（深度 2）")
+    gambit::divide::printDivide(pos, 2)
+
+    section("局面分析")
+    gambit::analysis::analyze(pos)
+
+    section("搜索与自对弈")
+    print(
+        stdlib::strConcat(
+            "深度 3 主变着：",
+            gambit::pv::pvLine3(pos)
+        )
+    )
+    gambit::game::runSelfPlay()
+    gambit::game::scriptedOpening()
+
+    section("最终自检")
+    gambit::selfcheck::runSelfCheck()
+
+    print("")
+    print(rule())
+    print("done.")
+}

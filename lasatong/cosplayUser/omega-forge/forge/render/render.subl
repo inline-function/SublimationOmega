@@ -1,0 +1,93 @@
+// forge.render — lockfile、批次、冲突的文本输出
+
+fun printLines(xs: stdlib::List[Str]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        print(h)
+        printLines(t)
+    }
+}
+
+fun labelsText(
+    ps: stdlib::List[forge::pkg::Package]
+): Str =
+    stdlib::strJoin(
+        stdlib::listMap(ps, { p: forge::pkg::Package => forge::pkg::packageLabel(p) }),
+        ", "
+    )
+
+fun batchLine(
+    ps: stdlib::List[forge::pkg::Package],
+    index: Nat
+): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("batch ", toStr(index)),
+        stdlib::strConcat(": ", labelsText(ps))
+    )
+
+fun printBatchList(
+    bs: stdlib::List[stdlib::List[forge::pkg::Package]],
+    index: Nat
+): IO[Null] = when(bs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        print(batchLine(h, index))
+        printBatchList(t, index + 1)
+    }
+}
+
+fun printBatches(
+    b: forge::graph::BuildResult,
+    index: Nat
+): IO[Null] =
+    if (b.ok) printBatchList(b.batches, index)
+    else print(stdlib::strConcat("build failed: ", b.message))
+
+fun cycleText(
+    reg: stdlib::List[forge::pkg::Package],
+    ids: stdlib::List[Nat]
+): Str =
+    stdlib::strJoin(
+        stdlib::listMap(
+            ids,
+            { id: Nat => forge::registry::nameOfId(reg, id) }
+        ),
+        " -> "
+    )
+
+fun printBuildResult(
+    reg: stdlib::List[forge::pkg::Package],
+    b: forge::graph::BuildResult
+): IO[Null] = do {
+    if (b.ok) {
+        print("build batches:")
+        printBatches(b, 1)
+    } else {
+        print(stdlib::strConcat("build failed: ", b.message))
+        if (stdlib::listIsEmpty(b.cycle)) print("")
+        else print(
+            stdlib::strConcat(
+                "cycle: ",
+                cycleText(reg, b.cycle)
+            )
+        )
+    }
+}
+
+fun printLock(r: forge::resolve::SolveResult): IO[Null] =
+    print(forge::lock::lockText(r))
+
+fun printConflict(r: forge::resolve::SolveResult): IO[Null] = do {
+    print("resolution failed:")
+    printLines(r.conflict)
+}
+
+fun printSelected(
+    xs: stdlib::List[forge::resolve::Selection]
+): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        print(stdlib::strConcat("selected: ", forge::pkg::packageLabel(h.pkg)))
+        printSelected(t)
+    }
+}

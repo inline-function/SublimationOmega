@@ -1,0 +1,182 @@
+// forge.graph — 构建图、拓扑批次、循环诊断
+//
+// 依赖边方向：包 -> 它依赖的包。
+// 一个包只有在所有依赖都已构建后才能进入批次。
+
+struct BuildResult(
+    ok: Bool,
+    batches: stdlib::List[stdlib::List[forge::pkg::Package]],
+    cycle: stdlib::List[Nat],
+    message: Str
+)
+
+fun buildResult(
+    ok: Bool,
+    batches: stdlib::List[stdlib::List[forge::pkg::Package]],
+    cycle: stdlib::List[Nat],
+    message: Str
+): BuildResult = BuildResult(ok, batches, cycle, message)
+
+fun findSelection(
+    selected: stdlib::List[forge::resolve::Selection],
+    id: Nat
+): stdlib::Option[forge::pkg::Package] = when(selected) {
+    stdlib::Nil -> stdlib::none[forge::pkg::Package]()
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) stdlib::some(h.pkg)
+        else findSelection(t, id)
+}
+
+fun depsOfPackage(p: forge::pkg::Package): stdlib::List[Nat] =
+    depIds(p.deps)
+
+fun depIds(deps: stdlib::List[forge::pkg::Dep]): stdlib::List[Nat] =
+    when(deps) {
+        stdlib::Nil -> stdlib::Nil
+        is stdlib::Cons(h, t) -> stdlib::Cons(h.target, depIds(t))
+    }
+
+fun containsNat(xs: stdlib::List[Nat], n: Nat): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h == n) True else containsNat(t, n)
+}
+
+fun depsInRemaining(
+    id: Nat,
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[Nat] = when(findSelection(selected, id)) {
+    stdlib::NoValue -> stdlib::Nil
+    is stdlib::SomeValue(p) -> stdlib::listFilter(
+            depsOfPackage(p),
+            { d: Nat => containsNat(remaining, d) }
+        )
+}
+
+fun readyNode(
+    id: Nat,
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = stdlib::listIsEmpty(depsInRemaining(id, remaining, selected))
+
+fun readyNodes(
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[Nat] = readyNodesLoop(remaining, remaining, selected)
+
+fun readyNodesLoop(
+    all: stdlib::List[Nat],
+    rest: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[Nat] = when(rest) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (readyNode(h, all, selected)) {
+            stdlib::Cons(h, readyNodesLoop(all, t, selected))
+        } else readyNodesLoop(all, t, selected)
+}
+
+fun removeAll(
+    remaining: stdlib::List[Nat],
+    remove: stdlib::List[Nat]
+): stdlib::List[Nat] = when(remaining) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (containsNat(remove, h)) removeAll(t, remove)
+        else stdlib::Cons(h, removeAll(t, remove))
+}
+
+fun packagesFor(
+    ids: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[forge::pkg::Package] = when(ids) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> when(findSelection(selected, h)) {
+        stdlib::NoValue -> packagesFor(t, selected)
+        is stdlib::SomeValue(p) -> stdlib::Cons(p, packagesFor(t, selected))
+    }
+}
+
+fun sortIds(ids: stdlib::List[Nat]): stdlib::List[Nat] =
+    stdlib::listSort(ids, { a: Nat, b: Nat => a < b })
+
+// 从 start 沿“剩余节点中的第一个依赖”走，直到重复。
+fun followCycle(
+    start: Nat,
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection],
+    path: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (fuel == 0) stdlib::listReverse(path)
+    else if (containsNat(path, start))
+        stdlib::listReverse(stdlib::Cons(start, path))
+    else {
+        var deps = depsInRemaining(start, remaining, selected)
+        when(deps) {
+            stdlib::Nil -> stdlib::listReverse(path)
+            is stdlib::Cons(d, _) -> followCycle(
+                d,
+                remaining,
+                selected,
+                stdlib::Cons(start, path),
+                fuel - 1
+            )
+        }
+    }
+
+fun cycleOf(
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[Nat] = when(remaining) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, _) -> followCycle(
+        h,
+        remaining,
+        selected,
+        stdlib::Nil,
+        64
+    )
+}
+
+fun batchLoop(
+    remaining: stdlib::List[Nat],
+    selected: stdlib::List[forge::resolve::Selection],
+    batches: stdlib::List[stdlib::List[forge::pkg::Package]],
+    fuel: Nat
+): BuildResult {
+    if (stdlib::listIsEmpty(remaining)) {
+        buildResult(True, stdlib::listReverse(batches), stdlib::Nil, "ok")
+    } else if (fuel == 0) {
+        buildResult(False, stdlib::listReverse(batches), stdlib::Nil, "批次预算耗尽")
+    } else {
+        var ready = readyNodes(remaining, selected)
+        if (stdlib::listIsEmpty(ready)) {
+            buildResult(
+                False,
+                stdlib::listReverse(batches),
+                cycleOf(remaining, selected),
+                "检测到循环依赖"
+            )
+        } else {
+            var next = removeAll(remaining, ready)
+            batchLoop(
+                next,
+                selected,
+                stdlib::Cons(
+                    packagesFor(sortIds(ready), selected),
+                    batches
+                ),
+                fuel - 1
+            )
+        }
+    }
+}
+
+fun buildBatches(
+    selected: stdlib::List[forge::resolve::Selection]
+): BuildResult =
+    batchLoop(
+        sortIds(forge::resolve::selectedIds(selected)),
+        selected,
+        stdlib::Nil,
+        stdlib::listLength(selected) + 1
+    )
+

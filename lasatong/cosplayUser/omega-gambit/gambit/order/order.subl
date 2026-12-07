@@ -1,0 +1,46 @@
+// gambit.order — 走法排序
+//
+// 搜索里先试吃大子、再试升变和易位，能更早触发 alpha-beta 剪枝。
+// 排序规则很土，但比“按生成顺序”明显好。
+
+fun victimValue(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Int {
+    if (m.flags == 2) 100
+    else {
+        var p = gambit::board::getSq(pos.board, m.toSq)
+        if (p == 0) 0 else gambit::eval::pieceValue(gambit::core::typeOf(p))
+    }
+}
+
+fun attackerValue(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Int {
+    var p = gambit::board::getSq(pos.board, m.fromSq)
+    if (p == 0) 0 else gambit::eval::pieceValue(gambit::core::typeOf(p))
+}
+
+fun orderScore(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Int {
+    var capture = victimValue(pos, m) * 10 - attackerValue(pos, m)
+    var promo = if (m.flags == 5) 800 else 0
+    var castle = if (m.flags == 3 || m.flags == 4) 60 else 0
+    capture + promo + castle
+}
+
+fun orderedMoves(
+    pos: gambit::core::Position
+): stdlib::List[gambit::core::Move] =
+    stdlib::listSort(
+        gambit::rules::legalMoves(pos),
+        { a: gambit::core::Move, b: gambit::core::Move =>
+            orderScore(pos, a) > orderScore(pos, b)
+        }
+    )
+
+fun orderedMovesText(pos: gambit::core::Position): Str =
+    gambit::render::movesAsText(orderedMoves(pos))

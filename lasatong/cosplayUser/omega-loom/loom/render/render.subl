@@ -1,0 +1,202 @@
+// loom.render — 四声部谱面渲染
+//
+// 输出是可读的逐拍表格：罗马数字、四个声部、检查结果。
+// 不生成 MIDI；目标是让人能直接看出声部进行。
+
+fun padRightTo(s: Str, width: Nat): Str =
+    if (stdlib::strLength(s) >= width) s
+    else stdlib::strConcat(
+        s,
+        stdlib::strRepeat(" ", width - stdlib::strLength(s))
+    )
+
+fun romanForEvent(
+    s: loom::scale::Scale,
+    h: loom::voice::Harmonized
+): loom::roman::Roman {
+    var degree = loom::scale::degreeOfPitch(s, h.chord.rootPitch)
+    var inv = if (loom::chord::chordDegreeOfPitch(h.chord, h.voicing.b) == 0) {
+        0
+    } else loom::chord::chordDegreeOfPitch(h.chord, h.voicing.b) - 1
+    loom::roman::Roman(
+        if (degree == 0) 1 else degree,
+        inv,
+        loom::chord::isSeventhQuality(h.chord.quality)
+    )
+}
+
+fun romanRow(
+    s: loom::scale::Scale,
+    events: stdlib::List[loom::voice::Harmonized],
+    width: Nat
+): Str = when(events) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        padRightTo(
+            loom::roman::romanText(s, romanForEvent(s, h)),
+            width
+        ),
+        romanRow(s, t, width)
+    )
+}
+
+fun chordRow(
+    events: stdlib::List[loom::voice::Harmonized],
+    width: Nat
+): Str = when(events) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        padRightTo(loom::chord::chordSymbol(h.chord), width),
+        chordRow(t, width)
+    )
+}
+
+fun voiceRow(
+    events: stdlib::List[loom::voice::Harmonized],
+    part: Nat,
+    width: Nat
+): Str = when(events) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        padRightTo(
+            loom::pitch::pitchName(loom::voice::voicePitch(h.voicing, part)),
+            width
+        ),
+        voiceRow(t, part, width)
+    )
+}
+
+fun romanSequence(
+    s: loom::scale::Scale,
+    events: stdlib::List[loom::voice::Harmonized]
+): Str = when(events) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> if (stdlib::listIsEmpty(t)) {
+        loom::roman::romanText(s, romanForEvent(s, h))
+    } else stdlib::strConcat(
+        loom::roman::romanText(s, romanForEvent(s, h)),
+        stdlib::strConcat(" – ", romanSequence(s, t))
+    )
+}
+
+fun printProgression(
+    p: loom::progression::Progression,
+    index: Nat
+): IO[Null] = do {
+    var s = loom::progression::scaleOf(p)
+    var events = loom::progression::eventsOf(p)
+    print("")
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("示例 ", toStr(index)),
+            stdlib::strConcat(
+                " — ",
+                stdlib::strConcat(
+                    loom::scale::keyName(s),
+                    stdlib::strConcat(
+                        " — ",
+                        romanSequence(s, events)
+                    )
+                )
+            )
+        )
+    )
+    print(
+        stdlib::strConcat(
+            padRightTo("  chord", 10),
+            chordRow(events, 12)
+        )
+    )
+    print(
+        stdlib::strConcat(
+            padRightTo("  roman", 10),
+            romanRow(s, events, 12)
+        )
+    )
+    print(stdlib::strConcat(padRightTo("  S", 10), voiceRow(events, 0, 12)))
+    print(stdlib::strConcat(padRightTo("  A", 10), voiceRow(events, 1, 12)))
+    print(stdlib::strConcat(padRightTo("  T", 10), voiceRow(events, 2, 12)))
+    print(stdlib::strConcat(padRightTo("  B", 10), voiceRow(events, 3, 12)))
+    print(
+        stdlib::strConcat(
+            padRightTo("  check", 10),
+            loom::rules::errorReport(
+                loom::progression::progressionErrors(p)
+            )
+        )
+    )
+}
+
+fun printExamples(
+    xs: stdlib::List[loom::progression::Progression],
+    index: Nat
+): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        printProgression(h, index)
+        printExamples(t, index + 1)
+    }
+}
+
+fun printAllExamples(): IO[Null] =
+    printExamples(loom::progression::allExamples(), 1)
+
+fun voicingLine(
+    label: Str,
+    v: loom::voice::Voicing
+): Str =
+    stdlib::strConcat(
+        padRightTo(label, 10),
+        loom::voice::voicingText(v)
+    )
+
+fun printGenerated(
+    s: loom::scale::Scale,
+    g: loom::generate::Generated,
+    index: Nat
+): IO[Null] =
+    if (g.ok) printProgression(
+        loom::progression::progressionNew(s, g.events),
+        index
+    )
+    else print(
+        stdlib::strConcat("生成器：", g.message)
+    )
+
+fun printScale(s: loom::scale::Scale): IO[Null] = do {
+    print(
+        stdlib::strConcat(
+            padRightTo(loom::scale::keyName(s), 26),
+            loom::scale::scaleNames(s)
+        )
+    )
+}
+
+fun diatonicRow(s: loom::scale::Scale, degree: Nat): Str {
+    var r = loom::roman::Roman(degree, 0, False)
+    var c = loom::chord::diatonicTriad(s, degree)
+    stdlib::strConcat(
+        padRightTo(loom::roman::romanText(s, r), 8),
+        stdlib::strConcat(
+            padRightTo(loom::chord::chordSymbol(c), 8),
+            loom::chord::chordPitchNames(c)
+        )
+    )
+}
+
+fun printDiatonicRows(
+    s: loom::scale::Scale,
+    degree: Nat,
+    remaining: Nat
+): IO[Null] =
+    if (remaining == 0) print("")
+    else do {
+        print(stdlib::strConcat("  ", diatonicRow(s, degree)))
+        printDiatonicRows(s, degree + 1, remaining - 1)
+    }
+
+fun printDiatonicTable(s: loom::scale::Scale): IO[Null] = do {
+    print("")
+    print(stdlib::strConcat("调性：", loom::scale::keyName(s)))
+    printDiatonicRows(s, 1, 7)
+}

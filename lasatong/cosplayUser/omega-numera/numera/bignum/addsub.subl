@@ -1,0 +1,88 @@
+// numera.bignum — 加法与减法
+
+fun addBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): stdlib::List[Nat] =
+    numera::digits::normalize(
+        addCarry(
+            numera::digits::normalize(a),
+            numera::digits::normalize(b),
+            0
+        )
+    )
+
+fun addCarry(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    carry: Nat
+): stdlib::List[Nat] = when(a) {
+    stdlib::Nil -> when(b) {
+        stdlib::Nil -> if (carry == 0) stdlib::Nil else stdlib::Cons(carry, stdlib::Nil)
+        is stdlib::Cons(bh, bt) -> stdlib::Cons(
+                numera::digits::natMod10(bh + carry),
+                addCarry(stdlib::Nil, bt, numera::digits::natDiv10(bh + carry))
+            )
+    }
+    is stdlib::Cons(ah, at) -> when(b) {
+        stdlib::Nil -> stdlib::Cons(
+                numera::digits::natMod10(ah + carry),
+                addCarry(at, stdlib::Nil, numera::digits::natDiv10(ah + carry))
+            )
+        is stdlib::Cons(bh, bt) -> stdlib::Cons(
+                numera::digits::natMod10(ah + bh + carry),
+                addCarry(at, bt, numera::digits::natDiv10(ah + bh + carry))
+            )
+    }
+}
+
+fun addSmall(a: stdlib::List[Nat], n: Nat): stdlib::List[Nat] =
+    addBig(a, numera::digits::fromNat(n))
+
+fun doubleBig(a: stdlib::List[Nat]): stdlib::List[Nat] = addBig(a, a)
+
+fun tripleBig(a: stdlib::List[Nat]): stdlib::List[Nat] = addBig(a, doubleBig(a))
+
+// 前提：a >= b。返回 a - b。
+fun subBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): stdlib::List[Nat] =
+    numera::digits::normalize(
+        subBorrow(
+            numera::digits::normalize(a),
+            numera::digits::normalize(b),
+            0
+        )
+    )
+
+fun subBorrow(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    borrow: Nat
+): stdlib::List[Nat] = when(a) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(ah, at) -> when(b) {
+        stdlib::Nil -> if (borrow == 0) stdlib::Cons(ah, at)
+            else if (ah == 0) stdlib::Cons(9, subBorrow(at, stdlib::Nil, 1))
+            else stdlib::Cons(ah - 1, subBorrow(at, stdlib::Nil, 0))
+        is stdlib::Cons(bh, bt) -> if (ah >= bh + borrow) {
+                stdlib::Cons(ah - bh - borrow, subBorrow(at, bt, 0))
+            } else {
+                stdlib::Cons(ah + 10 - bh - borrow, subBorrow(at, bt, 1))
+            }
+    }
+}
+
+// 绝对值差：不管谁大，返回 |a - b|。
+fun subAbsBig(a: stdlib::List[Nat], b: stdlib::List[Nat]): stdlib::List[Nat] =
+    if (bigGe(a, b)) subBig(a, b) else subBig(b, a)
+
+fun subSmall(a: stdlib::List[Nat], n: Nat): stdlib::List[Nat] =
+    subBig(a, numera::digits::fromNat(n))
+
+fun sumBigList(xs: stdlib::List[stdlib::List[Nat]]): stdlib::List[Nat] =
+    when(xs) {
+        stdlib::Nil -> numera::digits::zeroBig()
+        is stdlib::Cons(h, t) -> addBig(h, sumBigList(t))
+    }
+
+fun productBigList(xs: stdlib::List[stdlib::List[Nat]]): stdlib::List[Nat] =
+    when(xs) {
+        stdlib::Nil -> numera::digits::oneBig()
+        is stdlib::Cons(h, t) -> mulBig(h, productBigList(t))
+    }

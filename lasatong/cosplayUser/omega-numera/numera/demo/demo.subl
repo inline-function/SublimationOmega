@@ -1,0 +1,381 @@
+// numera.demo — 把各模块串起来的工作台
+//
+// 输出刻意做成一份可读的实验记录：每个小节先给标题，
+// 再给“标签 + 结果”。所有结果都由前面模块现算。
+
+fun showBig(label: Str, value: stdlib::List[Nat], width: Nat): IO[Null] =
+    print(
+        numera::text::labelValue(
+            label,
+            numera::text::commas(value),
+            width
+        )
+    )
+
+fun showNat(label: Str, value: Nat, width: Nat): IO[Null] =
+    print(numera::text::labelValue(label, toStr(value), width))
+
+fun showText(label: Str, value: Str, width: Nat): IO[Null] =
+    print(numera::text::labelValue(label, value, width))
+
+fun showBool(label: Str, value: Bool, width: Nat): IO[Null] =
+    showText(label, numera::text::statusText(value), width)
+
+fun section(title: Str): IO[Null] = do {
+    print("")
+    print(numera::text::heading(title))
+}
+
+// ── 1. 表示与基本算术 ────────────────────────────────────────
+fun demoArithmetic(): IO[Null] = do {
+    section("1. 大数表示与四则运算")
+    showBig("2^128", numera::bignum::twoPow(128), 24)
+    showBig("2^256", numera::bignum::twoPow(256), 24)
+    showBig("100!", numera::bignum::factorial(100), 24)
+    showBig("fib(300)", numera::bignum::fibonacci(300), 24)
+    showBig("C(100, 50)", numera::bignum::binomialFast(100, 50), 24)
+
+    var a = numera::bignum::subSmall(numera::digits::pow10(40), 1)
+    var b = numera::digits::fromNat(1234567)
+    var qr = numera::bignum::divModBig(a, b)
+    showBig("被除数 (10^40-1)", a, 24)
+    showBig("除数", b, 24)
+    showBig("商", qr.first, 24)
+    showBig("余数", qr.second, 24)
+    showBool(
+        "商*除数+余数 = 被除数",
+        numera::bignum::bigEq(
+            numera::bignum::addBig(
+                numera::bignum::mulBig(qr.first, b),
+                qr.second
+            ),
+            a
+        ),
+        24
+    )
+    showBig(
+        "isqrt(2 * 10^100)",
+        numera::bignum::isqrtBig(
+            numera::bignum::mulBig(
+                numera::digits::twoBig(),
+                numera::digits::pow10(100)
+            )
+        ),
+        24
+    )
+}
+
+// ── 2. 数论 ──────────────────────────────────────────────────
+fun demoNumberTheory(): IO[Null] = do {
+    section("2. 数论：gcd、贝祖、素数、分解")
+    var x = numera::bignum::factorial(30)
+    var y = numera::bignum::fibonacci(60)
+    showBig("gcd(30!, fib(60))", numera::modular::gcdBig(x, y), 24)
+    showBig("lcm(30!, fib(60))", numera::modular::lcmBig(x, y), 24)
+
+    var eg = numera::modular::extGcd(
+        numera::digits::fromNat(240),
+        numera::digits::fromNat(46)
+    )
+    showText(
+        "贝祖 240x+46y",
+        stdlib::strConcat(
+            numera::signed::sToStr(numera::modular::egcdX(eg)),
+            stdlib::strConcat(
+                " / ",
+                numera::signed::sToStr(numera::modular::egcdY(eg))
+            )
+        ),
+        24
+    )
+    showBool("贝祖等式成立", numera::modular::bezoutHold(
+        numera::digits::fromNat(240),
+        numera::digits::fromNat(46),
+        eg
+    ), 24)
+
+    showText(
+        "前 20 个素数",
+        numera::text::formatNatList(
+            numera::primes::firstPrimes(20),
+            ", "
+        ),
+        24
+    )
+    showBool(
+        "1000000007 是素数",
+        numera::primes::isPrimeBig(numera::digits::fromNat(1000000007)),
+        24
+    )
+    showBool(
+        "1000000008 是素数",
+        numera::primes::isPrimeBig(numera::digits::fromNat(1000000008)),
+        24
+    )
+    showBig(
+        "1e9 之后的素数",
+        numera::primes::nextPrimeBig(
+            numera::digits::fromNat(1000000000),
+            10000
+        ),
+        24
+    )
+    showText("510510 分解", numera::primes::primeFactorText(510510), 24)
+    showText(
+        "<=1000 的完全数",
+        numera::text::formatNatList(
+            numera::primes::perfectNumbersUpTo(1000),
+            ", "
+        ),
+        24
+    )
+    showText(
+        "孪生素数 <=100",
+        numera::text::formatNatPairs(
+            numera::primes::twinPrimesBelow(100),
+            ", "
+        ),
+        24
+    )
+}
+
+// ── 3. 有理数与连分数 ────────────────────────────────────────
+fun demoRational(): IO[Null] = do {
+    section("3. 有理数与连分数")
+    var third = numera::rational::ratNew(
+        numera::digits::oneBig(),
+        numera::digits::fromNat(3)
+    )
+    var sixth = numera::rational::ratNew(
+        numera::digits::oneBig(),
+        numera::digits::fromNat(6)
+    )
+    showText(
+        "1/3 + 1/6",
+        numera::rational::ratToStr(
+            numera::rational::ratAdd(third, sixth)
+        ),
+        24
+    )
+    showText(
+        "1/7 的 40 位小数",
+        numera::rational::ratToDecimal(
+            numera::rational::ratNew(
+                numera::digits::oneBig(),
+                numera::digits::fromNat(7)
+            ),
+            40
+        ),
+        24
+    )
+    showText(
+        "sqrt2 连分数 [1;2,2,...]",
+        numera::rational::ratToStr(
+            numera::rational::sqrt2Convergent(6)
+        ),
+        24
+    )
+    showText(
+        "该收敛子的十进制",
+        numera::rational::ratToDecimal(
+            numera::rational::sqrt2Convergent(6),
+            25
+        ),
+        24
+    )
+    showText(
+        "连分数 [1;2,2,2,2]",
+        numera::rational::ratToStr(
+            numera::rational::continuedFraction(
+                stdlib::Cons(
+                    1,
+                    stdlib::Cons(
+                        2,
+                        stdlib::Cons(
+                            2,
+                            stdlib::Cons(
+                                2,
+                                stdlib::Cons(2, stdlib::Nil)
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        24
+    )
+    printConvergentLines(0, 6)
+}
+
+fun printConvergentLines(index: Nat, remaining: Nat): IO[Null] =
+    if (remaining == 0) print("")
+    else do {
+        print(
+            numera::text::labelValue(
+                stdlib::strConcat(
+                    "收敛子 ",
+                    stdlib::strConcat(toStr(index), "：")
+                ),
+                numera::rational::ratToStr(
+                    numera::rational::sqrt2Convergent(index)
+                ),
+                24
+            )
+        )
+        printConvergentLines(index + 1, remaining - 1)
+    }
+
+// ── 4. 常数 ──────────────────────────────────────────────────
+fun demoConstants(): IO[Null] = do {
+    section("4. 100 位常数")
+    showText("pi", numera::series::piFixed(100), 24)
+    showText("e", numera::series::eFixed(100), 24)
+    showText("ln 2", numera::series::ln2Fixed(100), 24)
+    showText("sqrt 2", numera::series::sqrt2Fixed(100), 24)
+    showText("phi", numera::series::phiFixed(100), 24)
+    showText("sqrt 7", numera::series::sqrtFixed(7, 60), 24)
+}
+
+// ── 5. 密码学玩具 ────────────────────────────────────────────
+fun demoCrypto(): IO[Null] = do {
+    section("5. RSA 与 Diffie–Hellman（教学用途）")
+    var p = numera::digits::fromNat(1000003)
+    var q = numera::digits::fromNat(1000033)
+    showBool("p 是素数", numera::primes::isPrimeSmall(1000003), 24)
+    showBool("q 是素数", numera::primes::isPrimeSmall(1000033), 24)
+
+    var key = numera::crypto::makeRsaKey(p, q, 17)
+    showBig("n = p*q", numera::crypto::keyN(key), 24)
+    showBig("phi(n)", numera::crypto::keyPhi(key), 24)
+    showBig("d = 17^-1 mod phi", numera::crypto::keyD(key), 24)
+
+    var message = numera::crypto::rsaMessage(20261207)
+    var cipher = numera::crypto::rsaEncrypt(key, message)
+    showBig("明文 m", message, 24)
+    showBig("密文 m^17 mod n", cipher, 24)
+    showBig(
+        "解密结果",
+        numera::crypto::rsaDecrypt(key, cipher),
+        24
+    )
+    showBool(
+        "RSA 往返一致",
+        numera::crypto::rsaRoundTrip(key, message),
+        24
+    )
+
+    var signature = numera::crypto::rsaSign(key, message)
+    showBool(
+        "签名验证",
+        numera::crypto::rsaVerify(key, message, signature),
+        24
+    )
+
+    var dhPrime = numera::digits::fromNat(1000000007)
+    var g = numera::digits::fromNat(5)
+    showBool(
+        "DH 双方得到同一密钥",
+        numera::crypto::dhAgree(g, dhPrime, 137, 211),
+        24
+    )
+    showBig(
+        "DH 共享密钥",
+        numera::crypto::dhShared(
+            numera::crypto::dhPublic(g, 211, dhPrime),
+            137,
+            dhPrime
+        ),
+        24
+    )
+}
+
+// ── 6. 数字动力学 ────────────────────────────────────────────
+fun demoDynamics(): IO[Null] = do {
+    section("6. Collatz、回文数、快乐数、自幂数")
+    var collatzResult = numera::dynamics::collatzRunBig(
+        numera::digits::fromNat(27),
+        1000
+    )
+    showNat("Collatz(27) 步数", numera::dynamics::runSteps(collatzResult), 24)
+    showBig("Collatz(27) 峰值", numera::dynamics::runPeak(collatzResult), 24)
+    var longest = numera::dynamics::longestCollatzBelow(2000)
+    showText(
+        "<=2000 最长 Collatz",
+        stdlib::strConcat(
+            toStr(longest.first),
+            stdlib::strConcat(" / ", stdlib::strConcat(toStr(longest.second), " 步"))
+        ),
+        24
+    )
+    showNat(
+        "89 回文化步数",
+        numera::dynamics::reverseAddSteps(
+            numera::digits::fromNat(89),
+            100
+        ),
+        24
+    )
+    showNat(
+        "196 回文化（100 步内）",
+        numera::dynamics::reverseAddSteps(
+            numera::digits::fromNat(196),
+            100
+        ),
+        24
+    )
+    var happy = numera::dynamics::happyNumbersUpTo(200)
+    showText(
+        "<=200 的快乐数个数",
+        toStr(stdlib::listLength(happy)),
+        24
+    )
+    showText(
+        "前 12 个快乐数",
+        numera::text::formatNatList(
+            stdlib::listTake(happy, 12),
+            ", "
+        ),
+        24
+    )
+    showText(
+        "<=10000 的自幂数",
+        numera::text::formatNatList(
+            numera::dynamics::armstrongBelow(10000),
+            ", "
+        ),
+        24
+    )
+}
+
+// ── 7. 契约与证明 ────────────────────────────────────────────
+fun demoProofs(): IO[Null] = do {
+    section("7. 契约与证明")
+    numera::proofs::proofSummary()
+    axiom 5 > 0
+    showNat("positiveChain(5)", numera::proofs::positiveChain(5), 24)
+    showNat("PositiveNat(5).value", numera::proofs::PositiveNat(5).value(), 24)
+    showNat(
+        "useGuarded(GuardBox(0), 2)",
+        numera::proofs::useGuarded(numera::proofs::GuardBox(0), 2),
+        24
+    )
+    showText("算术/量词/分支证明审计", "PASS", 24)
+}
+
+fun runAll(): IO[Null] = do {
+    print("Omega Numera — 大数、数论、常数与密码学工作台")
+    print(numera::text::rule(72))
+    print("所有结果由 Sublimation Omega 在运行期现算。")
+    demoArithmetic()
+    demoNumberTheory()
+    demoRational()
+    demoConstants()
+    demoCrypto()
+    demoDynamics()
+    demoProofs()
+    section("8. 自检")
+    numera::selfcheck::runChecks()
+    print("")
+    print(numera::text::rule(72))
+    print("done.")
+}

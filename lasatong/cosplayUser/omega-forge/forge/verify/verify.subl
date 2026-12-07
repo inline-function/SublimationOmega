@@ -1,0 +1,87 @@
+// forge.verify — 检查 lock 结果是否真的满足约束
+
+fun selectedVersionOf(
+    selected: stdlib::List[forge::resolve::Selection],
+    id: Nat
+): stdlib::Option[forge::version::Version] = when(selected) {
+    stdlib::Nil -> stdlib::none[forge::version::Version]()
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) stdlib::some(h.pkg.version)
+        else selectedVersionOf(t, id)
+}
+
+fun rootReqSatisfied(
+    r: forge::resolve::Req,
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = when(selectedVersionOf(selected, r.target)) {
+    stdlib::NoValue -> False
+    is stdlib::SomeValue(v) -> forge::constraint::satisfies(v, r.constraint)
+}
+
+fun rootsSatisfied(
+    roots: stdlib::List[forge::resolve::Req],
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = when(roots) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (rootReqSatisfied(h, selected)) rootsSatisfied(t, selected)
+        else False
+}
+
+fun depSatisfied(
+    d: forge::pkg::Dep,
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = when(selectedVersionOf(selected, d.target)) {
+    stdlib::NoValue -> False
+    is stdlib::SomeValue(v) -> forge::constraint::satisfies(v, d.constraint)
+}
+
+fun depsOfSatisfied(
+    deps: stdlib::List[forge::pkg::Dep],
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = when(deps) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (depSatisfied(h, selected)) depsOfSatisfied(t, selected)
+        else False
+}
+
+fun allDepsSatisfied(
+    selected: stdlib::List[forge::resolve::Selection]
+): Bool = allDepsLoop(selected, selected)
+
+fun allDepsLoop(
+    all: stdlib::List[forge::resolve::Selection],
+    rest: stdlib::List[forge::resolve::Selection]
+): Bool = when(rest) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (depsOfSatisfied(h.pkg.deps, all)) {
+            allDepsLoop(all, t)
+        } else False
+}
+
+fun verifyResolution(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): Bool {
+    var r = forge::resolve::resolve(reg, roots)
+    if (r.ok == False) False
+    else if (rootsSatisfied(roots, r.selected) == False) False
+    else if (allDepsSatisfied(r.selected) == False) False
+    else forge::lock::lockDeterministic(reg, roots)
+}
+
+fun verifyManifest(
+    reg: stdlib::List[forge::pkg::Package],
+    m: forge::manifest::Manifest
+): Bool =
+    verifyResolution(reg, forge::manifest::manifestRootReqs(m))
+
+fun verificationText(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): Str =
+    if (verifyResolution(reg, roots)) "verify: PASS" else "verify: FAIL"
+
+fun printVerification(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): IO[Null] = print(verificationText(reg, roots))
+

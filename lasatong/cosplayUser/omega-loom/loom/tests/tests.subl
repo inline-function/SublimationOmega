@@ -1,0 +1,297 @@
+// loom.tests — 规则定点测试
+//
+// 每个检查只回答一个具体问题；失败时打印标签。
+// 这些测试覆盖音程/和弦识别、平行五八度、音域、间距、导音、
+// 跳进、和弦外音，以及三个完整进行。
+
+struct RuleCheck(label: Str, ok: Bool)
+
+fun checkRule(label: Str, ok: Bool): RuleCheck = RuleCheck(label, ok)
+
+fun hasClass(chord: loom::chord::Chord, cls: Nat): Bool =
+    loom::chord::chordHasClass(chord, cls)
+
+fun v(
+    s: loom::pitch::Pitch,
+    a: loom::pitch::Pitch,
+    t: loom::pitch::Pitch,
+    b: loom::pitch::Pitch
+): loom::voice::Voicing = loom::voice::Voicing(s, a, t, b)
+
+fun note(l: Nat, o: Nat): loom::pitch::Pitch = loom::pitch::natural(l, o)
+
+fun cMajor(): loom::chord::Chord =
+    loom::chord::Chord(note(0, 4), loom::chord::MajorTriad)
+
+fun cScale(): loom::scale::Scale =
+    loom::scale::Scale(note(0, 4), loom::scale::IonianMode)
+
+fun aHarmonic(): loom::scale::Scale =
+    loom::scale::Scale(note(5, 4), loom::scale::HarmonicMinorMode)
+
+// 平行五度：S/B 都是 P5，且同向上行。
+fun parallelFifthVoicings(): stdlib::List[loom::voice::Voicing] =
+    stdlib::Cons(
+        v(note(0, 5), note(2, 4), note(0, 4), note(3, 3)),
+        stdlib::Cons(
+            v(note(1, 5), note(3, 4), note(1, 4), note(4, 3)),
+            stdlib::Nil
+        )
+    )
+
+// 平行八度：S/B 都是 P8，且同向上行。
+fun parallelOctaveVoicings(): stdlib::List[loom::voice::Voicing] =
+    stdlib::Cons(
+        v(note(0, 5), note(2, 4), note(0, 4), note(0, 4)),
+        stdlib::Cons(
+            v(note(1, 5), note(3, 4), note(1, 4), note(1, 4)),
+            stdlib::Nil
+        )
+    )
+
+fun secondVoicing(
+    vs: stdlib::List[loom::voice::Voicing]
+): loom::voice::Voicing = when(vs) {
+    stdlib::Nil -> v(note(0, 4), note(0, 4), note(0, 4), note(0, 3))
+    is stdlib::Cons(_, t) -> when(t) {
+        stdlib::Nil -> v(note(0, 4), note(0, 4), note(0, 4), note(0, 3))
+        is stdlib::Cons(h2, _) -> h2
+    }
+}
+
+fun firstVoicing(
+    vs: stdlib::List[loom::voice::Voicing]
+): loom::voice::Voicing = when(vs) {
+    stdlib::Nil -> v(note(0, 4), note(0, 4), note(0, 4), note(0, 3))
+    is stdlib::Cons(h, _) -> h
+}
+
+fun allTests(): stdlib::List[RuleCheck] =
+    stdlib::Cons(
+        checkRule(
+            "C4-G4 是 P5",
+            loom::interval::intervalSemitones(
+                loom::interval::intervalBetweenUp(note(0, 4), note(4, 4))
+            ) == 7
+        ),
+        stdlib::Cons(
+            checkRule(
+                "C4-E4 是 M3",
+                loom::interval::intervalSemitones(
+                    loom::interval::intervalBetweenUp(note(0, 4), note(2, 4))
+                ) == 4
+            ),
+            stdlib::Cons(
+                checkRule(
+                    "B4-F5 是 d5",
+                    loom::interval::intervalSemitones(
+                        loom::interval::intervalBetweenUp(note(6, 4), note(3, 5))
+                    ) == 6
+                ),
+                stdlib::Cons(
+                    checkRule(
+                        "C4-F#4 是 A4",
+                        loom::interval::intervalSemitones(
+                            loom::interval::intervalBetweenUp(
+                                note(0, 4),
+                                loom::pitch::Pitch(3, 1, 4)
+                            )
+                        ) == 6
+                    ),
+                    stdlib::Cons(
+                        checkRule(
+                            "C 大三和弦是 C-E-G",
+                            hasClass(cMajor(), 0) && hasClass(cMajor(), 4) && hasClass(cMajor(), 7) &&
+                            stdlib::listLength(loom::chord::chordPitches(cMajor())) == 3
+                        ),
+                        stdlib::Cons(
+                            checkRule(
+                                "a 小三和弦是 A-C-E",
+                                hasClass(
+                                    loom::chord::Chord(note(5, 4), loom::chord::MinorTriad),
+                                    9
+                                ) &&
+                                hasClass(
+                                    loom::chord::Chord(note(5, 4), loom::chord::MinorTriad),
+                                    0
+                                ) &&
+                                hasClass(
+                                    loom::chord::Chord(note(5, 4), loom::chord::MinorTriad),
+                                    4
+                                )
+                            ),
+                            stdlib::Cons(
+                                checkRule(
+                                    "G7 是七和弦（G-B-D-F）",
+                                    hasClass(
+                                        loom::chord::Chord(note(4, 4), loom::chord::DominantSeventh),
+                                        7
+                                    ) &&
+                                    hasClass(
+                                        loom::chord::Chord(note(4, 4), loom::chord::DominantSeventh),
+                                        11
+                                    ) &&
+                                    hasClass(
+                                        loom::chord::Chord(note(4, 4), loom::chord::DominantSeventh),
+                                        2
+                                    ) &&
+                                    hasClass(
+                                        loom::chord::Chord(note(4, 4), loom::chord::DominantSeventh),
+                                        5
+                                    ) &&
+                                    loom::chord::isSeventhQuality(loom::chord::DominantSeventh)
+                                ),
+                                stdlib::Cons(
+                                    checkRule(
+                                        "C 大调 ii 级是 Dm",
+                                        hasClass(loom::chord::diatonicTriad(cScale(), 2), 2) &&
+                                        hasClass(loom::chord::diatonicTriad(cScale(), 2), 5) &&
+                                        hasClass(loom::chord::diatonicTriad(cScale(), 2), 9)
+                                    ),
+                                    stdlib::Cons(
+                                        checkRule(
+                                            "a 和声小调 V 级是 E 大三",
+                                            hasClass(loom::chord::diatonicTriadAt(aHarmonic(), 5, 4), 4) &&
+                                            hasClass(loom::chord::diatonicTriadAt(aHarmonic(), 5, 4), 8) &&
+                                            hasClass(loom::chord::diatonicTriadAt(aHarmonic(), 5, 4), 11)
+                                        ),
+                                        stdlib::Cons(
+                                            checkRule(
+                                                "检测平行五度",
+                                                stdlib::listLength(
+                                                    loom::rules::parallelErrors(
+                                                        firstVoicing(parallelFifthVoicings()),
+                                                        secondVoicing(parallelFifthVoicings())
+                                                    )
+                                                ) > 0
+                                            ),
+                                            stdlib::Cons(
+                                                checkRule(
+                                                    "检测平行八度",
+                                                    stdlib::listLength(
+                                                        loom::rules::parallelErrors(
+                                                            firstVoicing(parallelOctaveVoicings()),
+                                                            secondVoicing(parallelOctaveVoicings())
+                                                        )
+                                                    ) > 0
+                                                ),
+                                                stdlib::Cons(
+                                                    checkRule(
+                                                        "检测声部超范围",
+                                                        stdlib::listLength(
+                                                            loom::rules::rangeErrors(
+                                                                v(note(0, 6), note(2, 4), note(0, 4), note(0, 3))
+                                                            )
+                                                        ) > 0
+                                                    ),
+                                                    stdlib::Cons(
+                                                        checkRule(
+                                                            "检测间距过大",
+                                                            stdlib::listLength(
+                                                                loom::rules::spacingErrors(
+                                                                    v(note(4, 5), note(0, 4), note(0, 4), note(0, 3))
+                                                                )
+                                                            ) > 0
+                                                        ),
+                                                        stdlib::Cons(
+                                                            checkRule(
+                                                                "检测导音未解决",
+                                                                stdlib::listLength(
+                                                                    loom::rules::toneRuleErrors(
+                                                                        cScale(),
+                                                                        v(note(6, 4), note(2, 4), note(0, 4), note(0, 3)),
+                                                                        v(note(5, 4), note(2, 4), note(0, 4), note(0, 3)),
+                                                                        True
+                                                                    )
+                                                                ) > 0
+                                                            ),
+                                                            stdlib::Cons(
+                                                                checkRule(
+                                                                    "检测超过八度的跳进",
+                                                                    stdlib::listLength(
+                                                                        loom::rules::leapErrors(
+                                                                            v(note(0, 4), note(2, 4), note(0, 4), note(0, 3)),
+                                                                            v(note(1, 5), note(2, 4), note(0, 4), note(0, 3))
+                                                                        )
+                                                                    ) > 0
+                                                                ),
+                                                                stdlib::Cons(
+                                                                    checkRule(
+                                                                        "检测和弦外音",
+                                                                        stdlib::listLength(
+                                                                            loom::rules::chordToneErrors(
+                                                                                cMajor(),
+                                                                                v(note(1, 4), note(2, 4), note(0, 4), note(0, 3))
+                                                                            )
+                                                                        ) > 0
+                                                                    ),
+                                                                    stdlib::Cons(
+                                                                        checkRule(
+                                                                            "示例 1 通过",
+                                                                            loom::progression::progressionValid(
+                                                                                loom::progression::exampleOne()
+                                                                            )
+                                                                        ),
+                                                                        stdlib::Cons(
+                                                                            checkRule(
+                                                                                "示例 2 通过",
+                                                                                loom::progression::progressionValid(
+                                                                                    loom::progression::exampleTwo()
+                                                                                )
+                                                                            ),
+                                                                            stdlib::Cons(
+                                                                                checkRule(
+                                                                                    "示例 3 通过",
+                                                                                    loom::progression::progressionValid(
+                                                                                        loom::progression::exampleThree()
+                                                                                    )
+                                                                                ),
+                                                                                stdlib::Nil
+                                                                            )
+                                                                        )
+                                                                    )
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun countPass(xs: stdlib::List[RuleCheck]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h.ok) 1 else 0) + countPass(t)
+}
+
+fun printFailures(xs: stdlib::List[RuleCheck]): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> if (h.ok) {
+        printFailures(t)
+    } else do {
+        print(stdlib::strConcat("  FAIL: ", h.label))
+        printFailures(t)
+    }
+}
+
+fun runTests(): IO[Null] = do {
+    var xs = allTests()
+    print(
+        stdlib::strConcat(
+            "rule tests: ",
+            stdlib::strConcat(
+                toStr(countPass(xs)),
+                stdlib::strConcat("/", toStr(stdlib::listLength(xs)))
+            )
+        )
+    )
+    printFailures(xs)
+}

@@ -1,0 +1,160 @@
+// gambit.render — ASCII 棋盘、走法文本
+
+fun pieceChar(p: Nat): Str = when(p) {
+    1 -> "P"
+    2 -> "N"
+    3 -> "B"
+    4 -> "R"
+    5 -> "Q"
+    6 -> "K"
+    7 -> "p"
+    8 -> "n"
+    9 -> "b"
+    10 -> "r"
+    11 -> "q"
+    12 -> "k"
+    _ -> "."
+}
+
+fun fileChar(f: Nat): Str = when(f) {
+    0 -> "a"
+    1 -> "b"
+    2 -> "c"
+    3 -> "d"
+    4 -> "e"
+    5 -> "f"
+    6 -> "g"
+    _ -> "h"
+}
+
+fun squareName(sq: Nat): Str =
+    if (sq >= 64) "--"
+    else stdlib::strConcat(
+        fileChar(gambit::core::fileOf(sq)),
+        toStr(gambit::core::rankOf(sq) + 1)
+    )
+
+fun promoChar(p: Nat): Str = when(p) {
+    5 -> "Q"
+    4 -> "R"
+    3 -> "B"
+    2 -> "N"
+    _ -> ""
+}
+
+fun moveText(m: gambit::core::Move): Str =
+    if (m.flags == 3) "O-O"
+    else if (m.flags == 4) "O-O-O"
+    else stdlib::strConcat(
+        squareName(m.fromSq),
+        stdlib::strConcat(
+            if (m.flags == 2) "x" else "-",
+            stdlib::strConcat(
+                squareName(m.toSq),
+                stdlib::strConcat(
+                    if (m.flags == 5) "=" else "",
+                    promoChar(m.promo)
+                )
+            )
+        )
+    )
+
+fun rowText(row: stdlib::List[Nat]): Str =
+    rowTextLoop(row, 0, 8, "")
+
+fun rowTextLoop(
+    row: stdlib::List[Nat],
+    file: Nat,
+    remaining: Nat,
+    acc: Str
+): Str =
+    if (remaining == 0) acc
+    else rowTextLoop(
+        row,
+        file + 1,
+        remaining - 1,
+        stdlib::strConcat(
+            acc,
+            stdlib::strConcat(
+                gambit::render::pieceChar(
+                    gambit::board::cellAt(row, file)
+                ),
+                " "
+            )
+        )
+    )
+
+fun printRank(
+    board: stdlib::List[stdlib::List[Nat]],
+    rank: Nat,
+    remaining: Nat
+): IO[Null] =
+    if (remaining == 0) print("")
+    else if (rank == 0) print(
+        stdlib::strConcat(
+            "1  ",
+            rowText(gambit::board::rowAt(board, 0))
+        )
+    )
+    else do {
+        print(
+            stdlib::strConcat(
+                toStr(rank + 1),
+                stdlib::strConcat(
+                    "  ",
+                    rowText(gambit::board::rowAt(board, rank))
+                )
+            )
+        )
+        printRank(board, rank - 1, remaining - 1)
+    }
+
+fun printBoard(pos: gambit::core::Position): IO[Null] = do {
+    print("")
+    printRank(pos.board, 7, 8)
+    print("   a b c d e f g h")
+    print(
+        stdlib::strConcat(
+            "side: ",
+            gambit::core::sideText(pos.side)
+        )
+    )
+    print(
+        stdlib::strConcat(
+            "status: ",
+            gambit::rules::gameStatus(pos)
+        )
+    )
+}
+
+fun printMoveList(
+    moves: stdlib::List[gambit::core::Move]
+): IO[Null] = when(moves) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(m, t) -> do {
+        print(gambit::render::moveText(m))
+        printMoveList(t)
+    }
+}
+
+fun movesAsText(
+    moves: stdlib::List[gambit::core::Move]
+): Str =
+    movesAsTextLoop(moves, "")
+
+fun movesAsTextLoop(
+    moves: stdlib::List[gambit::core::Move],
+    acc: Str
+): Str = when(moves) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(m, t) -> movesAsTextLoop(
+        t,
+        stdlib::strConcat(
+            acc,
+            stdlib::strConcat(
+                if (stdlib::strLength(acc) == 0) "" else " ",
+                gambit::render::moveText(m)
+            )
+        )
+    )
+}

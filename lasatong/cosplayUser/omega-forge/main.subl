@@ -1,0 +1,1 @@
+fun main(): IO[Null] = forge::demo::runAll()

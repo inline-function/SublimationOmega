@@ -1,0 +1,243 @@
+// numera.series — 用大数定点算术计算常数
+//
+// 所有常数都先放大 10^(places+guard)，算完再截回 places 位。
+// guard 位用来吸收每次整数除法的截断误差。
+
+fun fixedToStr(
+    value: stdlib::List[Nat],
+    places: Nat
+): Str {
+    if (places == 0) numera::digits::toStrBig(value)
+    else {
+        var unit = numera::digits::pow10(places)
+        var intPart = numera::bignum::quotientBig(value, unit)
+        var frac = numera::bignum::remainderBig(value, unit)
+        stdlib::strConcat(
+            numera::digits::toStrBig(intPart),
+            stdlib::strConcat(".", padFraction(frac, places))
+        )
+    }
+}
+
+fun padFraction(
+    frac: stdlib::List[Nat],
+    places: Nat
+): Str =
+    if (numera::digits::isZeroBig(frac))
+        stdlib::strRepeat("0", places)
+    else stdlib::strConcat(
+        stdlib::strRepeat(
+            "0",
+            places - numera::digits::digitCount(frac)
+        ),
+        numera::digits::toStrBig(frac)
+    )
+
+fun eFixed(places: Nat): Str {
+    var guard = 10
+    var scale = numera::digits::pow10(places + guard)
+    var sum = eLoop(scale, scale, 1, places + 50)
+    fixedToStr(
+        numera::bignum::quotientBig(
+            sum,
+            numera::digits::pow10(guard)
+        ),
+        places
+    )
+}
+
+fun eLoop(
+    term: stdlib::List[Nat],
+    sum: stdlib::List[Nat],
+    k: Nat,
+    remaining: Nat
+): stdlib::List[Nat] {
+    if (remaining == 0) sum
+    else {
+        var nextTerm = numera::bignum::divSmallQuotient(term, k)
+        if (numera::digits::isZeroBig(nextTerm)) sum
+        else eLoop(
+            nextTerm,
+            numera::bignum::addBig(sum, nextTerm),
+            k + 1,
+            remaining - 1
+        )
+    }
+}
+
+fun piFixed(places: Nat): Str {
+    var guard = 10
+    var scale = numera::digits::pow10(places + guard)
+    var atan5 = atanInv(
+        numera::digits::fromNat(5),
+        scale,
+        places + 20
+    )
+    var atan239 = atanInv(
+        numera::digits::fromNat(239),
+        scale,
+        places / 4 + 20
+    )
+    var piScaled = numera::bignum::subBig(
+        numera::bignum::mulSmall(atan5, 16),
+        numera::bignum::mulSmall(atan239, 4)
+    )
+    fixedToStr(
+        numera::bignum::quotientBig(
+            piScaled,
+            numera::digits::pow10(guard)
+        ),
+        places
+    )
+}
+
+// arctan(1/x) = 1/x - 1/(3x^3) + 1/(5x^5) - ...
+fun atanInv(
+    x: stdlib::List[Nat],
+    scale: stdlib::List[Nat],
+    terms: Nat
+): stdlib::List[Nat] {
+    var first = numera::bignum::quotientBig(scale, x)
+    atanInvLoop(
+        x,
+        scale,
+        x,
+        terms,
+        first,
+        1,
+        True
+    )
+}
+
+fun atanInvLoop(
+    x: stdlib::List[Nat],
+    scale: stdlib::List[Nat],
+    xpow: stdlib::List[Nat],
+    remaining: Nat,
+    sum: stdlib::List[Nat],
+    k: Nat,
+    positive: Bool
+): stdlib::List[Nat] {
+    if (remaining == 0) sum
+    else {
+        var xpow2 = numera::bignum::mulSmall(
+            xpow,
+            numera::digits::toNat(
+                numera::bignum::mulBig(x, x)
+            )
+        )
+        var denom = numera::bignum::mulSmall(xpow2, 2 * k + 1)
+        var term = numera::bignum::quotientBig(scale, denom)
+        if (numera::digits::isZeroBig(term)) sum
+        else {
+            var sum2 = if (positive) {
+                numera::bignum::subBig(sum, term)
+            } else {
+                numera::bignum::addBig(sum, term)
+            }
+            atanInvLoop(
+                x,
+                scale,
+                xpow2,
+                remaining - 1,
+                sum2,
+                k + 1,
+                numera::digits::boolNot(positive)
+            )
+        }
+    }
+}
+
+// ln 2 = 2 * (1/3 + 1/(3*3^3) + 1/(5*3^5) + ...)
+fun ln2Fixed(places: Nat): Str {
+    var guard = 10
+    var scale = numera::digits::pow10(places + guard)
+    var a = atanhInv(
+        numera::digits::fromNat(3),
+        scale,
+        places + 20
+    )
+    fixedToStr(
+        numera::bignum::quotientBig(
+            numera::bignum::mulSmall(a, 2),
+            numera::digits::pow10(guard)
+        ),
+        places
+    )
+}
+
+fun atanhInv(
+    x: stdlib::List[Nat],
+    scale: stdlib::List[Nat],
+    terms: Nat
+): stdlib::List[Nat] {
+    var first = numera::bignum::quotientBig(scale, x)
+    atanhInvLoop(x, scale, x, terms, first, 1)
+}
+
+fun atanhInvLoop(
+    x: stdlib::List[Nat],
+    scale: stdlib::List[Nat],
+    xpow: stdlib::List[Nat],
+    remaining: Nat,
+    sum: stdlib::List[Nat],
+    k: Nat
+): stdlib::List[Nat] {
+    if (remaining == 0) sum
+    else {
+        var xpow2 = numera::bignum::mulSmall(
+            xpow,
+            numera::digits::toNat(
+                numera::bignum::mulBig(x, x)
+            )
+        )
+        var denom = numera::bignum::mulSmall(xpow2, 2 * k + 1)
+        var term = numera::bignum::quotientBig(scale, denom)
+        if (numera::digits::isZeroBig(term)) sum
+        else atanhInvLoop(
+            x,
+            scale,
+            xpow2,
+            remaining - 1,
+            numera::bignum::addBig(sum, term),
+            k + 1
+        )
+    }
+}
+
+fun sqrt2Fixed(places: Nat): Str {
+    var scaled = numera::bignum::mulBig(
+        numera::digits::twoBig(),
+        numera::digits::pow10(places * 2)
+    )
+    fixedToStr(numera::bignum::isqrtBig(scaled), places)
+}
+
+fun sqrtFixed(n: Nat, places: Nat): Str {
+    var scaled = numera::bignum::mulBig(
+        numera::digits::fromNat(n),
+        numera::digits::pow10(places * 2)
+    )
+    fixedToStr(numera::bignum::isqrtBig(scaled), places)
+}
+
+fun phiFixed(places: Nat): Str {
+    var scale = numera::digits::pow10(places)
+    var rootVal = numera::bignum::isqrtBig(
+        numera::bignum::mulBig(
+            numera::digits::fromNat(5),
+            numera::digits::pow10(places * 2)
+        )
+    )
+    fixedToStr(
+        numera::bignum::divSmallQuotient(
+            numera::bignum::addBig(rootVal, scale),
+            2
+        ),
+        places
+    )
+}
+
+// 简单的十进制幂展示，便于 demo 打印 2^n。
+fun powerOfTwoDecimal(exp: Nat): Str =
+    numera::digits::toStrBig(numera::bignum::twoPow(exp))

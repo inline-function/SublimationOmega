@@ -1,0 +1,170 @@
+// forge.data — 固定测试 registry
+//
+// 不联网、不读外部文件；包元数据就是代码里的 ADT。
+// id 是解析身份，name 只用于显示。
+
+fun v(major: Nat, minor: Nat, patch: Nat, pre: Nat): forge::version::Version =
+    forge::version::Version(major, minor, patch, pre)
+
+fun s(major: Nat, minor: Nat, patch: Nat): forge::version::Version =
+    forge::version::stable(major, minor, patch)
+
+fun dep(
+    target: Nat,
+    name: Str,
+    c: forge::constraint::Constraint
+): forge::pkg::Dep = forge::pkg::depNew(target, name, c)
+
+fun pkg(
+    id: Nat,
+    name: Str,
+    ver: forge::version::Version,
+    deps: stdlib::List[forge::pkg::Dep]
+): forge::pkg::Package = forge::pkg::packageNew(id, name, ver, deps)
+
+fun caretOf(vv: forge::version::Version): forge::constraint::Constraint =
+    forge::constraint::caret(vv)
+
+fun tildeOf(vv: forge::version::Version): forge::constraint::Constraint =
+    forge::constraint::tilde(vv)
+
+fun exactOf(vv: forge::version::Version): forge::constraint::Constraint =
+    forge::constraint::exact(vv)
+
+fun atLeastOf(vv: forge::version::Version): forge::constraint::Constraint =
+    forge::constraint::atLeast(vv)
+
+fun registry(): stdlib::List[forge::pkg::Package] =
+    stdlib::Cons(
+        pkg(1, "A", s(1, 0, 0), stdlib::Cons(
+            dep(2, "B", caretOf(s(1, 0, 0))), stdlib::Nil)),
+        stdlib::Cons(
+            pkg(1, "A", s(1, 1, 0), stdlib::Cons(
+                dep(2, "B", caretOf(s(1, 0, 0))), stdlib::Nil)),
+            stdlib::Cons(
+                pkg(1, "A", s(1, 2, 0), stdlib::Cons(
+                    dep(2, "B", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                stdlib::Cons(
+                    pkg(1, "A", s(2, 0, 0), stdlib::Cons(
+                        dep(2, "B", caretOf(s(2, 0, 0))), stdlib::Nil)),
+                    stdlib::Cons(
+                        pkg(1, "A", v(2, 0, 0, 2), stdlib::Cons(
+                            dep(2, "B", caretOf(s(2, 0, 0))), stdlib::Nil)),
+                        stdlib::Cons(
+                            pkg(2, "B", s(1, 0, 0), stdlib::Cons(
+                                dep(3, "C", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                            stdlib::Cons(
+                                pkg(2, "B", s(1, 2, 0), stdlib::Cons(
+                                    dep(3, "C", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                                stdlib::Cons(
+                                    pkg(2, "B", s(2, 0, 0), stdlib::Cons(
+                                        dep(3, "C", caretOf(s(2, 0, 0))), stdlib::Nil)),
+                                    stdlib::Cons(
+                                        pkg(3, "C", s(1, 0, 0), stdlib::Nil),
+                                        stdlib::Cons(
+                                            pkg(3, "C", s(2, 0, 0), stdlib::Nil),
+                                            stdlib::Cons(
+                                                pkg(4, "D", s(1, 0, 0), stdlib::Cons(
+                                                    dep(5, "E", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                                                stdlib::Cons(
+                                                    pkg(5, "E", s(1, 0, 0), stdlib::Cons(
+                                                        dep(4, "D", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                                                    stdlib::Cons(
+                                                        pkg(6, "F", s(1, 0, 0), stdlib::Cons(
+                                                            dep(99, "Ghost", caretOf(s(1, 0, 0))), stdlib::Nil)),
+                                                        stdlib::Cons(
+                                                            pkg(7, "H", s(1, 0, 0), stdlib::Nil),
+                                                            stdlib::Cons(
+                                                                pkg(8, "G", v(1, 0, 0, 2), stdlib::Nil),
+                                                                stdlib::Cons(
+                                                                    pkg(9, "I", s(2, 0, 0), stdlib::Nil),
+                                                                    stdlib::Nil
+                                                                )
+                                                            )
+                                                        )
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun rootReqA1(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(1, "A", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqA2(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(1, "A", caretOf(s(2, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqAExact(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(1, "A", exactOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqA1And2(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(1, "A", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Cons(
+            forge::resolve::reqNew(1, "A", caretOf(s(2, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+            stdlib::Nil
+        )
+    )
+
+fun rootReqA2C1(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(1, "A", caretOf(s(2, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Cons(
+            forge::resolve::reqNew(3, "C", exactOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+            stdlib::Nil
+        )
+    )
+
+fun rootReqBtilde(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(2, "B", tildeOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqF(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(6, "F", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqD(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(4, "D", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqH(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(7, "H", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqGcaret(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(8, "G", caretOf(s(1, 0, 0)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+
+fun rootReqGexact(): stdlib::List[forge::resolve::Req] =
+    stdlib::Cons(
+        forge::resolve::reqNew(8, "G", exactOf(v(1, 0, 0, 2)), stdlib::Cons("root", stdlib::Nil)),
+        stdlib::Nil
+    )
+

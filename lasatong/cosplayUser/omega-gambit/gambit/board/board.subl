@@ -1,0 +1,121 @@
+// gambit.board — 8×8 棋盘的持久表示
+//
+// board 是 8 行、每行 8 个格子。行/列访问都是结构递归，
+// 因为一次只改一个格子，listUpdateAt 的代价也很小。
+// 这样比 64 个扁平元素更适合后面按行/射线扫描。
+
+fun emptyRow(): stdlib::List[Nat] = stdlib::listRepeat(0, 8)
+
+fun emptyBoard(): stdlib::List[stdlib::List[Nat]] =
+    stdlib::listRepeat(emptyRow(), 8)
+
+fun rowAt(
+    board: stdlib::List[stdlib::List[Nat]],
+    rank: Nat
+): stdlib::List[Nat] = when(board) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (rank == 0) h else rowAt(t, rank - 1)
+}
+
+fun cellAt(row: stdlib::List[Nat], file: Nat): Nat = when(row) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> if (file == 0) h else cellAt(t, file - 1)
+}
+
+fun getSq(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat
+): Nat =
+    cellAt(
+        rowAt(board, gambit::core::rankOf(sq)),
+        gambit::core::fileOf(sq)
+    )
+
+fun setSq(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    piece: Nat
+): stdlib::List[stdlib::List[Nat]] {
+    var r = gambit::core::rankOf(sq)
+    var f = gambit::core::fileOf(sq)
+    var row = rowAt(board, r)
+    var row2 = stdlib::listUpdateAt(row, f, piece)
+    stdlib::listUpdateAt(board, r, row2)
+}
+
+fun rankRow(piece: Nat): stdlib::List[Nat] =
+    stdlib::listRepeat(piece, 8)
+
+fun backRank(
+    rook: Nat,
+    knight: Nat,
+    bishop: Nat,
+    queen: Nat,
+    king: Nat
+): stdlib::List[Nat] =
+    stdlib::Cons(
+        rook,
+        stdlib::Cons(
+            knight,
+            stdlib::Cons(
+                bishop,
+                stdlib::Cons(
+                    queen,
+                    stdlib::Cons(
+                        king,
+                        stdlib::Cons(
+                            bishop,
+                            stdlib::Cons(
+                                knight,
+                                stdlib::Cons(rook, stdlib::Nil)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun initialBoard(): stdlib::List[stdlib::List[Nat]] {
+    var empty = emptyRow()
+    var whiteBack = backRank(4, 2, 3, 5, 6)
+    var blackBack = backRank(10, 8, 9, 11, 12)
+    stdlib::Cons(
+        whiteBack,
+        stdlib::Cons(
+            rankRow(1),
+            stdlib::Cons(
+                empty,
+                stdlib::Cons(
+                    empty,
+                    stdlib::Cons(
+                        empty,
+                        stdlib::Cons(
+                            empty,
+                            stdlib::Cons(
+                                rankRow(7),
+                                stdlib::Cons(blackBack, stdlib::Nil)
+                            )
+                        )
+                    )
+                )
+            )
+        )
+    )
+}
+
+fun rowsFrom(
+    flat: stdlib::List[Nat],
+    count: Nat
+): stdlib::List[stdlib::List[Nat]] =
+    if (count == 0) stdlib::Nil
+    else stdlib::Cons(
+        stdlib::listTake(flat, 8),
+        rowsFrom(stdlib::listDrop(flat, 8), count - 1)
+    )
+
+// 从 64 个扁平格子构造棋盘；用于测试和自定义局面。
+fun boardFromFlat(
+    flat: stdlib::List[Nat]
+): stdlib::List[stdlib::List[Nat]] =
+    rowsFrom(flat, 8)

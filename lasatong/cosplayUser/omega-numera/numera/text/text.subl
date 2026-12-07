@@ -1,0 +1,136 @@
+// numera.text — 控制台排版小工具
+//
+// 这个语言没有字符串插值和格式化函数，所以对齐、分组、
+// 表格都要手写。好处是规则很直白。
+
+fun padLeft(s: Str, width: Nat, pad: Str): Str =
+    if (stdlib::strLength(s) >= width) s
+    else stdlib::strConcat(
+        stdlib::strRepeat(pad, width - stdlib::strLength(s)),
+        s
+    )
+
+fun padRight(s: Str, width: Nat, pad: Str): Str =
+    if (stdlib::strLength(s) >= width) s
+    else stdlib::strConcat(
+        s,
+        stdlib::strRepeat(pad, width - stdlib::strLength(s))
+    )
+
+fun centerText(s: Str, width: Nat, pad: Str): Str =
+    if (stdlib::strLength(s) >= width) s
+    else {
+        var total: Nat = width - stdlib::strLength(s)
+        var left: Nat = total / 2
+        var right: Nat = total - left
+        stdlib::strConcat(
+            stdlib::strRepeat(pad, left),
+            stdlib::strConcat(s, stdlib::strRepeat(pad, right))
+        )
+    }
+
+fun rule(width: Nat): Str = stdlib::strRepeat("─", width)
+
+fun heading(title: Str): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("── ", title),
+        stdlib::strConcat(" ", ruleIfPositive(56 - stdlib::strLength(title)))
+    )
+
+fun ruleIfPositive(n: Nat): Str = if (n == 0) "" else stdlib::strRepeat("─", n)
+
+fun bullet(s: Str): Str = stdlib::strConcat("  • ", s)
+
+fun labelValue(label: Str, value: Str, width: Nat): Str =
+    stdlib::strConcat(padRight(label, width, " "), value)
+
+fun statusText(ok: Bool): Str = if (ok) "PASS" else "FAIL"
+
+fun formatNatList(xs: stdlib::List[Nat], sep: Str): Str =
+    stdlib::strJoin(
+        stdlib::listMap(xs, { x: Nat => toStr(x) }),
+        sep
+    )
+
+fun formatBigList(xs: stdlib::List[stdlib::List[Nat]], sep: Str): Str =
+    stdlib::strJoin(
+        stdlib::listMap(xs, { x: stdlib::List[Nat] => numera::digits::toStrBig(x) }),
+        sep
+    )
+
+fun formatNatPair(p: stdlib::Pair[Nat, Nat]): Str =
+    stdlib::strConcat(
+        "(",
+        stdlib::strConcat(
+            toStr(p.first),
+            stdlib::strConcat(", ", stdlib::strConcat(toStr(p.second), ")"))
+        )
+    )
+
+fun formatNatPairs(
+    xs: stdlib::List[stdlib::Pair[Nat, Nat]],
+    sep: Str
+): Str =
+    stdlib::strJoin(
+        stdlib::listMap(xs, { p: stdlib::Pair[Nat, Nat] => formatNatPair(p) }),
+        sep
+    )
+
+// 大数千分位：1234567 -> 1,234,567
+fun commas(xs: stdlib::List[Nat]): Str =
+    stdlib::strJoin(numera::digits::groupDigits(xs, 3), ",")
+
+fun renderCells(cells: stdlib::List[Str], widths: stdlib::List[Nat]): Str =
+    when(cells) {
+        stdlib::Nil -> ""
+        is stdlib::Cons(h, t) -> when(widths) {
+            stdlib::Nil -> h
+            is stdlib::Cons(w, wt) -> stdlib::strConcat(
+                    padRight(h, w, " "),
+                    renderCells(t, wt)
+                )
+        }
+    }
+
+fun renderRow(
+    cells: stdlib::List[Str],
+    widths: stdlib::List[Nat]
+): Str = stdlib::strConcat("  ", renderCells(cells, widths))
+
+fun renderRows(
+    rows: stdlib::List[stdlib::List[Str]],
+    widths: stdlib::List[Nat]
+): stdlib::List[Str] =
+    stdlib::listMap(rows, { row: stdlib::List[Str] =>
+        renderRow(row, widths)
+    })
+
+fun printLines(lines: stdlib::List[Str]): IO[Null] = when(lines) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        print(h)
+        printLines(t)
+    }
+}
+
+fun indentLines(lines: stdlib::List[Str], prefix: Str): stdlib::List[Str] =
+    stdlib::listMap(lines, { line: Str =>
+        stdlib::strConcat(prefix, line)
+    })
+
+fun joinNonEmpty(xs: stdlib::List[Str], sep: Str): Str =
+    stdlib::strJoin(
+        stdlib::listFilter(xs, { s: Str => stdlib::strLength(s) > 0 }),
+        sep
+    )
+
+fun shorten(s: Str, width: Nat): Str {
+    if (stdlib::strLength(s) <= width) s
+    else stdlib::strConcat(
+        stdlib::strRepeat(".", width),
+        " [truncated]"
+    )
+}
+
+fun labelBig(label: Str, value: stdlib::List[Nat], width: Nat): Str =
+    labelValue(label, numera::digits::toStrBig(value), width)

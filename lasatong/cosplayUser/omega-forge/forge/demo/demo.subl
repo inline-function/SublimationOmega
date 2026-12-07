@@ -1,0 +1,120 @@
+// forge.demo — 工作台入口
+
+fun rule(): Str = stdlib::strRepeat("─", 64)
+
+fun section(title: Str): IO[Null] = do {
+    print("")
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("── ", title),
+            stdlib::strConcat(" ", rule())
+        )
+    )
+}
+
+fun showBool(label: Str, b: Bool): IO[Null] =
+    print(
+        stdlib::strConcat(
+            label,
+            if (b) "PASS" else "FAIL"
+        )
+    )
+
+fun runAll(): IO[Null] = do {
+    print("Omega Forge — 版本约束、依赖求解与构建图")
+    print(rule())
+    print("包元数据是代码里的 ADT；求解只在 resolve 模块里。")
+
+    var reg = forge::data::registry()
+    var a1 = forge::resolve::resolve(reg, forge::data::rootReqA1())
+
+    section("版本与约束")
+    print(
+        stdlib::strConcat(
+            "A 的可用版本：",
+            forge::registry::versionsText(reg, 1)
+        )
+    )
+    print(
+        stdlib::strConcat(
+            "A ^1.0.0 选择：",
+            forge::version::versionText(
+                forge::data::s(1, 2, 0)
+            )
+        )
+    )
+    showBool(
+        "1.2.0 满足 ^1.0.0：",
+        forge::constraint::satisfies(
+            forge::data::s(1, 2, 0),
+            forge::data::caretOf(forge::data::s(1, 0, 0))
+        )
+    )
+    showBool(
+        "2.0.0 满足 ^1.0.0：",
+        forge::constraint::satisfies(
+            forge::data::s(2, 0, 0),
+            forge::data::caretOf(forge::data::s(1, 0, 0))
+        )
+    )
+
+    section("简单解析 + lockfile")
+    forge::report::printResolutionHeader("root A ^1.0.0", a1)
+    forge::render::printSelected(a1.selected)
+    print("")
+    forge::render::printLock(a1)
+    print(forge::report::lockStatsText(a1))
+    print("")
+    forge::render::printBuildResult(reg, forge::graph::buildBatches(a1.selected))
+
+    section("精确版本锁定")
+    var exact = forge::resolve::resolve(reg, forge::data::rootReqAExact())
+    forge::render::printLock(exact)
+
+    section("冲突诊断：传递依赖")
+    var badTrans = forge::resolve::resolve(reg, forge::data::rootReqA2C1())
+    forge::render::printConflict(badTrans)
+
+    section("冲突诊断：同一包两个约束")
+    var badSame = forge::resolve::resolve(reg, forge::data::rootReqA1And2())
+    forge::render::printConflict(badSame)
+
+    section("缺失包")
+    var missing = forge::resolve::resolve(reg, forge::data::rootReqF())
+    forge::render::printConflict(missing)
+
+    section("循环依赖与构建图")
+    var cycleR = forge::resolve::resolve(reg, forge::data::rootReqD())
+    forge::render::printSelected(cycleR.selected)
+    print("")
+    forge::render::printBuildResult(reg, forge::graph::buildBatches(cycleR.selected))
+
+    section("确定性")
+    showBool(
+        "同一输入两次 lockfile 相同：",
+        forge::lock::lockDeterministic(reg, forge::data::rootReqA1())
+    )
+
+    section("manifest 与解释")
+    var m = forge::manifest::demoManifest()
+    print(forge::manifest::manifestText(m))
+    print(forge::report::manifestStatsText(m))
+    print("")
+    forge::diagnostics::printWhy(reg, forge::data::rootReqA1(), 1)
+
+    section("构建计划")
+    forge::plan::printPlan(forge::graph::buildBatches(a1.selected))
+
+    section("规则测试")
+    forge::tests::runTests()
+
+    section("lock 结果验证")
+    forge::verify::printVerification(reg, forge::data::rootReqA1())
+
+    section("最终自检")
+    forge::selfcheck::runSelfCheck()
+
+    print("")
+    print(rule())
+    print("done.")
+}

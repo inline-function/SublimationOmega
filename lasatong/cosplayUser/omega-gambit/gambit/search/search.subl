@@ -1,0 +1,168 @@
+// gambit.search — 固定深度的 negamax / alpha-beta
+//
+// 受停机检查限制，不做通用的递归搜索，而是显式写 1、2、3 层。
+// 每层只调用更低一层，因此没有互递归。
+// 分数从“行棋方视角”看：正数表示行棋方更好。
+
+struct Scored(move: gambit::core::Move, score: Int)
+
+fun scored(m: gambit::core::Move, s: Int): Scored = Scored(m, s)
+
+fun searchInf(): Int = 1000000
+
+fun maxInt(a: Int, b: Int): Int = if (a > b) a else b
+
+fun minInt(a: Int, b: Int): Int = if (a < b) a else b
+
+fun betterScored(
+    m: gambit::core::Move,
+    s: Int,
+    best: Scored
+): Scored =
+    if (s > best.score) scored(m, s) else best
+
+fun evalAfter(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Int =
+    0 - gambit::eval::evaluate(
+        gambit::rules::makeMove(pos, m)
+    )
+
+fun noMoveScore(pos: gambit::core::Position): Int =
+    if (gambit::rules::isInCheck(pos)) 0 - (searchInf() - 1000)
+    else 0
+
+fun pick1(pos: gambit::core::Position): Scored {
+    var moves = gambit::order::orderedMoves(pos)
+    if (stdlib::listIsEmpty(moves)) {
+        scored(gambit::core::quietMove(64, 64), noMoveScore(pos))
+    } else pick1Loop(
+        pos,
+        moves,
+        scored(gambit::core::quietMove(64, 64), 0 - searchInf())
+    )
+}
+
+fun pick1Loop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    best: Scored
+): Scored = when(moves) {
+    stdlib::Nil -> best
+    is stdlib::Cons(m, t) -> pick1Loop(
+        pos,
+        t,
+        betterScored(m, evalAfter(pos, m), best)
+    )
+}
+
+fun score1(pos: gambit::core::Position): Int = pick1(pos).score
+
+fun score2(pos: gambit::core::Position): Int {
+    var moves = gambit::order::orderedMoves(pos)
+    if (stdlib::listIsEmpty(moves)) noMoveScore(pos)
+    else score2Loop(pos, moves, 0 - searchInf(), searchInf())
+}
+
+fun score2Loop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    alpha0: Int,
+    beta: Int
+): Int = when(moves) {
+    stdlib::Nil -> alpha0
+    is stdlib::Cons(m, t) :> {
+        var s = 0 - score1(gambit::rules::makeMove(pos, m))
+        if (s >= beta) beta
+        else score2Loop(pos, t, maxInt(alpha0, s), beta)
+    }
+}
+
+fun pick2(pos: gambit::core::Position): Scored {
+    var moves = gambit::order::orderedMoves(pos)
+    if (stdlib::listIsEmpty(moves)) {
+        scored(gambit::core::quietMove(64, 64), noMoveScore(pos))
+    } else pick2Loop(
+        pos,
+        moves,
+        scored(gambit::core::quietMove(64, 64), 0 - searchInf())
+    )
+}
+
+fun pick2Loop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    best: Scored
+): Scored = when(moves) {
+    stdlib::Nil -> best
+    is stdlib::Cons(m, t) -> pick2Loop(
+        pos,
+        t,
+        betterScored(
+            m,
+            0 - score1(gambit::rules::makeMove(pos, m)),
+            best
+        )
+    )
+}
+
+fun score3(pos: gambit::core::Position): Int {
+    var moves = gambit::order::orderedMoves(pos)
+    if (stdlib::listIsEmpty(moves)) noMoveScore(pos)
+    else score3Loop(pos, moves, 0 - searchInf(), searchInf())
+}
+
+fun score3Loop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    alpha0: Int,
+    beta: Int
+): Int = when(moves) {
+    stdlib::Nil -> alpha0
+    is stdlib::Cons(m, t) :> {
+        var s = 0 - score2(gambit::rules::makeMove(pos, m))
+        if (s >= beta) beta
+        else score3Loop(pos, t, maxInt(alpha0, s), beta)
+    }
+}
+
+fun pick3(pos: gambit::core::Position): Scored {
+    var moves = gambit::order::orderedMoves(pos)
+    if (stdlib::listIsEmpty(moves)) {
+        scored(gambit::core::quietMove(64, 64), noMoveScore(pos))
+    } else pick3Loop(
+        pos,
+        moves,
+        scored(gambit::core::quietMove(64, 64), 0 - searchInf())
+    )
+}
+
+fun pick3Loop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    best: Scored
+): Scored = when(moves) {
+    stdlib::Nil -> best
+    is stdlib::Cons(m, t) -> pick3Loop(
+        pos,
+        t,
+        betterScored(
+            m,
+            0 - score2(gambit::rules::makeMove(pos, m)),
+            best
+        )
+    )
+}
+
+fun bestMove(
+    pos: gambit::core::Position,
+    depth: Nat
+): Scored =
+    if (depth <= 1) pick1(pos)
+    else if (depth == 2) pick2(pos)
+    else pick3(pos)
+
+fun searchDepth2(pos: gambit::core::Position): Scored = pick2(pos)
+
+fun searchDepth3(pos: gambit::core::Position): Scored = pick3(pos)

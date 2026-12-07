@@ -1,0 +1,144 @@
+// gambit.notation — 简化 SAN 记法
+//
+// 不是完整 PGN：没有局面注释、时间、变着。只生成单步 SAN，
+// 包括消歧、吃子、升变、将军/将死后缀。
+
+fun pieceLetter(t: Nat): Str = when(t) {
+    2 -> "N"
+    3 -> "B"
+    4 -> "R"
+    5 -> "Q"
+    6 -> "K"
+    _ -> ""
+}
+
+fun isCaptureMove(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Bool =
+    if (m.flags == 2) True
+    else gambit::board::getSq(pos.board, m.toSq) != 0
+
+fun samePieceType(
+    board: stdlib::List[stdlib::List[Nat]],
+    m: gambit::core::Move,
+    other: gambit::core::Move
+): Bool =
+    gambit::core::typeOf(gambit::board::getSq(board, m.fromSq)) ==
+    gambit::core::typeOf(gambit::board::getSq(board, other.fromSq))
+
+fun hasOtherTo(
+    board: stdlib::List[stdlib::List[Nat]],
+    m: gambit::core::Move,
+    moves: stdlib::List[gambit::core::Move]
+): Bool = when(moves) {
+    stdlib::Nil -> False
+    is stdlib::Cons(x, t) -> if (x.toSq == m.toSq && x.fromSq != m.fromSq && samePieceType(board, m, x)) True
+        else hasOtherTo(board, m, t)
+}
+
+fun hasOtherSameFile(
+    board: stdlib::List[stdlib::List[Nat]],
+    m: gambit::core::Move,
+    moves: stdlib::List[gambit::core::Move]
+): Bool = when(moves) {
+    stdlib::Nil -> False
+    is stdlib::Cons(x, t) -> if (x.toSq == m.toSq && x.fromSq != m.fromSq && samePieceType(board, m, x)) {
+        if (gambit::core::fileOf(x.fromSq) == gambit::core::fileOf(m.fromSq)) True
+        else hasOtherSameFile(board, m, t)
+    } else hasOtherSameFile(board, m, t)
+}
+
+fun hasOtherSameRank(
+    board: stdlib::List[stdlib::List[Nat]],
+    m: gambit::core::Move,
+    moves: stdlib::List[gambit::core::Move]
+): Bool = when(moves) {
+    stdlib::Nil -> False
+    is stdlib::Cons(x, t) -> if (x.toSq == m.toSq && x.fromSq != m.fromSq && samePieceType(board, m, x)) {
+        if (gambit::core::rankOf(x.fromSq) == gambit::core::rankOf(m.fromSq)) True
+        else hasOtherSameRank(board, m, t)
+    } else hasOtherSameRank(board, m, t)
+}
+
+// 马/车/后/王从不同格子到达同一目标时，按 SAN 规则消歧。
+fun disambiguation(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Str {
+    var moves = gambit::rules::legalMoves(pos)
+    if (gambit::core::boolNot(hasOtherTo(pos.board, m, moves))) ""
+    else if (gambit::core::boolNot(hasOtherSameFile(pos.board, m, moves))) {
+        gambit::render::fileChar(gambit::core::fileOf(m.fromSq))
+    } else if (gambit::core::boolNot(hasOtherSameRank(pos.board, m, moves))) {
+        toStr(gambit::core::rankOf(m.fromSq) + 1)
+    } else stdlib::strConcat(
+        gambit::render::fileChar(gambit::core::fileOf(m.fromSq)),
+        toStr(gambit::core::rankOf(m.fromSq) + 1)
+    )
+}
+
+fun sanBase(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Str =
+    if (m.flags == 3) "O-O"
+    else if (m.flags == 4) "O-O-O"
+    else {
+        var piece = gambit::board::getSq(pos.board, m.fromSq)
+        var t = gambit::core::typeOf(piece)
+        var capture = isCaptureMove(pos, m)
+        var letter = pieceLetter(t)
+        var dis = if (t == 1 || t == 6) "" else disambiguation(pos, m)
+        var pawnFile = if (t == 1 && capture) {
+            gambit::render::fileChar(gambit::core::fileOf(m.fromSq))
+        } else ""
+        var capMark = if (capture) "x" else ""
+        var promo = if (m.flags == 5) {
+            stdlib::strConcat("=", gambit::render::promoChar(m.promo))
+        } else ""
+        stdlib::strConcat(
+            letter,
+            stdlib::strConcat(
+                dis,
+                stdlib::strConcat(
+                    pawnFile,
+                    stdlib::strConcat(
+                        capMark,
+                        stdlib::strConcat(
+                            gambit::render::squareName(m.toSq),
+                            promo
+                        )
+                    )
+                )
+            )
+        )
+    }
+
+fun sanMove(
+    pos: gambit::core::Position,
+    m: gambit::core::Move
+): Str {
+    var base = sanBase(pos, m)
+    var child = gambit::rules::makeMove(pos, m)
+    if (gambit::rules::isCheckmate(child)) stdlib::strConcat(base, "#")
+    else if (gambit::rules::isInCheck(child)) stdlib::strConcat(base, "+")
+    else base
+}
+
+fun sanList(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): stdlib::List[Str] = when(moves) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(m, t) -> stdlib::Cons(
+        sanMove(pos, m),
+        sanList(pos, t)
+    )
+}
+
+fun sanMovesText(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move]
+): Str =
+    stdlib::strJoin(sanList(pos, moves), " ")

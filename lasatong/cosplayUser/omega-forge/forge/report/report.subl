@@ -1,0 +1,112 @@
+// forge.report — 把解析、lock、计划和验证拼成一份报告
+
+fun reportText(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): Str {
+    var r = forge::resolve::resolve(reg, roots)
+    if (r.ok == False) stdlib::strConcat(
+        stdlib::strConcat(
+            "RESOLUTION FAILED\n",
+            stdlib::strJoin(r.conflict, "\n")
+        ),
+        "\n"
+    )
+    else {
+        var b = forge::graph::buildBatches(r.selected)
+        stdlib::strConcat(
+            stdlib::strConcat(
+                "RESOLUTION OK\n",
+                forge::lock::lockText(r)
+            ),
+            stdlib::strConcat(
+                "\n",
+                stdlib::strConcat(
+                    forge::plan::planText(b),
+                    stdlib::strConcat(
+                        "\n",
+                        forge::verify::verificationText(reg, roots)
+                    )
+                )
+            )
+        )
+    }
+}
+
+fun printReport(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): IO[Null] = print(reportText(reg, roots))
+
+fun manifestReport(
+    reg: stdlib::List[forge::pkg::Package],
+    m: forge::manifest::Manifest
+): Str = stdlib::strConcat(
+    stdlib::strConcat(
+        forge::manifest::manifestText(m),
+        "\n"
+    ),
+    reportText(reg, forge::manifest::manifestRootReqs(m))
+)
+
+fun printManifestReport(
+    reg: stdlib::List[forge::pkg::Package],
+    m: forge::manifest::Manifest
+): IO[Null] = print(manifestReport(reg, m))
+
+fun reportLineCount(text: Str): Nat = stdlib::strLength(text)
+
+fun verdictText(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): Str = if (forge::verify::verifyResolution(reg, roots)) "ok" else "failed"
+
+fun lockStatsText(r: forge::resolve::SolveResult): Str =
+    if (r.ok) stdlib::strConcat(
+        stdlib::strConcat("packages=", toStr(forge::diagnostics::selectionCount(r))),
+        stdlib::strConcat(
+            " chars=",
+            toStr(stdlib::strLength(forge::lock::lockText(r)))
+        )
+    )
+    else stdlib::strConcat(
+        "failed with ",
+        stdlib::strConcat(
+            toStr(forge::diagnostics::failureLineCount(r)),
+            " diagnostic lines"
+        )
+    )
+
+fun printLockStats(r: forge::resolve::SolveResult): IO[Null] =
+    print(lockStatsText(r))
+
+fun manifestStatsText(m: forge::manifest::Manifest): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("manifest=", m.name),
+        stdlib::strConcat(
+            " entries=",
+            toStr(forge::manifest::entryCount(m))
+        )
+    )
+
+fun printManifestStats(m: forge::manifest::Manifest): IO[Null] =
+    print(manifestStatsText(m))
+
+fun resolutionHeader(label: Str, r: forge::resolve::SolveResult): Str =
+    stdlib::strConcat(
+        stdlib::strConcat(label, ": "),
+        forge::diagnostics::resultSummary(r)
+    )
+
+fun printResolutionHeader(label: Str, r: forge::resolve::SolveResult): IO[Null] =
+    print(resolutionHeader(label, r))
+
+fun buildSummary(b: forge::graph::BuildResult): Str =
+    if (b.ok) stdlib::strConcat(
+        stdlib::strConcat("build layers=", toStr(stdlib::listLength(b.batches))),
+        stdlib::strConcat(
+            " width=",
+            toStr(forge::plan::maxBatchSize(b.batches, 0))
+        )
+    )
+    else stdlib::strConcat("build failed: ", b.message)

@@ -1,0 +1,376 @@
+// forge.resolve — 依赖求解（项目里唯一的回溯模块）
+//
+// 用显式状态列表做 DFS：每个状态保存已选包和全部约束。
+// 版本按从高到低枚举；状态列表本身保证确定性。
+
+struct Req(
+    target: Nat,
+    name: Str,
+    constraint: forge::constraint::Constraint,
+    chain: stdlib::List[Str]
+)
+
+struct Selection(pkg: forge::pkg::Package)
+
+struct SolveState(
+    selected: stdlib::List[Selection],
+    reqs: stdlib::List[Req]
+)
+
+struct SolveResult(
+    ok: Bool,
+    selected: stdlib::List[Selection],
+    conflict: stdlib::List[Str]
+)
+
+fun reqNew(
+    target: Nat,
+    name: Str,
+    c: forge::constraint::Constraint,
+    chain: stdlib::List[Str]
+): Req = Req(target, name, c, chain)
+
+fun selectionNew(pkg: forge::pkg::Package): Selection = Selection(pkg)
+
+fun solveState(
+    selected: stdlib::List[Selection],
+    reqs: stdlib::List[Req]
+): SolveState = SolveState(selected, reqs)
+
+fun solveResult(
+    ok: Bool,
+    selected: stdlib::List[Selection],
+    conflict: stdlib::List[Str]
+): SolveResult = SolveResult(ok, selected, conflict)
+
+fun chainText(chain: stdlib::List[Str]): Str =
+    stdlib::strJoin(stdlib::listReverse(chain), " -> ")
+
+fun reqLine(r: Req): Str =
+    stdlib::strConcat(
+        r.name,
+        stdlib::strConcat(
+            " ",
+            stdlib::strConcat(
+                forge::constraint::constraintText(r.constraint),
+                stdlib::strConcat(
+                    "（来自 ",
+                    stdlib::strConcat(chainText(r.chain), "）")
+                )
+            )
+        )
+    )
+
+fun isSelected(
+    selected: stdlib::List[Selection],
+    id: Nat
+): Bool = when(selected) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) True else isSelected(t, id)
+}
+
+fun selectedPkg(
+    selected: stdlib::List[Selection],
+    id: Nat
+): stdlib::Option[forge::pkg::Package] = when(selected) {
+    stdlib::Nil -> stdlib::none[forge::pkg::Package]()
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) stdlib::some(h.pkg)
+        else selectedPkg(t, id)
+}
+
+fun selectedIds(
+    selected: stdlib::List[Selection]
+): stdlib::List[Nat] = when(selected) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::Cons(h.pkg.id, selectedIds(t))
+}
+
+fun reqsFor(
+    target: Nat,
+    reqs: stdlib::List[Req]
+): stdlib::List[Req] = when(reqs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (h.target == target) stdlib::Cons(h, reqsFor(target, t))
+        else reqsFor(target, t)
+}
+
+fun anyAllowsPre(
+    target: Nat,
+    reqs: stdlib::List[Req]
+): Bool = when(reqs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h.target == target && forge::constraint::constraintAllowsPre(h.constraint)) True else anyAllowsPre(target, t)
+}
+
+fun versionAllowed(
+    v: forge::version::Version,
+    target: Nat,
+    reqs: stdlib::List[Req]
+): Bool {
+    var forTarget = reqsFor(target, reqs)
+    var all = satisfiesReqList(v, forTarget)
+    if (v.pre != 0) all && anyAllowsPre(target, reqs) else all
+}
+
+fun satisfiesReqList(
+    v: forge::version::Version,
+    rs: stdlib::List[Req]
+): Bool = when(rs) {
+    stdlib::Nil -> True
+    is stdlib::Cons(h, t) -> if (forge::constraint::satisfies(v, h.constraint)) satisfiesReqList(v, t) else False
+}
+
+fun candidatesFor(
+    reg: stdlib::List[forge::pkg::Package],
+    target: Nat,
+    reqs: stdlib::List[Req]
+): stdlib::List[forge::version::Version] {
+    var all = forge::registry::versionsOf(reg, target)
+    var ok = stdlib::listFilter(
+        all,
+        { v: forge::version::Version => versionAllowed(v, target, reqs) }
+    )
+    stdlib::listSort(
+        ok,
+        { a: forge::version::Version, b: forge::version::Version =>
+            forge::version::versionGreater(a, b)
+        }
+    )
+}
+
+fun badReqsFor(
+    pkg: forge::pkg::Package,
+    reqs: stdlib::List[Req]
+): stdlib::List[Str] = when(reqs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (h.target == pkg.id && forge::version::boolNot(forge::constraint::satisfies(pkg.version, h.constraint))) stdlib::Cons(
+                stdlib::strConcat(
+                    "选中 ",
+                    stdlib::strConcat(
+                        forge::pkg::packageLabel(pkg),
+                        stdlib::strConcat(" 不满足 ", reqLine(h))
+                    )
+                ),
+                badReqsFor(pkg, t)
+            )
+        else badReqsFor(pkg, t)
+}
+
+fun validate(
+    selected: stdlib::List[Selection],
+    reqs: stdlib::List[Req]
+): stdlib::List[Str] = when(selected) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::listAppend(
+        badReqsFor(h.pkg, reqs),
+        validate(t, reqs)
+    )
+}
+
+fun minUnresolved(
+    reqs: stdlib::List[Req],
+    selected: stdlib::List[Selection]
+): stdlib::Option[Nat] = minUnresolvedLoop(reqs, selected, 999999)
+
+fun minUnresolvedLoop(
+    reqs: stdlib::List[Req],
+    selected: stdlib::List[Selection],
+    best: Nat
+): stdlib::Option[Nat] = when(reqs) {
+    stdlib::Nil -> if (best == 999999) stdlib::none[Nat]() else stdlib::some(best)
+    is stdlib::Cons(h, t) -> if (isSelected(selected, h.target)) minUnresolvedLoop(t, selected, best) else minUnresolvedLoop(
+            t,
+            selected,
+            if (h.target < best) h.target else best
+        )
+}
+
+fun reqChainFor(
+    target: Nat,
+    reqs: stdlib::List[Req]
+): stdlib::List[Str] = when(reqs) {
+    stdlib::Nil -> stdlib::Cons("root", stdlib::Nil)
+    is stdlib::Cons(h, t) -> if (h.target == target) h.chain else reqChainFor(target, t)
+}
+
+fun depReqs(
+    pkg: forge::pkg::Package,
+    parentChain: stdlib::List[Str]
+): stdlib::List[Req] =
+    depReqLoop(
+        pkg.deps,
+        stdlib::Cons(forge::pkg::packageLabel(pkg), parentChain)
+    )
+
+fun depReqLoop(
+    deps: stdlib::List[forge::pkg::Dep],
+    parentChain: stdlib::List[Str]
+): stdlib::List[Req] = when(deps) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::Cons(
+        Req(h.target, h.name, h.constraint, parentChain),
+        depReqLoop(t, parentChain)
+    )
+}
+
+fun expandState(
+    reg: stdlib::List[forge::pkg::Package],
+    st: SolveState,
+    target: Nat,
+    versions: stdlib::List[forge::version::Version]
+): stdlib::List[SolveState] = when(versions) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(v, rest) :> {
+        var maybe = forge::registry::packageFor(reg, target, v)
+        var expanded = when(maybe) {
+            stdlib::NoValue -> stdlib::Nil
+            is stdlib::SomeValue(pkg) -> stdlib::Cons(
+                SolveState(
+                    stdlib::Cons(Selection(pkg), st.selected),
+                    stdlib::listAppend(
+                        depReqs(
+                            pkg,
+                            reqChainFor(target, st.reqs)
+                        ),
+                        st.reqs
+                    )
+                ),
+                stdlib::Nil
+            )
+        }
+        stdlib::listAppend(expanded, expandState(reg, st, target, rest))
+    }
+}
+
+fun diagnose(
+    reg: stdlib::List[forge::pkg::Package],
+    target: Nat,
+    name: Str,
+    reqs: stdlib::List[Req]
+): stdlib::List[Str] {
+    var versions = forge::registry::versionsOf(reg, target)
+    var head = stdlib::Cons(
+        stdlib::strConcat(
+            "无法解析 ",
+            stdlib::strConcat(name, stdlib::strConcat(" (#", stdlib::strConcat(toStr(target), ")")))
+        ),
+        stdlib::Nil
+    )
+    if (stdlib::listIsEmpty(versions)) {
+        stdlib::listAppend(
+            head,
+            stdlib::Cons(
+                "  缺失包：registry 中没有这个 id",
+                stdlib::Nil
+            )
+        )
+    } else {
+        stdlib::listAppend(
+            head,
+            stdlib::listAppend(
+                stdlib::Cons(
+                    stdlib::strConcat(
+                        "  可用版本：",
+                        forge::version::versionListText(versions)
+                    ),
+                    stdlib::Nil
+                ),
+                reqLinesFor(target, reqs, stdlib::Nil)
+            )
+        )
+    }
+}
+
+fun reqLinesFor(
+    target: Nat,
+    reqs: stdlib::List[Req],
+    acc: stdlib::List[Str]
+): stdlib::List[Str] = when(reqs) {
+    stdlib::Nil -> stdlib::listReverse(acc)
+    is stdlib::Cons(h, t) -> if (h.target == target) reqLinesFor(
+            target,
+            t,
+            stdlib::Cons(
+                stdlib::strConcat("  - 要求 ", reqLine(h)),
+                acc
+            )
+        )
+        else reqLinesFor(target, t, acc)
+}
+
+fun search(
+    reg: stdlib::List[forge::pkg::Package],
+    states: stdlib::List[SolveState],
+    fuel: Nat,
+    lastConflict: stdlib::List[Str]
+): SolveResult =
+    if (fuel == 0)
+        SolveResult(
+            False,
+            stdlib::Nil,
+            if (stdlib::listIsEmpty(lastConflict))
+                stdlib::Cons("求解预算耗尽", stdlib::Nil)
+            else lastConflict
+        )
+    else when(states) {
+        stdlib::Nil -> SolveResult(False, stdlib::Nil, lastConflict)
+        is stdlib::Cons(st, rest) :> {
+            var bad = validate(st.selected, st.reqs)
+            if (stdlib::listIsEmpty(bad) == False) {
+                search(reg, rest, fuel - 1, bad)
+            } else {
+                var targetOpt = minUnresolved(st.reqs, st.selected)
+                when(targetOpt) {
+                    stdlib::NoValue -> SolveResult(
+                        True,
+                        st.selected,
+                        stdlib::Nil
+                    )
+                    is stdlib::SomeValue(target) :> {
+                        var name = reqNameFor(target, st.reqs)
+                        var versions = candidatesFor(reg, target, st.reqs)
+                        if (stdlib::listIsEmpty(versions)) {
+                            search(
+                                reg,
+                                rest,
+                                fuel - 1,
+                                diagnose(reg, target, name, st.reqs)
+                            )
+                        } else {
+                            var expanded = expandState(reg, st, target, versions)
+                            search(
+                                reg,
+                                stdlib::listAppend(expanded, rest),
+                                fuel - 1,
+                                lastConflict
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+fun reqNameFor(
+    target: Nat,
+    reqs: stdlib::List[Req]
+): Str = when(reqs) {
+    stdlib::Nil -> stdlib::strConcat("#", toStr(target))
+    is stdlib::Cons(h, t) -> if (h.target == target) h.name else reqNameFor(target, t)
+}
+
+fun resolve(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[Req]
+): SolveResult =
+    search(
+        reg,
+        stdlib::Cons(
+            SolveState(stdlib::Nil, roots),
+            stdlib::Nil
+        ),
+        4000,
+        stdlib::Nil
+    )
+
+

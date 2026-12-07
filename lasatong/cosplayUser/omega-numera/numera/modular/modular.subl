@@ -1,0 +1,218 @@
+// numera.modular — 模运算、扩展欧几里得、模逆元
+//
+// 所有模数都假定非零。这里不做运行期错误包装，调用方负责保证。
+
+struct EGCD(g: stdlib::List[Nat], x: numera::signed::SBig, y: numera::signed::SBig)
+
+fun egcdG(e: EGCD): stdlib::List[Nat] = e.g
+
+fun egcdX(e: EGCD): numera::signed::SBig = e.x
+
+fun egcdY(e: EGCD): numera::signed::SBig = e.y
+
+fun modBig(
+    a: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] = numera::bignum::remainderBig(a, m)
+
+fun modAdd(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] = modBig(numera::bignum::addBig(a, b), m)
+
+fun modSub(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    if (numera::bignum::bigGe(a, b)) modBig(numera::bignum::subBig(a, b), m)
+    else modBig(numera::bignum::subBig(m, modBig(numera::bignum::subBig(b, a), m)), m)
+
+fun modMul(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] = modBig(numera::bignum::mulBig(a, b), m)
+
+fun modSquare(
+    a: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] = modMul(a, a, m)
+
+// 指数是普通 Nat 时，用平方求幂。
+fun modPow(
+    base: stdlib::List[Nat],
+    exp: Nat,
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    modPowNat(modBig(base, m), exp, exp, m)
+
+fun modPowNat(
+    b: stdlib::List[Nat],
+    e: Nat,
+    fuel: Nat,
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    if (e == 0) numera::digits::oneBig()
+    else if (fuel == 0) numera::digits::oneBig()
+    else modPowNatStep(b, e, fuel, m, modPowNat(b, e / 2, fuel - 1, m))
+
+fun modPowNatStep(
+    b: stdlib::List[Nat],
+    e: Nat,
+    fuel: Nat,
+    m: stdlib::List[Nat],
+    half: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    if (numera::digits::natMod2(e) == 0) modSquare(half, m)
+    else modMul(modSquare(half, m), b, m)
+
+// 指数本身也是大数时，先取出二进制位，再逐位平方乘。
+fun binaryBits(
+    e: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (fuel == 0) stdlib::Nil
+    else if (numera::digits::isZeroBig(e)) stdlib::Nil
+    else stdlib::Cons(
+        numera::bignum::divSmallRemainder(e, 2),
+        binaryBits(numera::bignum::divBy2(e), fuel - 1)
+    )
+
+fun modPowBigExp(
+    base: stdlib::List[Nat],
+    exp: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    modPowBits(
+        numera::digits::oneBig(),
+        modBig(base, m),
+        binaryBits(exp, numera::digits::digitCount(exp) * 4 + 2),
+        m
+    )
+
+fun modPowBits(
+    acc: stdlib::List[Nat],
+    base: stdlib::List[Nat],
+    bits: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] = when(bits) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(bit, t) -> modPowBits(
+            if (bit == 1) modMul(acc, base, m) else acc,
+            modSquare(base, m),
+            t,
+            m
+        )
+}
+
+// 扩展欧几里得：g = a*x + b*y。
+// 用 fuel 越过停机检查，因为欧几里得算法的参数不是结构子项。
+fun extGcd(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): EGCD =
+    extGcdFuel(
+        numera::digits::normalize(a),
+        numera::digits::normalize(b),
+        numera::digits::digitCount(a) + numera::digits::digitCount(b) + 20
+    )
+
+fun extGcdFuel(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    fuel: Nat
+): EGCD {
+    if (fuel == 0) {
+        EGCD(
+            a,
+            numera::signed::sPos(numera::digits::oneBig()),
+            numera::signed::sZero()
+        )
+    } else if (numera::digits::isZeroBig(b)) {
+        EGCD(
+            a,
+            numera::signed::sPos(numera::digits::oneBig()),
+            numera::signed::sZero()
+        )
+    } else {
+        var sub = extGcdFuel(b, numera::bignum::remainderBig(a, b), fuel - 1)
+        var q = numera::bignum::quotientBig(a, b)
+        var nextY = numera::signed::sSub(
+            sub.x,
+            numera::signed::sMul(
+                numera::signed::sPos(q),
+                sub.y
+            )
+        )
+        EGCD(sub.g, sub.y, nextY)
+    }
+}
+
+// 模逆元：a*x ≡ 1 (mod m)。假设 gcd(a,m)=1 且 m>0。
+fun modInverse(
+    a: stdlib::List[Nat],
+    m: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    var e = extGcd(a, m)
+    var x = e.x
+    if (numera::signed::sIsNeg(x)) {
+        var r = modBig(numera::signed::sAbs(x), m)
+        if (numera::digits::isZeroBig(r)) numera::digits::zeroBig()
+        else numera::bignum::subBig(m, r)
+    } else {
+        modBig(numera::signed::sAbs(x), m)
+    }
+}
+
+fun gcdBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    gcdFuel(
+        numera::digits::normalize(a),
+        numera::digits::normalize(b),
+        numera::digits::digitCount(a) + numera::digits::digitCount(b) + 20
+    )
+
+fun gcdFuel(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    fuel: Nat
+): stdlib::List[Nat] =
+    if (fuel == 0) a
+    else if (numera::digits::isZeroBig(b)) a
+    else gcdFuel(b, numera::bignum::remainderBig(a, b), fuel - 1)
+
+fun lcmBig(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    if (numera::digits::isZeroBig(a)) numera::digits::zeroBig()
+    else if (numera::digits::isZeroBig(b)) numera::digits::zeroBig()
+    else numera::bignum::mulBig(numera::bignum::quotientBig(a, gcdBig(a, b)), b)
+
+fun areCoprime(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat]
+): Bool = numera::bignum::bigEq(gcdBig(a, b), numera::digits::oneBig())
+
+// 验证贝祖等式：g = a*x + b*y。
+fun bezoutHold(
+    a: stdlib::List[Nat],
+    b: stdlib::List[Nat],
+    e: EGCD
+): Bool {
+    var lhs = numera::signed::sAdd(
+        numera::signed::sMul(
+            numera::signed::sPos(a),
+            e.x
+        ),
+        numera::signed::sMul(
+            numera::signed::sPos(b),
+            e.y
+        )
+    )
+    numera::signed::sEq(lhs, numera::signed::sPos(e.g))
+}

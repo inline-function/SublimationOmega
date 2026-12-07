@@ -1,0 +1,237 @@
+// gambit.attacks — 某个格子是否被某一方攻击
+//
+// 从目标格向外看，比“扫描所有敌子”快得多：
+// 兵/马/王查固定邻格，车/象/后沿八条射线走到第一枚棋子。
+
+fun pieceIs(
+    p: Nat,
+    side: Nat,
+    t1: Nat,
+    t2: Nat
+): Bool =
+    p > 0 && gambit::core::colorOf(p) == side &&
+    (gambit::core::typeOf(p) == t1 || gambit::core::typeOf(p) == t2)
+
+fun isAttacked(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool =
+    isAttackedByPawn(board, sq, bySide) ||
+    isAttackedByKnight(board, sq, bySide) ||
+    isAttackedByKing(board, sq, bySide) ||
+    isAttackedByRook(board, sq, bySide) ||
+    isAttackedByBishop(board, sq, bySide)
+
+fun isAttackedByPawn(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (bySide == 0) {
+        if (r > 0 && f > 0 && gambit::board::getSq(board, sq - 9) == 1) True
+        else if (r > 0 && f < 7 && gambit::board::getSq(board, sq - 7) == 1) True
+        else False
+    } else {
+        if (r < 7 && f > 0 && gambit::board::getSq(board, sq + 7) == 7) True
+        else if (r < 7 && f < 7 && gambit::board::getSq(board, sq + 9) == 7) True
+        else False
+    }
+}
+
+fun isAttackedByKnight(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (f < 7 && r < 6 && pieceIs(gambit::board::getSq(board, sq + 17), bySide, 2, 2)) True
+    else if (f < 6 && r < 7 && pieceIs(gambit::board::getSq(board, sq + 10), bySide, 2, 2)) True
+    else if (f < 6 && r > 0 && pieceIs(gambit::board::getSq(board, sq - 6), bySide, 2, 2)) True
+    else if (f < 7 && r > 1 && pieceIs(gambit::board::getSq(board, sq - 15), bySide, 2, 2)) True
+    else if (f > 0 && r > 1 && pieceIs(gambit::board::getSq(board, sq - 17), bySide, 2, 2)) True
+    else if (f > 1 && r > 0 && pieceIs(gambit::board::getSq(board, sq - 10), bySide, 2, 2)) True
+    else if (f > 1 && r < 7 && pieceIs(gambit::board::getSq(board, sq + 6), bySide, 2, 2)) True
+    else if (f > 0 && r < 6 && pieceIs(gambit::board::getSq(board, sq + 15), bySide, 2, 2)) True
+    else False
+}
+
+fun isAttackedByKing(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (f > 0 && r > 0 && pieceIs(gambit::board::getSq(board, sq - 9), bySide, 6, 6)) True
+    else if (r > 0 && pieceIs(gambit::board::getSq(board, sq - 8), bySide, 6, 6)) True
+    else if (f < 7 && r > 0 && pieceIs(gambit::board::getSq(board, sq - 7), bySide, 6, 6)) True
+    else if (f > 0 && pieceIs(gambit::board::getSq(board, sq - 1), bySide, 6, 6)) True
+    else if (f < 7 && pieceIs(gambit::board::getSq(board, sq + 1), bySide, 6, 6)) True
+    else if (f > 0 && r < 7 && pieceIs(gambit::board::getSq(board, sq + 7), bySide, 6, 6)) True
+    else if (r < 7 && pieceIs(gambit::board::getSq(board, sq + 8), bySide, 6, 6)) True
+    else if (f < 7 && r < 7 && pieceIs(gambit::board::getSq(board, sq + 9), bySide, 6, 6)) True
+    else False
+}
+
+fun isAttackedByRook(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (rayN(board, f, r, bySide, 7)) True
+    else if (rayS(board, f, r, bySide, 7)) True
+    else if (rayE(board, f, r, bySide, 7)) True
+    else if (rayW(board, f, r, bySide, 7)) True
+    else False
+}
+
+fun isAttackedByBishop(
+    board: stdlib::List[stdlib::List[Nat]],
+    sq: Nat,
+    bySide: Nat
+): Bool {
+    var f = gambit::core::fileOf(sq)
+    var r = gambit::core::rankOf(sq)
+    if (rayNE(board, f, r, bySide, 7)) True
+    else if (rayNW(board, f, r, bySide, 7)) True
+    else if (raySE(board, f, r, bySide, 7)) True
+    else if (raySW(board, f, r, bySide, 7)) True
+    else False
+}
+
+// ── 八条射线 ────────────────────────────────────────────────
+// fuel 只用于让停机检查通过；射线最长 7 步。
+
+fun rayN(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (r >= 7) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f, r + 1))
+        if (p == 0) rayN(board, f, r + 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 4, 5)
+    }
+}
+
+fun rayS(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (r == 0) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f, r - 1))
+        if (p == 0) rayS(board, f, r - 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 4, 5)
+    }
+}
+
+fun rayE(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f >= 7) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f + 1, r))
+        if (p == 0) rayE(board, f + 1, r, bySide, fuel - 1)
+        else pieceIs(p, bySide, 4, 5)
+    }
+}
+
+fun rayW(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f == 0) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f - 1, r))
+        if (p == 0) rayW(board, f - 1, r, bySide, fuel - 1)
+        else pieceIs(p, bySide, 4, 5)
+    }
+}
+
+fun rayNE(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f >= 7 || r >= 7) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f + 1, r + 1))
+        if (p == 0) rayNE(board, f + 1, r + 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 3, 5)
+    }
+}
+
+fun rayNW(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f == 0 || r >= 7) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f - 1, r + 1))
+        if (p == 0) rayNW(board, f - 1, r + 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 3, 5)
+    }
+}
+
+fun raySE(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f >= 7 || r == 0) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f + 1, r - 1))
+        if (p == 0) raySE(board, f + 1, r - 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 3, 5)
+    }
+}
+
+fun raySW(
+    board: stdlib::List[stdlib::List[Nat]],
+    f: Nat,
+    r: Nat,
+    bySide: Nat,
+    fuel: Nat
+): Bool {
+    if (fuel == 0) False
+    else if (f == 0 || r == 0) False
+    else {
+        var p = gambit::board::getSq(board, gambit::core::squareOf(f - 1, r - 1))
+        if (p == 0) raySW(board, f - 1, r - 1, bySide, fuel - 1)
+        else pieceIs(p, bySide, 3, 5)
+    }
+}

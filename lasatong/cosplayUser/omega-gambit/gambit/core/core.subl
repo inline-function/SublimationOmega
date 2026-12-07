@@ -1,0 +1,131 @@
+// gambit.core — 棋子、格子、走法、局面
+//
+// 棋子编码：
+//   0 空
+//   1..6  白兵/马/象/车/后/王
+//   7..12 黑兵/马/象/车/后/王（白 + 6）
+//
+// 格子：0..63，rank 0 是白方底线，file 0 是 a 线。
+// square = rank * 8 + file。
+//
+// 易位权 bitmask：1 白短，2 白长，4 黑短，8 黑长。
+// en passant 目标格用 64 表示“没有”。
+
+struct Move(fromSq: Nat, toSq: Nat, promo: Nat, flags: Nat)
+
+struct Position(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    rights: Nat,
+    epSq: Nat,
+    wk: Nat,
+    bk: Nat
+)
+
+fun moveNew(
+    fromSq: Nat,
+    toSq: Nat,
+    promo: Nat,
+    flags: Nat
+): Move = Move(fromSq, toSq, promo, flags)
+
+fun quietMove(fromSq: Nat, toSq: Nat): Move =
+    Move(fromSq, toSq, 0, 0)
+
+fun doublePushMove(fromSq: Nat, toSq: Nat): Move =
+    Move(fromSq, toSq, 0, 1)
+
+fun epMove(fromSq: Nat, toSq: Nat): Move =
+    Move(fromSq, toSq, 0, 2)
+
+fun castleKingMove(fromSq: Nat, toSq: Nat): Move =
+    Move(fromSq, toSq, 0, 3)
+
+fun castleQueenMove(fromSq: Nat, toSq: Nat): Move =
+    Move(fromSq, toSq, 0, 4)
+
+fun promoMove(fromSq: Nat, toSq: Nat, promo: Nat): Move =
+    Move(fromSq, toSq, promo, 5)
+
+fun positionNew(
+    board: stdlib::List[stdlib::List[Nat]],
+    side: Nat,
+    rights: Nat,
+    epSq: Nat,
+    wk: Nat,
+    bk: Nat
+): Position = Position(board, side, rights, epSq, wk, bk)
+
+fun emptyPiece(): Nat = 0
+
+fun whitePawn(): Nat = 1
+fun whiteKnight(): Nat = 2
+fun whiteBishop(): Nat = 3
+fun whiteRook(): Nat = 4
+fun whiteQueen(): Nat = 5
+fun whiteKing(): Nat = 6
+
+fun blackPawn(): Nat = 7
+fun blackKnight(): Nat = 8
+fun blackBishop(): Nat = 9
+fun blackRook(): Nat = 10
+fun blackQueen(): Nat = 11
+fun blackKing(): Nat = 12
+
+// 0 白，1 黑，2 空
+fun colorOf(p: Nat): Nat =
+    if (p == 0) 2 else if (p < 7) 0 else 1
+
+// 0 空，1..6 棋子类型
+fun typeOf(p: Nat): Nat =
+    if (p == 0) 0 else if (p < 7) p else p - 6
+
+fun isWhitePiece(p: Nat): Bool = p > 0 && p < 7
+
+fun isBlackPiece(p: Nat): Bool = p >= 7
+
+fun isOwnPiece(p: Nat, side: Nat): Bool =
+    p > 0 && colorOf(p) == side
+
+fun isEnemyPiece(p: Nat, side: Nat): Bool =
+    p > 0 && colorOf(p) != side
+
+fun otherSide(side: Nat): Nat = 1 - side
+
+fun sideText(side: Nat): Str = if (side == 0) "white" else "black"
+
+fun natDiv8(n: Nat): Nat = n / 8
+
+fun natMod8(n: Nat): Nat = n - natDiv8(n) * 8
+
+fun natDiv(n: Nat, m: Nat): Nat = n / m
+
+fun natMod(n: Nat, m: Nat): Nat = n - natDiv(n, m) * m
+
+fun hasRight(rights: Nat, value: Nat): Bool =
+    natMod(natDiv(rights, value), 2) == 1
+
+fun boolNot(b: Bool): Bool = if (b) False else True
+
+fun fileOf(sq: Nat): Nat = sq - natDiv8(sq) * 8
+
+fun rankOf(sq: Nat): Nat = natDiv8(sq)
+
+fun squareOf(file: Nat, rank: Nat): Nat = rank * 8 + file
+
+fun onBoard(file: Nat, rank: Nat): Bool =
+    file < 8 && rank < 8
+
+fun noSquare(): Nat = 64
+
+fun promoTypeOf(m: Move): Nat = m.promo
+
+fun moveFlags(m: Move): Nat = m.flags
+
+fun isPromotion(m: Move): Bool = m.flags == 5
+
+fun isCastle(m: Move): Bool = m.flags == 3 || m.flags == 4
+
+fun isDoublePush(m: Move): Bool = m.flags == 1
+
+fun isEpCapture(m: Move): Bool = m.flags == 2

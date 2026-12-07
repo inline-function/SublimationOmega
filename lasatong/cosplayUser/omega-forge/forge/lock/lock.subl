@@ -1,0 +1,108 @@
+// forge.lock — 确定性 lockfile 文本
+//
+// 同样的 registry + 根约束必须得到逐字节相同的结果：
+// 包按 id 升序，依赖按 target id 升序，行内容完全固定。
+
+fun idLess(
+    a: forge::resolve::Selection,
+    b: forge::resolve::Selection
+): Bool = a.pkg.id < b.pkg.id
+
+fun sortedSelections(
+    selected: stdlib::List[forge::resolve::Selection]
+): stdlib::List[forge::resolve::Selection] =
+    stdlib::listSort(
+        selected,
+        { a: forge::resolve::Selection, b: forge::resolve::Selection =>
+            a.pkg.id < b.pkg.id
+        }
+    )
+
+fun depIdLess(a: forge::pkg::Dep, b: forge::pkg::Dep): Bool =
+    a.target < b.target
+
+fun sortedDeps(
+    deps: stdlib::List[forge::pkg::Dep]
+): stdlib::List[forge::pkg::Dep] =
+    stdlib::listSort(
+        deps,
+        { a: forge::pkg::Dep, b: forge::pkg::Dep => a.target < b.target }
+    )
+
+fun depQuote(d: forge::pkg::Dep): Str =
+    stdlib::strConcat(
+        "\"",
+        stdlib::strConcat(
+            forge::pkg::depText(d),
+            "\""
+        )
+    )
+
+fun depsArray(deps: stdlib::List[forge::pkg::Dep]): Str =
+    stdlib::strConcat(
+        "[",
+        stdlib::strConcat(
+            stdlib::strJoin(
+                stdlib::listMap(sortedDeps(deps), { d: forge::pkg::Dep => depQuote(d) }),
+                ", "
+            ),
+            "]"
+        )
+    )
+
+fun packageBlock(p: forge::pkg::Package): Str =
+    stdlib::strConcat(
+        "[[package]]\nname = \"",
+        stdlib::strConcat(
+            p.name,
+            stdlib::strConcat(
+                "\"\nversion = \"",
+                stdlib::strConcat(
+                    forge::version::versionText(p.version),
+                    stdlib::strConcat(
+                        "\"\ndependencies = ",
+                        stdlib::strConcat(
+                            depsArray(p.deps),
+                            "\n"
+                        )
+                    )
+                )
+            )
+        )
+    )
+
+fun lockBody(
+    selected: stdlib::List[forge::resolve::Selection]
+): Str = when(selected) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        stdlib::strConcat(packageBlock(h.pkg), "\n"),
+        lockBody(t)
+    )
+}
+
+fun lockText(r: forge::resolve::SolveResult): Str {
+    if (r.ok) {
+        stdlib::strConcat(
+            "# Omega Forge lockfile\nlock-version = 1\n\n",
+            lockBody(sortedSelections(r.selected))
+        )
+    } else {
+        stdlib::strConcat(
+            "# resolution failed\n",
+            stdlib::strJoin(r.conflict, "\n")
+        )
+    }
+}
+
+fun lockDeterministic(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req]
+): Bool {
+    var a = forge::resolve::resolve(reg, roots)
+    var b = forge::resolve::resolve(reg, roots)
+    lockText(a) == lockText(b)
+}
+
+fun lockLineCount(text: Str): Nat =
+    stdlib::strLength(text)

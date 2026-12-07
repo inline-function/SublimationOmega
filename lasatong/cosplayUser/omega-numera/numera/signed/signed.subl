@@ -1,0 +1,73 @@
+// numera.signed — 带符号的大整数
+//
+// Big 只表示非负数；扩展欧几里得会产出负系数，所以单独一层。
+// 规范形：零永远是非负的；其余保持符号与绝对值。
+
+struct SBig(neg: Bool, mag: stdlib::List[Nat])
+
+fun sZero(): SBig = SBig(False, numera::digits::zeroBig())
+
+fun sPos(mag: stdlib::List[Nat]): SBig =
+    SBig(False, numera::digits::normalize(mag))
+
+fun sNeg(mag: stdlib::List[Nat]): SBig =
+    if (numera::digits::isZeroBig(mag)) sZero()
+    else SBig(True, numera::digits::normalize(mag))
+
+fun sFromBig(mag: stdlib::List[Nat]): SBig = sPos(mag)
+
+fun sIsZero(x: SBig): Bool = numera::digits::isZeroBig(x.mag)
+
+fun sIsNeg(x: SBig): Bool = x.neg
+
+fun sAbs(x: SBig): stdlib::List[Nat] = x.mag
+
+fun sNegate(x: SBig): SBig =
+    if (sIsZero(x)) sZero()
+    else SBig(if (x.neg) False else True, x.mag)
+
+fun sAdd(a: SBig, b: SBig): SBig =
+    if (a.neg == b.neg) SBig(a.neg, numera::bignum::addBig(a.mag, b.mag))
+    else sAddMixed(a, b)
+
+fun sAddMixed(a: SBig, b: SBig): SBig =
+    if (numera::bignum::bigEq(a.mag, b.mag)) sZero()
+    else if (numera::bignum::bigGe(a.mag, b.mag))
+        SBig(a.neg, numera::bignum::subBig(a.mag, b.mag))
+    else
+        SBig(b.neg, numera::bignum::subBig(b.mag, a.mag))
+
+fun sSub(a: SBig, b: SBig): SBig = sAdd(a, sNegate(b))
+
+fun sMul(a: SBig, b: SBig): SBig =
+    if (sIsZero(a)) sZero()
+    else if (sIsZero(b)) sZero()
+    else SBig(a.neg != b.neg, numera::bignum::mulBig(a.mag, b.mag))
+
+fun sScale(x: SBig, n: Nat): SBig = sMul(x, sPos(numera::digits::fromNat(n)))
+
+// 比较：返回 -1 / 0 / 1 的 Nat 编码太别扭，直接用三个谓词。
+fun sEq(a: SBig, b: SBig): Bool =
+    a.neg == b.neg && numera::bignum::bigEq(a.mag, b.mag)
+
+fun sLt(a: SBig, b: SBig): Bool =
+    if (a.neg && numera::digits::boolNot(b.neg)) True
+    else if (numera::digits::boolNot(a.neg) && b.neg) False
+    else if (numera::digits::boolNot(a.neg)) numera::bignum::bigLt(a.mag, b.mag)
+    else numera::bignum::bigGt(a.mag, b.mag)
+
+fun sLe(a: SBig, b: SBig): Bool = sLt(a, b) || sEq(a, b)
+
+fun sGt(a: SBig, b: SBig): Bool = sLt(b, a)
+
+fun sGe(a: SBig, b: SBig): Bool = sLe(b, a)
+
+fun sToStr(x: SBig): Str =
+    if (x.neg && numera::digits::boolNot(numera::digits::isZeroBig(x.mag)))
+        stdlib::strConcat("-", numera::digits::toStrBig(x.mag))
+    else numera::digits::toStrBig(x.mag)
+
+fun sSignText(x: SBig): Str =
+    if (sIsZero(x)) "zero"
+    else if (x.neg) "negative"
+    else "positive"

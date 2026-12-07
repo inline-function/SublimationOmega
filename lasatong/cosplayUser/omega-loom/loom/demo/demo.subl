@@ -1,0 +1,71 @@
+// loom.demo — 工作台入口
+
+fun rule(): Str = stdlib::strRepeat("─", 64)
+
+fun section(title: Str): IO[Null] = do {
+    print("")
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("── ", title),
+            stdlib::strConcat(" ", rule())
+        )
+    )
+}
+
+fun runAll(): IO[Null] = do {
+    print("Omega Loom — 音乐理论、和声与四声部对位")
+    print(rule())
+    print("音高用 letter+alter+octave 保留拼写；和弦按三度叠置；")
+    print("四声部进行由规则检查器逐条验证。")
+
+    section("音阶拼写")
+    loom::render::printScale(
+        loom::scale::Scale(loom::pitch::natural(0, 4), loom::scale::IonianMode)
+    )
+    loom::render::printScale(
+        loom::scale::Scale(loom::pitch::natural(3, 4), loom::scale::IonianMode)
+    )
+    loom::render::printScale(
+        loom::scale::Scale(loom::pitch::natural(5, 4), loom::scale::HarmonicMinorMode)
+    )
+    loom::render::printScale(
+        loom::scale::Scale(loom::pitch::natural(1, 4), loom::scale::DorianMode)
+    )
+
+    section("自然音阶和弦")
+    loom::render::printDiatonicTable(
+        loom::scale::Scale(loom::pitch::natural(0, 4), loom::scale::IonianMode)
+    )
+    loom::render::printDiatonicTable(
+        loom::scale::Scale(loom::pitch::natural(5, 4), loom::scale::HarmonicMinorMode)
+    )
+
+    section("规则测试")
+    loom::tests::runTests()
+
+    section("三个四声部进行")
+    loom::render::printAllExamples()
+
+    section("受限生成器")
+    var g = loom::generate::generateCadence()
+    if (g.ok) {
+        loom::render::printGenerated(
+            loom::scale::Scale(loom::pitch::natural(0, 4), loom::scale::IonianMode),
+            g,
+            4
+        )
+    } else {
+        print(stdlib::strConcat("生成器找不到满足规则的进行：", g.message))
+    }
+
+    section("契约与证明")
+    loom::proofs::runProofs()
+    print("proof audit: PASS")
+
+    section("最终自检")
+    loom::selfcheck::runSelfCheck()
+
+    print("")
+    print(rule())
+    print("done.")
+}

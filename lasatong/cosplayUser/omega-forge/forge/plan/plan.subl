@@ -1,0 +1,110 @@
+// forge.plan — 构建计划视图
+
+struct PlanItem(
+    pkg: forge::pkg::Package,
+    batch: Nat,
+    depCount: Nat
+)
+
+struct BuildPlan(
+    ok: Bool,
+    items: stdlib::List[PlanItem],
+    layers: Nat,
+    width: Nat,
+    cycle: stdlib::List[Nat],
+    message: Str
+)
+
+fun planItem(
+    p: forge::pkg::Package,
+    batch: Nat
+): PlanItem =
+    PlanItem(
+        p,
+        batch,
+        stdlib::listLength(forge::graph::depsOfPackage(p))
+    )
+
+fun itemsInBatch(
+    ps: stdlib::List[forge::pkg::Package],
+    batch: Nat
+): stdlib::List[PlanItem] = when(ps) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::Cons(
+        planItem(h, batch),
+        itemsInBatch(t, batch)
+    )
+}
+
+fun planItems(
+    batches: stdlib::List[stdlib::List[forge::pkg::Package]],
+    index: Nat
+): stdlib::List[PlanItem] = when(batches) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::listAppend(
+        itemsInBatch(h, index),
+        planItems(t, index + 1)
+    )
+}
+
+fun maxBatchSize(
+    batches: stdlib::List[stdlib::List[forge::pkg::Package]],
+    current: Nat
+): Nat = when(batches) {
+    stdlib::Nil -> current
+    is stdlib::Cons(h, t) :> {
+        var n = stdlib::listLength(h)
+        maxBatchSize(t, if (n > current) n else current)
+    }
+}
+
+fun planFromBuild(b: forge::graph::BuildResult): BuildPlan =
+    BuildPlan(
+        b.ok,
+        planItems(b.batches, 1),
+        stdlib::listLength(b.batches),
+        maxBatchSize(b.batches, 0),
+        b.cycle,
+        b.message
+    )
+
+fun planItemText(i: PlanItem): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("  batch ", toStr(i.batch)),
+        stdlib::strConcat(
+            "  ",
+            stdlib::strConcat(
+                forge::pkg::packageLabel(i.pkg),
+                stdlib::strConcat(
+                    "  deps=",
+                    toStr(i.depCount)
+                )
+            )
+        )
+    )
+
+fun planItemsText(items: stdlib::List[PlanItem]): Str = when(items) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(
+        stdlib::strConcat(planItemText(h), "\n"),
+        planItemsText(t)
+    )
+}
+
+fun planText(b: forge::graph::BuildResult): Str {
+    var p = planFromBuild(b)
+    if (p.ok) stdlib::strConcat(
+        stdlib::strConcat(
+            stdlib::strConcat("layers=", toStr(p.layers)),
+            stdlib::strConcat(" width=", toStr(p.width))
+        ),
+        stdlib::strConcat("\n", planItemsText(p.items))
+    )
+    else stdlib::strConcat(
+        stdlib::strConcat("plan failed: ", p.message),
+        stdlib::strConcat("\ncycle nodes=", toStr(stdlib::listLength(p.cycle)))
+    )
+}
+
+fun printPlan(b: forge::graph::BuildResult): IO[Null] =
+    print(planText(b))

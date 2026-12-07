@@ -1,0 +1,77 @@
+// gambit.divide — perft divide 工具
+//
+// 对每个根走法单独统计，总和应等于 perft。它是定位走法生成
+// 差异最直接的工具；本项目的 f2-f4 bug 就是靠 divide 找到的。
+
+struct Division(move: gambit::core::Move, count: Nat)
+
+fun childCount(
+    pos: gambit::core::Position,
+    m: gambit::core::Move,
+    depth: Nat
+): Nat {
+    var child = gambit::rules::makeMove(pos, m)
+    if (depth <= 1) 1
+    else if (depth == 2) gambit::perft::perft1(child)
+    else if (depth == 3) gambit::perft::perft2(child)
+    else gambit::perft::perft3(child)
+}
+
+fun divideLoop(
+    pos: gambit::core::Position,
+    moves: stdlib::List[gambit::core::Move],
+    depth: Nat
+): stdlib::List[Division] = when(moves) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(m, t) -> stdlib::Cons(
+        Division(m, childCount(pos, m, depth)),
+        divideLoop(pos, t, depth)
+    )
+}
+
+fun divide(
+    pos: gambit::core::Position,
+    depth: Nat
+): stdlib::List[Division] =
+    divideLoop(pos, gambit::rules::legalMoves(pos), depth)
+
+fun divisionTotal(xs: stdlib::List[Division]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> h.count + divisionTotal(t)
+}
+
+fun printDivisions(
+    pos: gambit::core::Position,
+    xs: stdlib::List[Division]
+): IO[Null] = when(xs) {
+    stdlib::Nil -> print("")
+    is stdlib::Cons(h, t) -> do {
+        print(
+            stdlib::strConcat(
+                gambit::notation::sanMove(pos, h.move),
+                stdlib::strConcat(
+                    "  ",
+                    toStr(h.count)
+                )
+            )
+        )
+        printDivisions(pos, t)
+    }
+}
+
+fun printDivide(
+    pos: gambit::core::Position,
+    depth: Nat
+): IO[Null] = do {
+    var xs = divide(pos, depth)
+    print(
+        stdlib::strConcat(
+            stdlib::strConcat("divide depth ", toStr(depth)),
+            stdlib::strConcat(
+                ", total ",
+                toStr(divisionTotal(xs))
+            )
+        )
+    )
+    printDivisions(pos, xs)
+}

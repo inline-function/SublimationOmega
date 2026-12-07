@@ -1,0 +1,278 @@
+// loom.generate — 受限的四声部生成器
+//
+// 生成器只做贪心：为每个和弦枚举候选 voicing，取第一个满足
+// 局部规则和前后进行规则的。找不到就如实报告失败，不伪造。
+// 真正的“回溯搜索框架”没有放进核心。
+
+struct Generated(
+    ok: Bool,
+    events: stdlib::List[loom::voice::Harmonized],
+    message: Str
+)
+
+fun generated(
+    ok: Bool,
+    events: stdlib::List[loom::voice::Harmonized],
+    message: Str
+): Generated = Generated(ok, events, message)
+
+fun octaveCandidates(
+    p: loom::pitch::Pitch,
+    octave: Nat,
+    remaining: Nat,
+    low: Int,
+    high: Int,
+    acc: stdlib::List[loom::pitch::Pitch]
+): stdlib::List[loom::pitch::Pitch] =
+    if (remaining == 0) acc
+    else {
+        var q = loom::pitch::pitchWithOctave(p, octave)
+        var m = loom::pitch::pitchMidi(q)
+        var acc2 = if (m >= low && m <= high) stdlib::Cons(q, acc) else acc
+        octaveCandidates(p, octave + 1, remaining - 1, low, high, acc2)
+    }
+
+fun toneCandidates(
+    tones: stdlib::List[loom::pitch::Pitch],
+    low: Int,
+    high: Int
+): stdlib::List[loom::pitch::Pitch] = when(tones) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::listAppend(
+        octaveCandidates(h, 0, 9, low, high, stdlib::Nil),
+        toneCandidates(t, low, high)
+    )
+}
+
+fun pitchesInRange(
+    c: loom::chord::Chord,
+    low: Int,
+    high: Int
+): stdlib::List[loom::pitch::Pitch] =
+    toneCandidates(loom::chord::chordPitches(c), low, high)
+
+fun candidateVoicings(
+    c: loom::chord::Chord
+): stdlib::List[loom::voice::Voicing] {
+    var basses = stdlib::listTake(
+        pitchesInRange(c, 40, 64),
+        8
+    )
+    var tenors = stdlib::listTake(
+        pitchesInRange(c, 48, 69),
+        8
+    )
+    var altos = stdlib::listTake(
+        pitchesInRange(c, 55, 76),
+        8
+    )
+    var sops = stdlib::listTake(
+        pitchesInRange(c, 60, 81),
+        8
+    )
+    bassLoop(c, basses, stdlib::Nil)
+}
+
+fun bassLoop(
+    c: loom::chord::Chord,
+    basses: stdlib::List[loom::pitch::Pitch],
+    acc: stdlib::List[loom::voice::Voicing]
+): stdlib::List[loom::voice::Voicing] = when(basses) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(b, bt) -> bassLoop(
+        c,
+        bt,
+        tenorLoop(
+            c,
+            b,
+            stdlib::listTake(pitchesInRange(c, 48, 69), 8),
+            acc
+        )
+    )
+}
+
+fun tenorLoop(
+    c: loom::chord::Chord,
+    bass: loom::pitch::Pitch,
+    tenors: stdlib::List[loom::pitch::Pitch],
+    acc: stdlib::List[loom::voice::Voicing]
+): stdlib::List[loom::voice::Voicing] = when(tenors) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(te, tt) -> tenorLoop(
+        c,
+        bass,
+        tt,
+        if (loom::pitch::pitchMidi(te) <= loom::pitch::pitchMidi(bass)) acc
+        else altoLoop(
+            c,
+            bass,
+            te,
+            stdlib::listTake(pitchesInRange(c, 55, 76), 8),
+            acc
+        )
+    )
+}
+
+fun altoLoop(
+    c: loom::chord::Chord,
+    bass: loom::pitch::Pitch,
+    tenor: loom::pitch::Pitch,
+    altos: stdlib::List[loom::pitch::Pitch],
+    acc: stdlib::List[loom::voice::Voicing]
+): stdlib::List[loom::voice::Voicing] = when(altos) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(al, at) -> if (loom::pitch::pitchMidi(al) <= loom::pitch::pitchMidi(tenor)) acc
+        else altoLoop(
+            c,
+            bass,
+            tenor,
+            at,
+            sopLoop(
+                c,
+                bass,
+                tenor,
+                al,
+                stdlib::listTake(pitchesInRange(c, 60, 81), 8),
+                acc
+            )
+        )
+}
+
+fun sopLoop(
+    c: loom::chord::Chord,
+    bass: loom::pitch::Pitch,
+    tenor: loom::pitch::Pitch,
+    alto: loom::pitch::Pitch,
+    sops: stdlib::List[loom::pitch::Pitch],
+    acc: stdlib::List[loom::voice::Voicing]
+): stdlib::List[loom::voice::Voicing] = when(sops) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(so, st) -> if (loom::pitch::pitchMidi(so) <= loom::pitch::pitchMidi(alto)) acc
+        else {
+            var vv = loom::voice::Voicing(so, alto, tenor, bass)
+            var acc2 = if (loom::voice::spacingOk(vv) &&
+                loom::voice::voiceOrderOk(vv)) stdlib::Cons(vv, acc)
+            else acc
+            sopLoop(c, bass, tenor, alto, st, acc2)
+        }
+}
+
+fun localOk(
+    s: loom::scale::Scale,
+    chord: loom::chord::Chord,
+    v: loom::voice::Voicing
+): Bool =
+    stdlib::listIsEmpty(
+        loom::rules::harmonizedErrors(
+            s,
+            loom::voice::harmonized(chord, v)
+        )
+    )
+
+fun transitionOk(
+    s: loom::scale::Scale,
+    prevChord: loom::chord::Chord,
+    prev: loom::voice::Voicing,
+    chord: loom::chord::Chord,
+    v: loom::voice::Voicing
+): Bool =
+    stdlib::listIsEmpty(
+        loom::rules::transitionErrors(
+            s,
+            loom::voice::harmonized(prevChord, prev),
+            loom::voice::harmonized(chord, v)
+        )
+    )
+
+fun pickCandidate(
+    s: loom::scale::Scale,
+    prevChord: loom::chord::Chord,
+    prev: loom::voice::Voicing,
+    chord: loom::chord::Chord,
+    candidates: stdlib::List[loom::voice::Voicing]
+): stdlib::Option[loom::voice::Voicing] = when(candidates) {
+    stdlib::Nil -> stdlib::none[loom::voice::Voicing]()
+    is stdlib::Cons(vv, t) -> if (localOk(s, chord, vv) && transitionOk(s, prevChord, prev, chord, vv)) {
+            stdlib::some(vv)
+        } else pickCandidate(s, prevChord, prev, chord, t)
+}
+
+fun firstChordCandidate(
+    s: loom::scale::Scale,
+    chord: loom::chord::Chord,
+    candidates: stdlib::List[loom::voice::Voicing]
+): stdlib::Option[loom::voice::Voicing] = when(candidates) {
+    stdlib::Nil -> stdlib::none[loom::voice::Voicing]()
+    is stdlib::Cons(vv, t) -> if (localOk(s, chord, vv)) {
+        stdlib::some(vv)
+    } else firstChordCandidate(s, chord, t)
+}
+
+fun generateLoop(
+    s: loom::scale::Scale,
+    chords: stdlib::List[loom::chord::Chord],
+    prevChord: loom::chord::Chord,
+    prev: loom::voice::Voicing,
+    hasPrev: Bool,
+    acc: stdlib::List[loom::voice::Harmonized]
+): Generated = when(chords) {
+    stdlib::Nil -> generated(True, stdlib::listReverse(acc), "ok")
+    is stdlib::Cons(chord, rest) :> {
+        var candidates = candidateVoicings(chord)
+        var chosen = if (hasPrev) {
+            pickCandidate(s, prevChord, prev, chord, candidates)
+        } else firstChordCandidate(s, chord, candidates)
+        when(chosen) {
+            stdlib::NoValue -> generated(
+                False,
+                stdlib::listReverse(acc),
+                "找不到满足规则的进行（当前和弦无可用 voicing）"
+            )
+            is stdlib::SomeValue(vv) -> generateLoop(
+                s,
+                rest,
+                chord,
+                vv,
+                True,
+                stdlib::Cons(
+                    loom::voice::harmonized(chord, vv),
+                    acc
+                )
+            )
+        }
+    }
+}
+
+// 生成 C 大调 I–IV–V–I；失败时返回 ok=False。
+fun generateCadence(): Generated {
+    var s = loom::scale::Scale(
+        loom::pitch::natural(0, 4),
+        loom::scale::IonianMode
+    )
+    var chords = stdlib::Cons(
+        loom::chord::diatonicTriadAt(s, 1, 4),
+        stdlib::Cons(
+            loom::chord::diatonicTriadAt(s, 4, 4),
+            stdlib::Cons(
+                loom::chord::diatonicTriadAt(s, 5, 4),
+                stdlib::Cons(
+                    loom::chord::diatonicTriadAt(s, 1, 4),
+                    stdlib::Nil
+                )
+            )
+        )
+    )
+    generateLoop(
+        s,
+        chords,
+        loom::chord::diatonicTriadAt(s, 1, 4),
+        loom::voice::Voicing(
+            loom::pitch::natural(0, 4),
+            loom::pitch::natural(0, 4),
+            loom::pitch::natural(0, 4),
+            loom::pitch::natural(0, 3)
+        ),
+        False,
+        stdlib::Nil
+    )
+}

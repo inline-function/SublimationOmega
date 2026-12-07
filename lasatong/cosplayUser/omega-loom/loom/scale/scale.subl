@@ -1,0 +1,182 @@
+// loom.scale — 调式与音阶拼写
+//
+// 音阶用“主音 + 调式”表示。音高拼写按字母逐级前进，
+// 再根据目标半音数决定升降号，所以 F 大调会得到 Bb 而不是 A#。
+
+struct IonianMode
+struct DorianMode
+struct PhrygianMode
+struct LydianMode
+struct MixolydianMode
+struct AeolianMode
+struct LocrianMode
+struct HarmonicMinorMode
+struct MelodicMinorMode
+type Mode =
+    IonianMode |
+    DorianMode |
+    PhrygianMode |
+    LydianMode |
+    MixolydianMode |
+    AeolianMode |
+    LocrianMode |
+    HarmonicMinorMode |
+    MelodicMinorMode
+
+struct Scale(tonic: loom::pitch::Pitch, mode: Mode)
+
+fun modeName(m: Mode): Str = when(m) {
+    IonianMode -> "major (Ionian)"
+    DorianMode -> "Dorian"
+    PhrygianMode -> "Phrygian"
+    LydianMode -> "Lydian"
+    MixolydianMode -> "Mixolydian"
+    AeolianMode -> "natural minor (Aeolian)"
+    LocrianMode -> "Locrian"
+    HarmonicMinorMode -> "harmonic minor"
+    MelodicMinorMode -> "melodic minor"
+}
+
+fun isMinorMode(m: Mode): Bool = when(m) {
+    AeolianMode -> True
+    DorianMode -> True
+    PhrygianMode -> True
+    LocrianMode -> True
+    HarmonicMinorMode -> True
+    MelodicMinorMode -> True
+    _ -> False
+}
+
+fun modeOffsets(m: Mode): stdlib::List[Nat] = when(m) {
+    IonianMode -> stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(1,
+        stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(2,
+            stdlib::Cons(1, stdlib::Nil)))))))
+    DorianMode -> stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+        stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(1,
+            stdlib::Cons(2, stdlib::Nil)))))))
+    PhrygianMode -> stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(2,
+        stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+            stdlib::Cons(2, stdlib::Nil)))))))
+    LydianMode -> stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(2,
+        stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(2,
+            stdlib::Cons(1, stdlib::Nil)))))))
+    MixolydianMode -> stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(1,
+        stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(1,
+            stdlib::Cons(2, stdlib::Nil)))))))
+    AeolianMode -> stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+        stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+            stdlib::Cons(2, stdlib::Nil)))))))
+    LocrianMode -> stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(2,
+        stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(2,
+            stdlib::Cons(2, stdlib::Nil)))))))
+    HarmonicMinorMode -> stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+        stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(3,
+            stdlib::Cons(1, stdlib::Nil)))))))
+    MelodicMinorMode -> stdlib::Cons(2, stdlib::Cons(1, stdlib::Cons(2,
+        stdlib::Cons(2, stdlib::Cons(2, stdlib::Cons(2,
+            stdlib::Cons(1, stdlib::Nil)))))))
+}
+
+fun scaleNew(tonic: loom::pitch::Pitch, mode: Mode): Scale =
+    Scale(tonic, mode)
+
+fun tonicOf(s: Scale): loom::pitch::Pitch = s.tonic
+
+fun modeOf(s: Scale): Mode = s.mode
+
+fun keyName(s: Scale): Str =
+    stdlib::strConcat(
+        loom::pitch::pitchName(s.tonic),
+        stdlib::strConcat(" ", modeName(s.mode))
+    )
+
+fun advanceLetter(
+    p: loom::pitch::Pitch,
+    semitones: Nat
+): loom::pitch::Pitch {
+    var rawLetter = p.letter + 1
+    var newLetter = loom::interval::natMod7(rawLetter)
+    var octave = p.octave + loom::interval::natDiv7(rawLetter)
+    var target = loom::pitch::pitchMidi(p) + semitones
+    var alter = target - ((octave + 1) * 12 + loom::pitch::letterSemitone(newLetter))
+    loom::pitch::Pitch(newLetter, alter, octave)
+}
+
+fun scaleBuild(
+    current: loom::pitch::Pitch,
+    offsets: stdlib::List[Nat],
+    acc: stdlib::List[loom::pitch::Pitch]
+): stdlib::List[loom::pitch::Pitch] = when(offsets) {
+    stdlib::Nil -> stdlib::listReverse(
+        stdlib::Cons(current, acc)
+    )
+    is stdlib::Cons(step, t) -> scaleBuild(
+        advanceLetter(current, step),
+        t,
+        stdlib::Cons(current, acc)
+    )
+}
+
+fun scalePitches(s: Scale): stdlib::List[loom::pitch::Pitch] =
+    scaleBuild(s.tonic, modeOffsets(s.mode), stdlib::Nil)
+
+fun nthPitch(
+    xs: stdlib::List[loom::pitch::Pitch],
+    index: Nat,
+    fallback: loom::pitch::Pitch
+): loom::pitch::Pitch = when(xs) {
+    stdlib::Nil -> fallback
+    is stdlib::Cons(h, t) -> if (index == 0) h else nthPitch(t, index - 1, fallback)
+}
+
+// degree: 1..7；degree 8 返回高八度主音。
+fun scaleDegree(s: Scale, degree: Nat): loom::pitch::Pitch =
+    nthPitch(scalePitches(s), if (degree == 0) 0 else degree - 1, s.tonic)
+
+// 允许 degree > 7：按音阶继续向上叠八度。
+fun scaleDegreeExtended(s: Scale, degree: Nat): loom::pitch::Pitch {
+    var d = if (degree == 0) 1 else degree
+    var base = loom::interval::natMod7(d - 1) + 1
+    var shift = loom::interval::natDiv7(d - 1)
+    var p = scaleDegree(s, base)
+    loom::pitch::pitchWithOctave(p, p.octave + shift)
+}
+
+fun scaleDegreeMidi(s: Scale, degree: Nat): Int =
+    loom::pitch::pitchMidi(scaleDegree(s, degree))
+
+fun leadingTone(s: Scale): loom::pitch::Pitch = scaleDegree(s, 7)
+
+fun supertonic(s: Scale): loom::pitch::Pitch = scaleDegree(s, 2)
+
+fun subdominant(s: Scale): loom::pitch::Pitch = scaleDegree(s, 4)
+
+fun dominant(s: Scale): loom::pitch::Pitch = scaleDegree(s, 5)
+
+fun scaleNames(s: Scale): Str =
+    loom::pitch::pitchTextList(scalePitches(s))
+
+fun scaleContainsClass(s: Scale, cls: Int): Bool =
+    containsClassLoop(scalePitches(s), cls)
+
+fun containsClassLoop(
+    xs: stdlib::List[loom::pitch::Pitch],
+    cls: Int
+): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (loom::pitch::pitchClass(h) == cls) True
+        else containsClassLoop(t, cls)
+}
+
+fun degreeOfPitch(s: Scale, p: loom::pitch::Pitch): Nat =
+    degreeLoop(scalePitches(s), p, 1)
+
+fun degreeLoop(
+    xs: stdlib::List[loom::pitch::Pitch],
+    p: loom::pitch::Pitch,
+    d: Nat
+): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> if (loom::pitch::pitchClass(h) == loom::pitch::pitchClass(p)) d
+        else degreeLoop(t, p, d + 1)
+}

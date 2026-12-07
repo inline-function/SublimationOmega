@@ -1,0 +1,158 @@
+// forge.rangeops — 约束的区间表示与求交
+//
+// 解析器除了枚举版本，还需要解释“为什么没有版本”。
+// 这里把约束转成半开/闭区间，做交集和空区间判断。
+
+struct Range(
+    hasLo: Bool,
+    lo: forge::version::Version,
+    loInc: Bool,
+    hasHi: Bool,
+    hi: forge::version::Version,
+    hiInc: Bool,
+    allowPre: Bool
+)
+
+fun rangeAny(): Range =
+    Range(
+        False,
+        forge::version::stable(0, 0, 0),
+        True,
+        False,
+        forge::version::stable(0, 0, 0),
+        True,
+        False
+    )
+
+fun rangeConstrain(
+    hasLo: Bool,
+    lo: forge::version::Version,
+    loInc: Bool,
+    hasHi: Bool,
+    hi: forge::version::Version,
+    hiInc: Bool,
+    allowPre: Bool
+): Range = Range(hasLo, lo, loInc, hasHi, hi, hiInc, allowPre)
+
+fun constraintToRange(c: forge::constraint::Constraint): Range =
+    when(c) {
+        is forge::constraint::Exact(v) -> Range(
+            True, v, True, True, v, True, v.pre != 0
+        )
+        is forge::constraint::Caret(v) -> Range(
+            True, v, True, True, forge::constraint::caretUpper(v), False, v.pre != 0
+        )
+        is forge::constraint::Tilde(v) -> Range(
+            True, v, True, True, forge::constraint::tildeUpper(v), False, v.pre != 0
+        )
+        is forge::constraint::AtLeast(v) -> Range(
+            True, v, True, False, v, True, v.pre != 0
+        )
+        is forge::constraint::Between(lower, upper) -> Range(
+            True, lower, True, True, upper, False,
+            lower.pre != 0 || upper.pre != 0
+        )
+        forge::constraint::AnyVersion -> rangeAny()
+    }
+
+fun maxLo(a: Range, b: Range): Range {
+    if (a.hasLo == False) b
+    else if (b.hasLo == False) a
+    else if (forge::version::versionGreater(a.lo, b.lo)) a
+    else if (forge::version::versionGreater(b.lo, a.lo)) b
+    else if (a.loInc == False || b.loInc == False) {
+        rangeConstrain(True, a.lo, False, False, a.lo, True, a.allowPre || b.allowPre)
+    } else a
+}
+
+fun minHi(a: Range, b: Range): Range {
+    if (a.hasHi == False) b
+    else if (b.hasHi == False) a
+    else if (forge::version::versionLess(a.hi, b.hi)) a
+    else if (forge::version::versionLess(b.hi, a.hi)) b
+    else if (a.hiInc == False || b.hiInc == False) {
+        rangeConstrain(False, a.hi, True, True, a.hi, False, a.allowPre || b.allowPre)
+    } else a
+}
+
+fun intersectRange(a: Range, b: Range): Range {
+    var loPart = maxLo(a, b)
+    var hiPart = minHi(a, b)
+    Range(
+        loPart.hasLo,
+        loPart.lo,
+        loPart.loInc,
+        hiPart.hasHi,
+        hiPart.hi,
+        hiPart.hiInc,
+        a.allowPre || b.allowPre
+    )
+}
+
+fun rangeEmpty(r: Range): Bool {
+    if (r.hasLo && r.hasHi) {
+        if (forge::version::versionGreater(r.lo, r.hi)) True
+        else if (forge::version::versionEq(r.lo, r.hi)) {
+            forge::version::boolNot(r.loInc && r.hiInc)
+        } else False
+    } else False
+}
+
+fun rangeText(r: Range): Str {
+    if (rangeEmpty(r)) "∅"
+    else if (r.hasLo && r.hasHi) stdlib::strConcat(
+        if (r.loInc) "[" else "(",
+        stdlib::strConcat(
+            forge::version::versionText(r.lo),
+            stdlib::strConcat(
+                ", ",
+                stdlib::strConcat(
+                    forge::version::versionText(r.hi),
+                    if (r.hiInc) "]" else ")"
+                )
+            )
+        )
+    )
+    else if (r.hasLo) stdlib::strConcat(
+        ">=",
+        forge::version::versionText(r.lo)
+    )
+    else if (r.hasHi) stdlib::strConcat(
+        "<",
+        forge::version::versionText(r.hi)
+    )
+    else "*"
+}
+
+fun intersectRanges(
+    ranges: stdlib::List[Range]
+): Range = when(ranges) {
+    stdlib::Nil -> rangeAny()
+    is stdlib::Cons(h, t) -> intersectRange(h, intersectRanges(t))
+}
+
+fun rangesForConstraints(
+    cs: stdlib::List[forge::constraint::Constraint]
+): stdlib::List[Range] =
+    stdlib::listMap(cs, { c: forge::constraint::Constraint =>
+        constraintToRange(c)
+    })
+
+fun intersectionText(
+    cs: stdlib::List[forge::constraint::Constraint]
+): Str = rangeText(intersectRanges(rangesForConstraints(cs)))
+
+fun constraintsCompatible(
+    cs: stdlib::List[forge::constraint::Constraint]
+): Bool =
+    forge::version::boolNot(rangeEmpty(intersectRanges(rangesForConstraints(cs))))
+
+fun lowerBoundText(cs: stdlib::List[forge::constraint::Constraint]): Str {
+    var r = intersectRanges(rangesForConstraints(cs))
+    if (r.hasLo) forge::version::versionText(r.lo) else "-∞"
+}
+
+fun upperBoundText(cs: stdlib::List[forge::constraint::Constraint]): Str {
+    var r = intersectRanges(rangesForConstraints(cs))
+    if (r.hasHi) forge::version::versionText(r.hi) else "+∞"
+}

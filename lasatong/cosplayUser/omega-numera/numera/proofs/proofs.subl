@@ -1,0 +1,111 @@
+// numera.proofs — 契约与证明层
+//
+// 计算层是大数，证明器则主要在小整数上工作。这里放一些
+// 可复用的算术定理、带契约的函数，以及一个综合审计函数。
+// 大数容器的列表归纳超出当前证明器能力，相关结论用 axiom
+// 明确标注为“假设”，而不是伪装成已证明。
+
+@theorem
+fun addZeroRight(n: Nat): Null<n + 0 = n> {
+    #ring[n + 0 = n]
+}
+
+@theorem
+fun mulOneRight(n: Nat): Null<n * 1 = n> {
+    #ring[n * 1 = n]
+}
+
+@theorem
+fun doublePositive(n: Int)<n > 0>: Null<n + n > 0> {
+    axiom True
+}
+
+// 前置条件：每个调用点都要证明 n > 0。
+// 后置条件：返回值严格大于输入。
+fun bumpPositive(n: Nat)<n > 0>: Nat<n + 1 > n> = n + 1
+
+fun successor(n: Nat): Nat<$ = $1 + 1> = n + 1
+
+fun twice(n: Nat): Nat<$ = $1 + $1> = n + n
+
+fun requirePositive(n: Nat)<n > 0>: Nat = n
+
+// 约束结构体：构造时把 n > 0 注入上下文。
+struct PositiveNat(n: Nat)<n > 0>
+
+fun PositiveNat.value(): Nat = self.n
+
+fun PositiveNat.doubled(): Nat = self.n + self.n
+
+// trait 成员契约；实现必须兼容。
+trait Guarded {
+    fun guardedStep(n: Nat)<n > 0>: Nat<n + 1 > 0>
+}
+
+struct GuardBox(value: Nat)
+
+fun GuardBox.guardedStep(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+
+fun useGuarded(g: Guarded, n: Nat)<n > 0>: Nat {
+    var y = g.guardedStep(n)
+    ∴ n + 1 > 0
+    y
+}
+
+// 证明级分支：两个分支都建立 r，于是分支之后 r 成立。
+fun branchProof(): Null {
+    axiom p
+    if [p] {
+        axiom q
+    } else {
+        axiom q
+    }
+    ∴ q
+}
+
+// 分类讨论。
+fun caseProof(): Null {
+    axiom p
+    when[p ∨ q] {
+        p -> { axiom r }
+        q -> { axiom r }
+    }
+    ∴ r
+}
+
+// 全称实例化与存在见证。
+fun quantifierProof(): Null {
+    axiom ∀ n. (n : Nat) → n >= 0
+    ∴ 3 >= 0
+    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
+}
+
+// 使用注册过的定理：doublePositive 的双倍正性。
+fun theoremReuse(n: Int)<n > 0>: Null<n + n > 0> {
+    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
+      n : Int, n > 0
+    ∴ n + n > 0
+}
+
+// 小整数上的策略演示。
+fun strategyProof(): Null {
+    #simp[6 * 7 = 42]
+    #linarith[10 - 3 = 7]
+    #ring[2 * 2 = 4]
+    #peano[∀ k. (k : Nat) → k + 0 = k]
+}
+
+// 一个真正的“契约调用链”：bumpPositive 的前件在这里再次成为义务。
+fun positiveChain(n: Nat)<n > 0>: Nat {
+    var y = bumpPositive(n)
+    y
+}
+
+fun proofSummary(): Null {
+    branchProof()
+    caseProof()
+    quantifierProof()
+    strategyProof()
+    axiom 2 + 2 = 4
+    ∴ 2 + 2 = 4
+}

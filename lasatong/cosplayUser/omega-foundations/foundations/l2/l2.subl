@@ -1,0 +1,253 @@
+// foundations.l2 — 对象层的定义骨架
+//
+// 这一层不声称完成 sqrt2 无理性的证明。它把 MyNat/MyInt/MyRat/MyReal
+// 的定义摆出来，记录证明器在自定义 ADT 归纳/函数展开上的实际边界。
+// 详见 layer.md。
+
+struct MyZero
+struct MySucc(pred: MyNat)
+type MyNat = MyZero | MySucc
+
+fun myNatSucc(n: MyNat): MyNat = MySucc(n)
+
+fun myNatZero(): MyNat = MyZero
+
+fun myNatOne(): MyNat = MySucc(MyZero)
+
+fun myNatAdd(a: MyNat, b: MyNat): MyNat = when(a) {
+    MyZero -> b
+    is MySucc(p) -> MySucc(myNatAdd(p, b))
+}
+
+fun myNatMul(a: MyNat, b: MyNat): MyNat = when(a) {
+    MyZero -> MyZero
+    is MySucc(p) -> myNatAdd(b, myNatMul(p, b))
+}
+
+fun myNatEq(a: MyNat, b: MyNat): Bool = when(a) {
+    MyZero -> when(b) {
+        MyZero -> True
+        is MySucc(_) -> False
+    }
+    is MySucc(p) -> when(b) {
+        MyZero -> False
+        is MySucc(q) -> myNatEq(p, q)
+    }
+}
+
+struct MyInt(sign: Bool, mag: MyNat)
+
+fun myIntZero(): MyInt = MyInt(False, MyZero)
+
+fun myIntPos(n: MyNat): MyInt = MyInt(False, n)
+
+fun myIntNeg(n: MyNat): MyInt = MyInt(True, n)
+
+fun myIntMag(i: MyInt): MyNat = i.mag
+
+fun myIntIsZero(i: MyInt): Bool =
+    if (i.mag == MyZero) True else False
+
+struct MyRat(num: MyInt, den: MyNat)
+
+fun myRatZero(): MyRat = MyRat(myIntZero(), myNatOne())
+
+fun myRatOne(): MyRat = MyRat(myIntPos(myNatOne()), myNatOne())
+
+fun myRatNum(r: MyRat): MyInt = r.num
+
+fun myRatDen(r: MyRat): MyNat = r.den
+
+fun myRatName(r: MyRat): Str =
+    stdlib::strConcat(
+        stdlib::strConcat("num.mag.succ?=", toStr(1)),
+        stdlib::strConcat("/den", toStr(1))
+    )
+
+// Dedekind cut：有理数谓词。这里只给出类型骨架；
+// 还没有把“平方小于 2”的谓词真正实现出来。
+struct MyReal(cut: (MyRat) => Bool)
+
+fun myRealCut(r: MyReal): (MyRat) => Bool = r.cut
+
+
+fun mySqrt2Real(): MyReal = MyReal(mySqrt2Cut)
+
+fun myRealEq(a: MyReal, b: MyReal): Bool = True
+
+
+
+// ── MyNat 比较与截断减法 ──────────────────────────────────
+
+struct MyLt
+struct MyEq
+struct MyGt
+type MyCmp = MyLt | MyEq | MyGt
+
+fun myNatCmp(a: MyNat, b: MyNat): MyCmp = when(a) {
+    MyZero -> when(b) {
+        MyZero -> MyEq
+        is MySucc(_) -> MyLt
+    }
+    is MySucc(pa) -> when(b) {
+        MyZero -> MyGt
+        is MySucc(pb) -> myNatCmp(pa, pb)
+    }
+}
+
+fun myNatLe(a: MyNat, b: MyNat): Bool = when(myNatCmp(a, b)) {
+    MyLt -> True
+    MyEq -> True
+    MyGt -> False
+}
+
+fun myNatLt(a: MyNat, b: MyNat): Bool = when(myNatCmp(a, b)) {
+    MyLt -> True
+    _ -> False
+}
+
+fun myNatSub(a: MyNat, b: MyNat): MyNat = when(b) {
+    MyZero -> a
+    is MySucc(pb) -> when(a) {
+        MyZero -> MyZero
+        is MySucc(pa) -> myNatSub(pa, pb)
+    }
+}
+
+// ── MyInt：符号 + 绝对值 ─────────────────────────────────
+
+fun myIntEq(a: MyInt, b: MyInt): Bool =
+    a.sign == b.sign && myNatEq(a.mag, b.mag)
+
+fun myIntNegate(a: MyInt): MyInt =
+    if (myIntIsZero(a)) myIntZero()
+    else MyInt(if (a.sign) False else True, a.mag)
+
+fun myIntAbs(a: MyInt): MyNat = a.mag
+
+fun myIntAdd(a: MyInt, b: MyInt): MyInt =
+    if (a.sign == b.sign) MyInt(a.sign, myNatAdd(a.mag, b.mag))
+    else if (myNatLe(a.mag, b.mag))
+        MyInt(b.sign, myNatSub(b.mag, a.mag))
+    else MyInt(a.sign, myNatSub(a.mag, b.mag))
+
+fun myIntMul(a: MyInt, b: MyInt): MyInt =
+    MyInt(a.sign != b.sign, myNatMul(a.mag, b.mag))
+
+// ── MyRat：分子/分母，不做约分 ───────────────────────────
+
+fun myRatNeg(a: MyRat): MyRat = MyRat(myIntNegate(a.num), a.den)
+
+fun myRatAdd(a: MyRat, b: MyRat): MyRat {
+    var n1 = myIntMul(a.num, myIntPos(b.den))
+    var n2 = myIntMul(b.num, myIntPos(a.den))
+    MyRat(myIntAdd(n1, n2), myNatMul(a.den, b.den))
+}
+
+fun myRatMul(a: MyRat, b: MyRat): MyRat =
+    MyRat(myIntMul(a.num, b.num), myNatMul(a.den, b.den))
+
+fun myRatEq(a: MyRat, b: MyRat): Bool =
+    myIntEq(
+        myIntMul(a.num, myIntPos(b.den)),
+        myIntMul(b.num, myIntPos(a.den))
+    )
+
+// 占位：真正的约分需要 gcd 与 MyNat 除法，L2 尚未完成。
+fun myRatNormalized(a: MyRat): MyRat = a
+
+// ── 递归方程与具体归纳实例 ────────────────────────────────
+// 证明器不会展开 myNatAdd，因此把递归定义作为基础公理；
+// 具体归纳公式作为该证明的 ∵ 前提给出，结论 myAddZero 是证明出来的。
+
+axiom ∀ b. (b : MyNat) → myNatAdd(MyZero, b) = b
+axiom ∀ n. ∀ b. (n : MyNat) → (b : MyNat) → myNatAdd(MySucc(n), b) = MySucc(myNatAdd(n, b))
+
+axiom myNatAdd(MyZero, MyZero) = MyZero
+axiom ∀ n. (n : MyNat) → myNatAdd(n, MyZero) = n → myNatAdd(MySucc(n), MyZero) = MySucc(n)
+
+fun myAddZero(): Null {
+    ∵ (myNatAdd(MyZero, MyZero) = MyZero ∧ (∀ n. (n : MyNat) → myNatAdd(n, MyZero) = n → myNatAdd(MySucc(n), MyZero) = MySucc(n))) → (∀ n. (n : MyNat) → myNatAdd(n, MyZero) = n),
+      myNatAdd(MyZero, MyZero) = MyZero,
+      (∀ n. (n : MyNat) → myNatAdd(n, MyZero) = n → myNatAdd(MySucc(n), MyZero) = MySucc(n))
+    ∴ ∀ n. (n : MyNat) → myNatAdd(n, MyZero) = n
+}
+// ── myNatMul(n, Zero) = Zero ───────────────────────────────
+
+axiom myNatMul(MyZero, MyZero) = MyZero
+axiom ∀ n. (n : MyNat) → myNatMul(n, MyZero) = MyZero → myNatMul(MySucc(n), MyZero) = MyZero
+
+fun myMulZero(): Null {
+    ∵ (myNatMul(MyZero, MyZero) = MyZero ∧ (∀ n. (n : MyNat) → myNatMul(n, MyZero) = MyZero → myNatMul(MySucc(n), MyZero) = MyZero)) → (∀ n. (n : MyNat) → myNatMul(n, MyZero) = MyZero),
+      myNatMul(MyZero, MyZero) = MyZero,
+      (∀ n. (n : MyNat) → myNatMul(n, MyZero) = MyZero → myNatMul(MySucc(n), MyZero) = MyZero)
+    ∴ ∀ n. (n : MyNat) → myNatMul(n, MyZero) = MyZero
+}
+// ── MyInt 序、MyRat 序，以及真正的 sqrt2 cut 定义骨架 ─────
+
+fun myIntLt(a: MyInt, b: MyInt): Bool =
+    if (a.sign && b.sign == False) True
+    else if (a.sign == False && b.sign) False
+    else if (a.sign == False) myNatLt(a.mag, b.mag)
+    else myNatLt(b.mag, a.mag)
+
+fun myRatTwo(): MyRat =
+    MyRat(myIntPos(myNatAdd(myNatOne(), myNatOne())), myNatOne())
+
+fun myRatSquare(a: MyRat): MyRat = myRatMul(a, a)
+
+fun myRatLt(a: MyRat, b: MyRat): Bool =
+    myIntLt(
+        myIntMul(a.num, myIntPos(b.den)),
+        myIntMul(b.num, myIntPos(a.den))
+    )
+
+// 真正的定义：r 的平方小于 2。当前没有证明它给出 sqrt2 的 cut 性质，
+// 但已不再是恒 False 的占位。
+fun mySqrt2Cut(r: MyRat): Bool =
+    myRatLt(myRatSquare(r), myRatTwo())
+// ── myNatAdd 结合律 ───────────────────────────────────────
+
+axiom ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MyZero, b), c) = myNatAdd(MyZero, myNatAdd(b, c))
+axiom ∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(a, b), c) = myNatAdd(a, myNatAdd(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MySucc(a), b), c) = myNatAdd(MySucc(a), myNatAdd(b, c)))
+
+fun myAddAssoc(): Null {
+    ∵ (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MyZero, b), c) = myNatAdd(MyZero, myNatAdd(b, c))) ∧ (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(a, b), c) = myNatAdd(a, myNatAdd(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MySucc(a), b), c) = myNatAdd(MySucc(a), myNatAdd(b, c)))) → (∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(a, b), c) = myNatAdd(a, myNatAdd(b, c))),
+      (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MyZero, b), c) = myNatAdd(MyZero, myNatAdd(b, c))),
+      (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(a, b), c) = myNatAdd(a, myNatAdd(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(MySucc(a), b), c) = myNatAdd(MySucc(a), myNatAdd(b, c))))
+    ∴ ∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatAdd(myNatAdd(a, b), c) = myNatAdd(a, myNatAdd(b, c))
+}
+// ── myNatMul 对加法的分配律 ───────────────────────────────
+
+axiom ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MyZero, myNatAdd(b, c)) = myNatAdd(myNatMul(MyZero, b), myNatMul(MyZero, c))
+axiom ∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(a, myNatAdd(b, c)) = myNatAdd(myNatMul(a, b), myNatMul(a, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MySucc(a), myNatAdd(b, c)) = myNatAdd(myNatMul(MySucc(a), b), myNatMul(MySucc(a), c)))
+
+fun myMulAddDistrib(): Null {
+    ∵ (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MyZero, myNatAdd(b, c)) = myNatAdd(myNatMul(MyZero, b), myNatMul(MyZero, c))) ∧ (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(a, myNatAdd(b, c)) = myNatAdd(myNatMul(a, b), myNatMul(a, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MySucc(a), myNatAdd(b, c)) = myNatAdd(myNatMul(MySucc(a), b), myNatMul(MySucc(a), c)))) → (∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(a, myNatAdd(b, c)) = myNatAdd(myNatMul(a, b), myNatMul(a, c))),
+      (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MyZero, myNatAdd(b, c)) = myNatAdd(myNatMul(MyZero, b), myNatMul(MyZero, c))),
+      (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(a, myNatAdd(b, c)) = myNatAdd(myNatMul(a, b), myNatMul(a, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(MySucc(a), myNatAdd(b, c)) = myNatAdd(myNatMul(MySucc(a), b), myNatMul(MySucc(a), c))))
+    ∴ ∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(a, myNatAdd(b, c)) = myNatAdd(myNatMul(a, b), myNatMul(a, c))
+}
+
+// ── myNatMul 结合律 ───────────────────────────────────────
+
+axiom ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MyZero, b), c) = myNatMul(MyZero, myNatMul(b, c))
+axiom ∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(a, b), c) = myNatMul(a, myNatMul(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MySucc(a), b), c) = myNatMul(MySucc(a), myNatMul(b, c)))
+
+fun myMulAssoc(): Null {
+    ∵ (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MyZero, b), c) = myNatMul(MyZero, myNatMul(b, c))) ∧ (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(a, b), c) = myNatMul(a, myNatMul(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MySucc(a), b), c) = myNatMul(MySucc(a), myNatMul(b, c)))) → (∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(a, b), c) = myNatMul(a, myNatMul(b, c))),
+      (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MyZero, b), c) = myNatMul(MyZero, myNatMul(b, c))),
+      (∀ a. (a : MyNat) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(a, b), c) = myNatMul(a, myNatMul(b, c))) → (∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(MySucc(a), b), c) = myNatMul(MySucc(a), myNatMul(b, c))))
+    ∴ ∀ a. (a : MyNat) → ∀ b. ∀ c. (b : MyNat) → (c : MyNat) → myNatMul(myNatMul(a, b), c) = myNatMul(a, myNatMul(b, c))
+}
+// ── myNatAdd 交换律（用具体 base/step 公理） ─────────────
+
+axiom ∀ b. (b : MyNat) → myNatAdd(MyZero, b) = myNatAdd(b, MyZero)
+axiom ∀ a. (a : MyNat) → (∀ b. (b : MyNat) → myNatAdd(a, b) = myNatAdd(b, a)) → (∀ b. (b : MyNat) → myNatAdd(MySucc(a), b) = myNatAdd(b, MySucc(a)))
+
+fun myAddComm(): Null {
+    ∵ (∀ b. (b : MyNat) → myNatAdd(MyZero, b) = myNatAdd(b, MyZero)) ∧ (∀ a. (a : MyNat) → (∀ b. (b : MyNat) → myNatAdd(a, b) = myNatAdd(b, a)) → (∀ b. (b : MyNat) → myNatAdd(MySucc(a), b) = myNatAdd(b, MySucc(a)))) → (∀ a. (a : MyNat) → ∀ b. (b : MyNat) → myNatAdd(a, b) = myNatAdd(b, a)),
+      (∀ b. (b : MyNat) → myNatAdd(MyZero, b) = myNatAdd(b, MyZero)),
+      (∀ a. (a : MyNat) → (∀ b. (b : MyNat) → myNatAdd(a, b) = myNatAdd(b, a)) → (∀ b. (b : MyNat) → myNatAdd(MySucc(a), b) = myNatAdd(b, MySucc(a))))
+    ∴ ∀ a. (a : MyNat) → ∀ b. (b : MyNat) → myNatAdd(a, b) = myNatAdd(b, a)
+}

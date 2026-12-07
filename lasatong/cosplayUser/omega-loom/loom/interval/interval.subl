@@ -1,0 +1,151 @@
+// loom.interval — 音程质量、度数、转位
+//
+// 音程用“度数 + 质量”表示，而不是只用半音数：
+// 这样 C-E 是 M3，而 C-Fb 是 d4，虽然两者都是 4 个半音。
+
+struct Perfect
+struct MajorQ
+struct MinorQ
+struct Augmented
+struct Diminished
+type Quality = Perfect | MajorQ | MinorQ | Augmented | Diminished
+
+struct Interval(number: Nat, quality: Quality)
+
+fun intervalNew(number: Nat, quality: Quality): Interval =
+    Interval(number, quality)
+
+fun perfectInterval(number: Nat): Interval = Interval(number, Perfect)
+
+fun majorInterval(number: Nat): Interval = Interval(number, MajorQ)
+
+fun minorInterval(number: Nat): Interval = Interval(number, MinorQ)
+
+fun augmentedInterval(number: Nat): Interval = Interval(number, Augmented)
+
+fun diminishedInterval(number: Nat): Interval = Interval(number, Diminished)
+
+fun qualityText(q: Quality): Str = when(q) {
+    Perfect -> "P"
+    MajorQ -> "M"
+    MinorQ -> "m"
+    Augmented -> "A"
+    Diminished -> "d"
+}
+
+fun intervalName(i: Interval): Str =
+    stdlib::strConcat(qualityText(i.quality), toStr(i.number))
+
+fun natDiv7(n: Nat): Nat = n / 7
+
+fun natMod7(n: Nat): Nat = n - natDiv7(n) * 7
+
+fun simpleDegree(number: Nat): Nat =
+    natMod7(number - 1) + 1
+
+fun isPerfectDegree(number: Nat): Bool {
+    var d = simpleDegree(number)
+    d == 1 || d == 4 || d == 5
+}
+
+fun baseSemitones(number: Nat): Nat {
+    var d = simpleDegree(number)
+    var octaves = natDiv7(number - 1)
+    var simple = if (d == 1) 0
+        else if (d == 2) 2
+        else if (d == 3) 4
+        else if (d == 4) 5
+        else if (d == 5) 7
+        else if (d == 6) 9
+        else 11
+    octaves * 12 + simple
+}
+
+fun expectedSemitones(i: Interval): Int {
+    var base = baseSemitones(i.number)
+    when(i.quality) {
+        Perfect -> base
+        MajorQ -> base
+        MinorQ -> base - 1
+        Augmented -> base + 1
+        Diminished -> if (isPerfectDegree(i.number)) base - 1 else base - 2
+    }
+}
+
+fun intervalSemitones(i: Interval): Int = expectedSemitones(i)
+
+fun qualityFor(number: Nat, semis: Int): Quality {
+    var base = baseSemitones(number)
+    if (isPerfectDegree(number)) {
+        if (semis == base) Perfect
+        else if (semis == base + 1) Augmented
+        else if (semis == base - 1) Diminished
+        else Augmented
+    } else {
+        if (semis == base) MajorQ
+        else if (semis == base - 1) MinorQ
+        else if (semis == base + 1) Augmented
+        else if (semis == base - 2) Diminished
+        else if (semis > base) Augmented
+        else Diminished
+    }
+}
+
+// 前提：b 不低于 a。这个项目里的音程识别都按上行写。
+fun intervalBetweenUp(a: loom::pitch::Pitch, b: loom::pitch::Pitch): Interval {
+    var letterSteps = (b.octave * 7 + b.letter) - (a.octave * 7 + a.letter)
+    var semis = loom::pitch::pitchMidi(b) - loom::pitch::pitchMidi(a)
+    Interval(letterSteps + 1, qualityFor(letterSteps + 1, semis))
+}
+
+fun intervalBetween(a: loom::pitch::Pitch, b: loom::pitch::Pitch): Interval =
+    if (loom::pitch::pitchMidi(b) >= loom::pitch::pitchMidi(a))
+        intervalBetweenUp(a, b)
+    else intervalBetweenUp(b, a)
+
+fun transposePitch(
+    p: loom::pitch::Pitch,
+    i: Interval
+): loom::pitch::Pitch {
+    var steps = i.number - 1
+    var newLetter = natMod7(p.letter + steps)
+    var newOctave = p.octave + natDiv7(p.letter + steps)
+    var target = loom::pitch::pitchMidi(p) + intervalSemitones(i)
+    var alter = target - ((newOctave + 1) * 12 + loom::pitch::letterSemitone(newLetter))
+    loom::pitch::Pitch(newLetter, alter, newOctave)
+}
+
+fun invertInterval(i: Interval): Interval {
+    var newNumber = 9 - i.number
+    var semis = baseSemitones(9) - baseSemitones(i.number)
+    var inv = Interval(
+        newNumber,
+        qualityFor(newNumber, semis)
+    )
+    inv
+}
+
+fun intervalClass(
+    a: loom::pitch::Pitch,
+    b: loom::pitch::Pitch
+): Int = loom::pitch::intMod12(
+    loom::pitch::pitchMidi(b) - loom::pitch::pitchMidi(a)
+)
+
+fun isPerfectClass(c: Int): Bool = c == 0 || c == 7
+
+// 常用音程的快捷构造，便于测试和声部进行。
+fun perfectUnison(): Interval = Interval(1, Perfect)
+fun minorSecond(): Interval = Interval(2, MinorQ)
+fun majorSecond(): Interval = Interval(2, MajorQ)
+fun minorThird(): Interval = Interval(3, MinorQ)
+fun majorThird(): Interval = Interval(3, MajorQ)
+fun perfectFourth(): Interval = Interval(4, Perfect)
+fun augmentedFourth(): Interval = Interval(4, Augmented)
+fun diminishedFifth(): Interval = Interval(5, Diminished)
+fun perfectFifth(): Interval = Interval(5, Perfect)
+fun minorSixth(): Interval = Interval(6, MinorQ)
+fun majorSixth(): Interval = Interval(6, MajorQ)
+fun minorSeventh(): Interval = Interval(7, MinorQ)
+fun majorSeventh(): Interval = Interval(7, MajorQ)
+fun perfectOctave(): Interval = Interval(8, Perfect)

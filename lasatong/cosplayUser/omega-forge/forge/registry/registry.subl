@@ -1,0 +1,51 @@
+// forge.registry — 包索引查询
+//
+// 一个 id 可以对应多个版本；名称只用于显示，解析全靠 id，
+// 所以不依赖字符串比较/排序。
+
+fun versionsOf(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat
+): stdlib::List[forge::version::Version] = when(reg) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (h.id == id) stdlib::Cons(h.version, versionsOf(t, id)) else versionsOf(t, id)
+}
+
+fun entriesOf(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat
+): stdlib::List[forge::pkg::Package] = when(reg) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (h.id == id) stdlib::Cons(h, entriesOf(t, id)) else entriesOf(t, id)
+}
+
+fun packageFor(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat,
+    v: forge::version::Version
+): stdlib::Option[forge::pkg::Package] = when(reg) {
+    stdlib::Nil -> stdlib::none[forge::pkg::Package]()
+    is stdlib::Cons(h, t) -> if (h.id == id && forge::version::versionEq(h.version, v)) stdlib::some(h) else packageFor(t, id, v)
+}
+
+fun nameOfId(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat
+): Str = when(reg) {
+    stdlib::Nil -> stdlib::strConcat("#", toStr(id))
+    is stdlib::Cons(h, t) -> if (h.id == id) h.name else nameOfId(t, id)
+}
+
+fun versionsText(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat
+): Str = forge::version::versionListText(versionsOf(reg, id))
+
+fun hasPackage(
+    reg: stdlib::List[forge::pkg::Package],
+    id: Nat
+): Bool = stdlib::listIsEmpty(entriesOf(reg, id))
+
+
+
+

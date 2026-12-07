@@ -1,0 +1,164 @@
+// ─────────────────────────────────────────────────────────────
+// numera.digits — 十进制大数的表示层
+//
+// 表示：stdlib::List[Nat]，最低位在前，每个元素是 0..9。
+// 例如 1203 表示为 Cons(3, Cons(0, Cons(2, Cons(1, Nil))))。
+// 空表表示 0。所有公开函数返回规范形（没有高位 0）。
+//
+// 之所以用十进制而不是 10^4 进制：这个语言没有字符下标，
+// 十进制让“打印”和“除以 10 / 2”都变成很自然的结构递归。
+// ─────────────────────────────────────────────────────────────
+
+fun zeroBig(): stdlib::List[Nat] = stdlib::Nil
+
+fun boolNot(b: Bool): Bool = if (b) False else True
+
+fun oneBig(): stdlib::List[Nat] = stdlib::Cons(1, stdlib::Nil)
+
+fun twoBig(): stdlib::List[Nat] = stdlib::Cons(2, stdlib::Nil)
+
+fun tenBig(): stdlib::List[Nat] = stdlib::Cons(0, stdlib::Cons(1, stdlib::Nil))
+
+// 去掉高位的 0。递归在表尾，属于结构递减。
+fun normalize(xs: stdlib::List[Nat]): stdlib::List[Nat] = when(xs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> trimHigh(h, normalize(t))
+}
+
+fun trimHigh(h: Nat, t: stdlib::List[Nat]): stdlib::List[Nat] = when(t) {
+    stdlib::Nil -> if (h == 0) stdlib::Nil else stdlib::Cons(h, stdlib::Nil)
+    is stdlib::Cons(_, _) -> stdlib::Cons(h, t)
+}
+
+fun isZeroBig(xs: stdlib::List[Nat]): Bool = when(normalize(xs)) {
+    stdlib::Nil -> True
+    is stdlib::Cons(_, _) -> False
+}
+
+fun digitCount(xs: stdlib::List[Nat]): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(_, t) -> 1 + digitCount(t)
+}
+
+fun natDiv10(n: Nat): Nat = n / 10
+
+fun natMod10(n: Nat): Nat = n - natDiv10(n) * 10
+
+fun natDiv2(n: Nat): Nat = n / 2
+
+fun natMod2(n: Nat): Nat = n - natDiv2(n) * 2
+
+fun natQuot(n: Nat, m: Nat): Nat = n / m
+
+fun natMod(n: Nat, m: Nat): Nat = n - natQuot(n, m) * m
+
+// 从 Nat 构造大数。`fuel` 是停机检查需要的递减参数；
+// 实际数字位数远小于 n，函数会在 n == 0 时提前结束。
+fun fromNatFuel(n: Nat, fuel: Nat): stdlib::List[Nat] =
+    if (fuel == 0) stdlib::Nil
+    else if (n == 0) stdlib::Nil
+    else stdlib::Cons(natMod10(n), fromNatFuel(natDiv10(n), fuel - 1))
+
+fun fromNat(n: Nat): stdlib::List[Nat] = normalize(fromNatFuel(n, n))
+
+// 从“最高位在前”的数字表构造，方便手写常量。
+fun fromMsd(xs: stdlib::List[Nat]): stdlib::List[Nat] =
+    normalize(stdlib::listReverse(xs))
+
+// 从“最低位在前”的数字表构造。
+fun fromLsb(xs: stdlib::List[Nat]): stdlib::List[Nat] = normalize(xs)
+
+// 10^k：k 个 0 之后跟一个 1（最低位在前）。
+fun pow10(k: Nat): stdlib::List[Nat] =
+    normalize(stdlib::listAppend(stdlib::listRepeat(0, k), oneBig()))
+
+fun digitAt(xs: stdlib::List[Nat], index: Nat): Nat =
+    digitAtFuel(xs, index, index)
+
+fun digitAtFuel(xs: stdlib::List[Nat], index: Nat, fuel: Nat): Nat =
+    if (fuel == 0) 0
+    else if (index == 0) when(xs) {
+        stdlib::Nil -> 0
+        is stdlib::Cons(h, _) -> h
+    }
+    else when(xs) {
+        stdlib::Nil -> 0
+        is stdlib::Cons(_, t) -> digitAtFuel(t, index - 1, fuel - 1)
+    }
+
+fun reverseDigits(xs: stdlib::List[Nat]): stdlib::List[Nat] =
+    stdlib::listReverse(normalize(xs))
+
+// 把最低位在前的数字表打印出来。
+fun digitsToStrMsd(rev: stdlib::List[Nat]): Str = when(rev) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) -> stdlib::strConcat(toStr(h), digitsToStrMsd(t))
+}
+
+fun toStrBig(xs: stdlib::List[Nat]): Str = when(normalize(xs)) {
+    stdlib::Nil -> "0"
+    is stdlib::Cons(h, t) -> digitsToStrMsd(stdlib::listReverse(stdlib::Cons(h, t)))
+}
+
+// 把大数降回 Nat。只在明确知道数值很小的时候用。
+fun toNat(xs: stdlib::List[Nat]): Nat = toNatRev(stdlib::listReverse(normalize(xs)), 0)
+
+fun toNatRev(rev: stdlib::List[Nat], acc: Nat): Nat = when(rev) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(h, t) -> toNatRev(t, acc * 10 + h)
+}
+
+// 在最高位补一个数字（等价于 value * 10 + d）。
+fun pushDigit(xs: stdlib::List[Nat], d: Nat): stdlib::List[Nat] =
+    normalize(stdlib::Cons(d, xs))
+
+// 把数字表按 size 位分组，便于阅读超长数字。
+// 第一组可以短一些：1234567 -> ["1", "234", "567"]。
+fun groupDigits(xs: stdlib::List[Nat], size: Nat): stdlib::List[Str] =
+    if (size == 0) stdlib::Cons(toStrBig(xs), stdlib::Nil)
+    else if (isZeroBig(xs)) stdlib::Cons("0", stdlib::Nil)
+    else {
+        var n = digitCount(xs)
+        var rem = n - natQuot(n, size) * size
+        var first = if (rem == 0) size else rem
+        stdlib::listReverse(
+            groupDigitsLoop(
+                stdlib::listReverse(normalize(xs)),
+                size,
+                first,
+                "",
+                0,
+                stdlib::Nil
+            )
+        )
+    }
+
+fun groupDigitsLoop(
+    rev: stdlib::List[Nat],
+    size: Nat,
+    target: Nat,
+    current: Str,
+    count: Nat,
+    acc: stdlib::List[Str]
+): stdlib::List[Str] = when(rev) {
+    stdlib::Nil -> if (count == 0) acc else stdlib::Cons(current, acc)
+    is stdlib::Cons(h, t) -> if (count + 1 == target) {
+            groupDigitsLoop(
+                t,
+                size,
+                size,
+                "",
+                0,
+                stdlib::Cons(stdlib::strConcat(current, toStr(h)), acc)
+            )
+        } else {
+            groupDigitsLoop(
+                t,
+                size,
+                target,
+                stdlib::strConcat(current, toStr(h)),
+                count + 1,
+                acc
+            )
+        }
+}

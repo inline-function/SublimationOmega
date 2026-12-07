@@ -1,0 +1,22 @@
+// foundations.l0 — 高层公理版本
+//
+// 先把所有困难事实作为公理，证明“存在无理数 x,y 使 x^y 有理”。
+// 显式存在见证是独立语句，不能加 `∴`。
+
+axiom myIrrational(mySqrt2()) = 1
+axiom myPow(mySqrt2(), mySqrt2(), myR()) = 1
+axiom myPow(myR(), mySqrt2(), myTwo()) = 1
+axiom myRational(myTwo()) = 1
+axiom ¬(myRational(myR()) = 1) → myIrrational(myR()) = 1
+
+fun theoremL0(): Null {
+    if [myRational(myR()) = 1] {
+        ∃ x = mySqrt2(), y = mySqrt2(), z = myR() . myIrrational(x) = 1 ∧ myIrrational(y) = 1 ∧ myPow(x, y, z) = 1 ∧ myRational(z) = 1
+    } else {
+        ∴ myIrrational(myR()) = 1
+        ∃ x = myR(), y = mySqrt2(), z = myTwo() . myIrrational(x) = 1 ∧ myIrrational(y) = 1 ∧ myPow(x, y, z) = 1 ∧ myRational(z) = 1
+    }
+}
+
+fun l0Summary(): Str =
+    "L0: literal existential witnesses for sqrt2^sqrt2 and r^sqrt2"

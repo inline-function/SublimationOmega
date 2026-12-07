@@ -1,0 +1,50 @@
+// loom.proofs — 自然用上的契约与证明
+//
+// 音高/音程本身是数据，不适合强行做归纳证明；这里放的是
+// 能从算术和前置条件自然得到的东西。不能证明的规则仍由
+// rules 的运行时检查负责，并如实标注。
+
+@theorem
+fun addZeroRight(n: Nat): Null<n + 0 = n> {
+    #ring[n + 0 = n]
+}
+
+@theorem
+fun mulOneRight(n: Nat): Null<n * 1 = n> {
+    #ring[n * 1 = n]
+}
+
+fun requirePositive(n: Nat)<n > 0>: Nat = n
+
+struct Positive(n: Nat)<n > 0>
+
+fun Positive.value(): Nat = self.n
+
+fun positiveDemo(): Null {
+    axiom 5 > 0
+    var p = Positive(5)
+    ∴ 5 > 0
+    var x = requirePositive(5)
+    ∴ x = 5
+}
+
+// 命题逻辑与算术语录：只使用实际验证过的策略。
+fun proofAudit(): Null {
+    axiom p
+    axiom p → q
+    ∵ p ∴ q
+
+    axiom ∀ n. (n : Nat) → n >= 0
+    ∴ 3 >= 0
+    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
+
+    #simp[6 * 7 = 42]
+    #linarith[10 - 3 = 7]
+    #ring[2 * 2 = 4]
+    #peano[∀ k. (k : Nat) → k + 0 = k]
+}
+
+fun runProofs(): Null {
+    positiveDemo()
+    proofAudit()
+}

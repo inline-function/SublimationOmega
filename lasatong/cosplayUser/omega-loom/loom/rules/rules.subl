@@ -1,0 +1,255 @@
+// loom.rules — 四声部写作规则
+//
+// 检查：音域、声部顺序、间距、平行五度/八度、跳进、导音解决、
+// 七音下行解决、和弦外音、导音重复。返回错误标签列表。
+
+fun rangeErrors(v: loom::voice::Voicing): stdlib::List[Str] {
+    var e0: stdlib::List[Str] = if (loom::voice::inRange(0, v.s)) stdlib::Nil else stdlib::Cons("S 超出音域", stdlib::Nil)
+    var e1: stdlib::List[Str] = if (loom::voice::inRange(1, v.a)) stdlib::Nil else stdlib::Cons("A 超出音域", stdlib::Nil)
+    var e2: stdlib::List[Str] = if (loom::voice::inRange(2, v.t)) stdlib::Nil else stdlib::Cons("T 超出音域", stdlib::Nil)
+    var e3: stdlib::List[Str] = if (loom::voice::inRange(3, v.b)) stdlib::Nil else stdlib::Cons("B 超出音域", stdlib::Nil)
+    stdlib::listAppend(e0, stdlib::listAppend(e1, stdlib::listAppend(e2, e3)))
+}
+
+fun orderErrors(v: loom::voice::Voicing): stdlib::List[Str] =
+    if (loom::voice::voiceOrderOk(v)) stdlib::Nil
+    else stdlib::Cons("声部交叉或顺序错误", stdlib::Nil)
+
+fun spacingErrors(v: loom::voice::Voicing): stdlib::List[Str] =
+    if (loom::voice::spacingOk(v)) stdlib::Nil
+    else stdlib::Cons("相邻声部间距过大", stdlib::Nil)
+
+fun chordToneErrors(
+    chord: loom::chord::Chord,
+    v: loom::voice::Voicing
+): stdlib::List[Str] {
+    var bad = loom::voice::nonChordPitches(v, chord)
+    if (stdlib::listIsEmpty(bad)) stdlib::Nil
+    else stdlib::Cons(
+        stdlib::strConcat("和弦外音：", loom::pitch::pitchTextList(bad)),
+        stdlib::Nil
+    )
+}
+
+fun countClassInVoicing(v: loom::voice::Voicing, cls: Int): Nat =
+    countClassList(loom::voice::voicingClasses(v), cls)
+
+fun countClassList(xs: stdlib::List[Int], cls: Int): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> (if (h == cls) 1 else 0) + countClassList(t, cls)
+}
+
+fun doubledLeadingErrors(
+    s: loom::scale::Scale,
+    v: loom::voice::Voicing
+): stdlib::List[Str] {
+    var cls = loom::pitch::pitchClass(loom::scale::leadingTone(s))
+    if (countClassInVoicing(v, cls) > 1) {
+        stdlib::Cons("导音被重复", stdlib::Nil)
+    } else stdlib::Nil
+}
+
+fun harmonizedErrors(
+    s: loom::scale::Scale,
+    h: loom::voice::Harmonized
+): stdlib::List[Str] =
+    stdlib::listAppend(
+        rangeErrors(h.voicing),
+        stdlib::listAppend(
+            orderErrors(h.voicing),
+            stdlib::listAppend(
+                spacingErrors(h.voicing),
+                stdlib::listAppend(
+                    chordToneErrors(h.chord, h.voicing),
+                    doubledLeadingErrors(s, h.voicing)
+                )
+            )
+        )
+    )
+
+fun intervalClassBetween(
+    v: loom::voice::Voicing,
+    p: Nat,
+    q: Nat
+): Int = loom::pitch::intMod12(
+    loom::voice::voiceMidi(v, p) - loom::voice::voiceMidi(v, q)
+)
+
+fun parallelPair(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    p: Nat,
+    q: Nat
+): Bool {
+    var c1 = intervalClassBetween(v1, p, q)
+    var c2 = intervalClassBetween(v2, p, q)
+    loom::interval::isPerfectClass(c1) && loom::interval::isPerfectClass(c2) && loom::voice::sameDirection(v1, v2, p, q)
+}
+
+fun pairLabel(p: Nat, q: Nat): Str =
+    stdlib::strConcat(
+        loom::voice::voiceName(p),
+        stdlib::strConcat("-", loom::voice::voiceName(q))
+    )
+
+fun parallelErrors(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing
+): stdlib::List[Str] {
+    var e01: stdlib::List[Str] = if (parallelPair(v1, v2, 0, 1)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(0, 1)), stdlib::Nil) else stdlib::Nil
+    var e02: stdlib::List[Str] = if (parallelPair(v1, v2, 0, 2)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(0, 2)), stdlib::Nil) else stdlib::Nil
+    var e03: stdlib::List[Str] = if (parallelPair(v1, v2, 0, 3)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(0, 3)), stdlib::Nil) else stdlib::Nil
+    var e12: stdlib::List[Str] = if (parallelPair(v1, v2, 1, 2)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(1, 2)), stdlib::Nil) else stdlib::Nil
+    var e13: stdlib::List[Str] = if (parallelPair(v1, v2, 1, 3)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(1, 3)), stdlib::Nil) else stdlib::Nil
+    var e23: stdlib::List[Str] = if (parallelPair(v1, v2, 2, 3)) stdlib::Cons(stdlib::strConcat("平行五/八度 ", pairLabel(2, 3)), stdlib::Nil) else stdlib::Nil
+    stdlib::listAppend(
+        e01,
+        stdlib::listAppend(
+            e02,
+            stdlib::listAppend(
+                e03,
+                stdlib::listAppend(
+                    e12,
+                    stdlib::listAppend(e13, e23)
+                )
+            )
+        )
+    )
+}
+
+fun leapErrors(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing
+): stdlib::List[Str] {
+    var e0: stdlib::List[Str] = if (loom::voice::voiceDistance(v1, v2, 0) > 12) stdlib::Cons("S 跳进超过八度", stdlib::Nil) else stdlib::Nil
+    var e1: stdlib::List[Str] = if (loom::voice::voiceDistance(v1, v2, 1) > 12) stdlib::Cons("A 跳进超过八度", stdlib::Nil) else stdlib::Nil
+    var e2: stdlib::List[Str] = if (loom::voice::voiceDistance(v1, v2, 2) > 12) stdlib::Cons("T 跳进超过八度", stdlib::Nil) else stdlib::Nil
+    var e3: stdlib::List[Str] = if (loom::voice::voiceDistance(v1, v2, 3) > 12) stdlib::Cons("B 跳进超过八度", stdlib::Nil) else stdlib::Nil
+    stdlib::listAppend(e0, stdlib::listAppend(e1, stdlib::listAppend(e2, e3)))
+}
+
+fun voiceIsLeading(v: loom::voice::Voicing, part: Nat, lead: Int): Bool =
+    loom::pitch::midiClass(loom::voice::voiceMidi(v, part)) == lead
+
+fun voiceResolvesUp(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    part: Nat
+): Bool =
+    loom::voice::voiceMidi(v2, part) == loom::voice::voiceMidi(v1, part) + 1
+
+fun leadingBad(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    part: Nat,
+    lead: Int
+): Bool =
+    voiceIsLeading(v1, part, lead) && loom::pitch::boolNot(voiceResolvesUp(v1, v2, part))
+
+fun toneRuleErrors(
+    s: loom::scale::Scale,
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    tonicNext: Bool
+): stdlib::List[Str] {
+    if (loom::pitch::boolNot(tonicNext)) stdlib::Nil
+    else {
+        var lead = loom::pitch::pitchClass(loom::scale::leadingTone(s))
+        var e0: stdlib::List[Str] = if (leadingBad(v1, v2, 0, lead)) stdlib::Cons("S 导音未上行解决", stdlib::Nil) else stdlib::Nil
+        var e1: stdlib::List[Str] = if (leadingBad(v1, v2, 1, lead)) stdlib::Cons("A 导音未上行解决", stdlib::Nil) else stdlib::Nil
+        var e2: stdlib::List[Str] = if (leadingBad(v1, v2, 2, lead)) stdlib::Cons("T 导音未上行解决", stdlib::Nil) else stdlib::Nil
+        var e3: stdlib::List[Str] = if (leadingBad(v1, v2, 3, lead)) stdlib::Cons("B 导音未上行解决", stdlib::Nil) else stdlib::Nil
+        stdlib::listAppend(e0, stdlib::listAppend(e1, stdlib::listAppend(e2, e3)))
+    }
+}
+
+fun voiceHasSeventh(
+    chord: loom::chord::Chord,
+    v: loom::voice::Voicing,
+    part: Nat
+): Bool =
+    loom::chord::chordDegreeOfPitch(chord, loom::voice::voicePitch(v, part)) == 4
+
+fun voiceResolvesDown(
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    part: Nat
+): Bool =
+    loom::voice::voiceMidi(v2, part) <= loom::voice::voiceMidi(v1, part) - 1
+
+fun seventhBad(
+    prevChord: loom::chord::Chord,
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing,
+    part: Nat
+): Bool =
+    voiceHasSeventh(prevChord, v1, part) && loom::pitch::boolNot(voiceResolvesDown(v1, v2, part))
+
+fun seventhErrors(
+    prevChord: loom::chord::Chord,
+    v1: loom::voice::Voicing,
+    v2: loom::voice::Voicing
+): stdlib::List[Str] {
+    if (loom::pitch::boolNot(loom::chord::isSeventhQuality(prevChord.quality))) stdlib::Nil
+    else {
+        var e0: stdlib::List[Str] = if (seventhBad(prevChord, v1, v2, 0)) stdlib::Cons("S 七音未下行解决", stdlib::Nil) else stdlib::Nil
+        var e1: stdlib::List[Str] = if (seventhBad(prevChord, v1, v2, 1)) stdlib::Cons("A 七音未下行解决", stdlib::Nil) else stdlib::Nil
+        var e2: stdlib::List[Str] = if (seventhBad(prevChord, v1, v2, 2)) stdlib::Cons("T 七音未下行解决", stdlib::Nil) else stdlib::Nil
+        var e3: stdlib::List[Str] = if (seventhBad(prevChord, v1, v2, 3)) stdlib::Cons("B 七音未下行解决", stdlib::Nil) else stdlib::Nil
+        stdlib::listAppend(e0, stdlib::listAppend(e1, stdlib::listAppend(e2, e3)))
+    }
+}
+
+fun transitionErrors(
+    s: loom::scale::Scale,
+    h1: loom::voice::Harmonized,
+    h2: loom::voice::Harmonized
+): stdlib::List[Str] {
+    var tonicNext = loom::pitch::pitchClass(h2.chord.rootPitch) == loom::pitch::pitchClass(s.tonic)
+    stdlib::listAppend(
+        parallelErrors(h1.voicing, h2.voicing),
+        stdlib::listAppend(
+            leapErrors(h1.voicing, h2.voicing),
+            stdlib::listAppend(
+                toneRuleErrors(s, h1.voicing, h2.voicing, tonicNext),
+                seventhErrors(h1.chord, h1.voicing, h2.voicing)
+            )
+        )
+    )
+}
+
+fun progressionErrors(
+    s: loom::scale::Scale,
+    events: stdlib::List[loom::voice::Harmonized]
+): stdlib::List[Str] = when(events) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> stdlib::listAppend(
+        harmonizedErrors(s, h),
+        stdlib::listAppend(
+            nextErrors(s, h, t),
+            progressionErrors(s, t)
+        )
+    )
+}
+
+fun nextErrors(
+    s: loom::scale::Scale,
+    h1: loom::voice::Harmonized,
+    rest: stdlib::List[loom::voice::Harmonized]
+): stdlib::List[Str] = when(rest) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h2, _) -> transitionErrors(s, h1, h2)
+}
+
+fun progressionValid(
+    s: loom::scale::Scale,
+    events: stdlib::List[loom::voice::Harmonized]
+): Bool = stdlib::listIsEmpty(progressionErrors(s, events))
+
+fun errorReport(errors: stdlib::List[Str]): Str =
+    if (stdlib::listIsEmpty(errors)) "PASS"
+    else stdlib::strJoin(errors, "; ")
+
+
+
+

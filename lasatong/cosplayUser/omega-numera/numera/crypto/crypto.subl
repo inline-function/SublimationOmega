@@ -1,0 +1,135 @@
+// numera.crypto — RSA 与 Diffie–Hellman 的玩具实现
+//
+// 这是教学演示，不追求侧信道安全，也不生成随机密钥。
+// 素数、指数都由调用方给定，便于复现实验。
+
+struct RsaPublic(n: stdlib::List[Nat], e: Nat)
+
+struct RsaPrivate(n: stdlib::List[Nat], d: stdlib::List[Nat])
+
+struct RsaKey(
+    pub: RsaPublic,
+    prv: RsaPrivate,
+    p: stdlib::List[Nat],
+    q: stdlib::List[Nat],
+    phi: stdlib::List[Nat]
+)
+
+fun makeRsaKey(
+    p: stdlib::List[Nat],
+    q: stdlib::List[Nat],
+    e: Nat
+): RsaKey {
+    var n = numera::bignum::mulBig(p, q)
+    var p1 = numera::bignum::subSmall(p, 1)
+    var q1 = numera::bignum::subSmall(q, 1)
+    var phi = numera::bignum::mulBig(p1, q1)
+    var d = numera::modular::modInverse(
+        numera::digits::fromNat(e),
+        phi
+    )
+    RsaKey(
+        RsaPublic(n, e),
+        RsaPrivate(n, d),
+        p,
+        q,
+        phi
+    )
+}
+
+fun keyN(k: RsaKey): stdlib::List[Nat] = k.pub.n
+
+fun keyE(k: RsaKey): Nat = k.pub.e
+
+fun keyD(k: RsaKey): stdlib::List[Nat] = k.prv.d
+
+fun keyP(k: RsaKey): stdlib::List[Nat] = k.p
+
+fun keyQ(k: RsaKey): stdlib::List[Nat] = k.q
+
+fun keyPhi(k: RsaKey): stdlib::List[Nat] = k.phi
+
+fun rsaEncrypt(
+    k: RsaKey,
+    message: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    numera::modular::modPow(message, k.pub.e, k.pub.n)
+
+fun rsaDecrypt(
+    k: RsaKey,
+    cipher: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    numera::modular::modPowBigExp(cipher, k.prv.d, k.prv.n)
+
+fun rsaSign(
+    k: RsaKey,
+    message: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    numera::modular::modPowBigExp(message, k.prv.d, k.prv.n)
+
+fun rsaVerify(
+    k: RsaKey,
+    message: stdlib::List[Nat],
+    signature: stdlib::List[Nat]
+): Bool =
+    numera::bignum::bigEq(
+        numera::modular::modPow(signature, k.pub.e, k.pub.n),
+        message
+    )
+
+fun rsaRoundTrip(
+    k: RsaKey,
+    message: stdlib::List[Nat]
+): Bool =
+    numera::bignum::bigEq(
+        rsaDecrypt(k, rsaEncrypt(k, message)),
+        message
+    )
+
+// 最小公倍数版本，便于展示 λ(n)。
+fun rsaLambda(k: RsaKey): stdlib::List[Nat] =
+    numera::modular::lcmBig(
+        numera::bignum::subSmall(k.p, 1),
+        numera::bignum::subSmall(k.q, 1)
+    )
+
+// Diffie–Hellman：公开 g 和 p，双方各自私藏一个 Nat。
+fun dhPublic(
+    g: stdlib::List[Nat],
+    secret: Nat,
+    p: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    numera::modular::modPow(g, secret, p)
+
+fun dhShared(
+    otherPublic: stdlib::List[Nat],
+    secret: Nat,
+    p: stdlib::List[Nat]
+): stdlib::List[Nat] =
+    numera::modular::modPow(otherPublic, secret, p)
+
+fun dhAgree(
+    g: stdlib::List[Nat],
+    p: stdlib::List[Nat],
+    aliceSecret: Nat,
+    bobSecret: Nat
+): Bool {
+    var alicePub = dhPublic(g, aliceSecret, p)
+    var bobPub = dhPublic(g, bobSecret, p)
+    numera::bignum::bigEq(
+        dhShared(bobPub, aliceSecret, p),
+        dhShared(alicePub, bobSecret, p)
+    )
+}
+
+// 用一个十进制数当消息，方便打印。
+fun rsaMessage(n: Nat): stdlib::List[Nat] =
+    numera::digits::fromNat(n)
+
+fun rsaCipherText(k: RsaKey, message: Nat): Str =
+    numera::digits::toStrBig(
+        rsaEncrypt(k, rsaMessage(message))
+    )
+
+fun rsaPlainText(k: RsaKey, cipher: stdlib::List[Nat]): Str =
+    numera::digits::toStrBig(rsaDecrypt(k, cipher))

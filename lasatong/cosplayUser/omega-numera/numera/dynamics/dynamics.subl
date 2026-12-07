@@ -1,0 +1,188 @@
+// numera.dynamics — 数字动力学小实验
+//
+// Collatz、回文数（reverse-and-add）、快乐数。全部用大数或
+// 小 Nat，递归深度都控制在几百以内。
+
+struct CollatzRun(steps: Nat, peak: stdlib::List[Nat])
+
+fun collatzNext(n: Nat): Nat =
+    if (numera::digits::natMod2(n) == 0)
+        numera::digits::natDiv2(n)
+    else 3 * n + 1
+
+fun collatzStepsNat(n: Nat, fuel: Nat): Nat =
+    if (n == 1) 0
+    else if (fuel == 0) 0
+    else 1 + collatzStepsNat(collatzNext(n), fuel - 1)
+
+fun collatzNextBig(n: stdlib::List[Nat]): stdlib::List[Nat] =
+    if (numera::bignum::isEvenBig(n))
+        numera::bignum::divBy2(n)
+    else numera::bignum::addSmall(numera::bignum::mulSmall(n, 3), 1)
+
+fun collatzRunBig(
+    n: stdlib::List[Nat],
+    fuel: Nat
+): CollatzRun =
+    collatzRunLoop(
+        n,
+        fuel,
+        0,
+        n
+    )
+
+fun collatzRunLoop(
+    n: stdlib::List[Nat],
+    fuel: Nat,
+    steps: Nat,
+    peak: stdlib::List[Nat]
+): CollatzRun {
+    if (numera::bignum::bigEq(n, numera::digits::oneBig())) CollatzRun(steps, peak)
+    else if (fuel == 0) CollatzRun(steps, peak)
+    else {
+        var next = collatzNextBig(n)
+        collatzRunLoop(
+            next,
+            fuel - 1,
+            steps + 1,
+            numera::bignum::maxBig(peak, next)
+        )
+    }
+}
+
+fun runSteps(r: CollatzRun): Nat = r.steps
+
+fun runPeak(r: CollatzRun): stdlib::List[Nat] = r.peak
+
+// 在 [1, limit] 中找 Collatz 链最长的数。
+// 返回 (number, steps)。limit 建议 <= 3000（JS 递归深度限制）。
+fun longestCollatzBelow(
+    limit: Nat
+): stdlib::Pair[Nat, Nat] =
+    longestCollatzLoop(1, limit, limit, stdlib::Pair(1, 0))
+
+fun longestCollatzLoop(
+    i: Nat,
+    limit: Nat,
+    fuel: Nat,
+    best: stdlib::Pair[Nat, Nat]
+): stdlib::Pair[Nat, Nat] {
+    if (fuel == 0) best
+    else if (i > limit) best
+    else {
+        var s = collatzStepsNat(i, 4000)
+        var best2 = if (s > best.second) stdlib::Pair(i, s) else best
+        longestCollatzLoop(i + 1, limit, fuel - 1, best2)
+    }
+}
+
+// 回文数与 reverse-and-add。
+fun isPalindromeBig(n: stdlib::List[Nat]): Bool =
+    numera::bignum::bigEq(
+        n,
+        numera::bignum::reverseBig(n)
+    )
+
+fun reverseAddSteps(
+    n: stdlib::List[Nat],
+    fuel: Nat
+): Nat =
+    if (isPalindromeBig(n)) 0
+    else if (fuel == 0) 0
+    else 1 + reverseAddSteps(
+        numera::bignum::addBig(
+            n,
+            numera::bignum::reverseBig(n)
+        ),
+        fuel - 1
+    )
+
+// 快乐数：反复把数字换成各位平方和。
+fun happyStep(n: Nat): Nat = happyStepDigits(
+    numera::digits::fromNat(n),
+    0
+)
+
+fun happyStepDigits(
+    xs: stdlib::List[Nat],
+    acc: Nat
+): Nat = when(xs) {
+    stdlib::Nil -> acc
+    is stdlib::Cons(h, t) -> happyStepDigits(t, acc + h * h)
+}
+
+fun isHappy(n: Nat, fuel: Nat): Bool =
+    if (n == 1) True
+    else if (n == 4) False
+    else if (fuel == 0) False
+    else isHappy(happyStep(n), fuel - 1)
+
+fun happyNumbersUpTo(limit: Nat): stdlib::List[Nat] =
+    happyLoop(1, limit, limit, stdlib::Nil)
+
+fun happyLoop(
+    n: Nat,
+    limit: Nat,
+    fuel: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (fuel == 0) stdlib::listReverse(acc)
+    else if (n > limit) stdlib::listReverse(acc)
+    else happyLoop(
+        n + 1,
+        limit,
+        fuel - 1,
+        if (isHappy(n, 200)) stdlib::Cons(n, acc) else acc
+    )
+}
+
+// 数字的“自幂数”检查（Armstrong 数）。
+fun isArmstrong(n: Nat): Bool {
+    var digits = numera::digits::fromNat(n)
+    var k = numera::digits::digitCount(digits)
+    armstrongSum(digits, k) == n
+}
+
+fun armstrongSum(xs: stdlib::List[Nat], k: Nat): Nat = when(xs) {
+    stdlib::Nil -> 0
+    is stdlib::Cons(h, t) -> numera::primes::natPow(h, k) + armstrongSum(t, k)
+}
+
+fun armstrongBelow(limit: Nat): stdlib::List[Nat] =
+    armstrongChunks(1, limit, limit / 500 + 1, stdlib::Nil)
+
+// 分块扫描，避免一次递归 10000 层把 JS 调用栈撑爆。
+fun armstrongChunks(
+    start: Nat,
+    limit: Nat,
+    chunks: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::List[Nat] {
+    if (chunks == 0) stdlib::listReverse(acc)
+    else if (start > limit) stdlib::listReverse(acc)
+    else {
+        var block = armstrongBlock(start, limit, 500, acc)
+        armstrongChunks(
+            block.second,
+            limit,
+            chunks - 1,
+            block.first
+        )
+    }
+}
+
+fun armstrongBlock(
+    n: Nat,
+    limit: Nat,
+    remaining: Nat,
+    acc: stdlib::List[Nat]
+): stdlib::Pair[stdlib::List[Nat], Nat] {
+    if (remaining == 0) stdlib::Pair(acc, n)
+    else if (n > limit) stdlib::Pair(acc, n)
+    else armstrongBlock(
+        n + 1,
+        limit,
+        remaining - 1,
+        if (isArmstrong(n)) stdlib::Cons(n, acc) else acc
+    )
+}

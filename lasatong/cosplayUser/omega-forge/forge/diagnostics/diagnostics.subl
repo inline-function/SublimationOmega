@@ -1,0 +1,104 @@
+// forge.diagnostics — 解释“为什么是这个版本/为什么失败”
+
+fun reqConstraints(
+    target: Nat,
+    reqs: stdlib::List[forge::resolve::Req]
+): stdlib::List[forge::constraint::Constraint] = when(reqs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) -> if (h.target == target) stdlib::Cons(h.constraint, reqConstraints(target, t)) else reqConstraints(target, t)
+}
+
+fun selectedVersionText(
+    r: forge::resolve::SolveResult,
+    id: Nat
+): Str = selectedVersionLoop(r.selected, id)
+
+fun selectedVersionLoop(
+    xs: stdlib::List[forge::resolve::Selection],
+    id: Nat
+): Str = when(xs) {
+    stdlib::Nil -> "(未选中)"
+    is stdlib::Cons(h, t) -> if (h.pkg.id == id) forge::version::versionText(h.pkg.version) else selectedVersionLoop(t, id)
+}
+
+fun whyText(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req],
+    target: Nat
+): Str {
+    var r = forge::resolve::resolve(reg, roots)
+    var cs = reqConstraints(target, roots)
+    var candidates = forge::resolve::candidatesFor(reg, target, roots)
+    stdlib::strConcat(
+        stdlib::strConcat(
+            stdlib::strConcat("目标 ", forge::registry::nameOfId(reg, target)),
+            "\n  根约束："
+        ),
+        stdlib::strConcat(
+            forge::constraint::constraintsText(cs),
+            stdlib::strConcat(
+                stdlib::strConcat(
+                    "\n  交集：",
+                    forge::rangeops::intersectionText(cs)
+                ),
+                stdlib::strConcat(
+                    stdlib::strConcat(
+                        "\n  候选：",
+                        forge::version::versionListText(candidates)
+                    ),
+                    stdlib::strConcat(
+                        stdlib::strConcat(
+                            "\n  选中：",
+                            selectedVersionText(r, target)
+                        ),
+                        "\n"
+                    )
+                )
+            )
+        )
+    )
+}
+
+fun printWhy(
+    reg: stdlib::List[forge::pkg::Package],
+    roots: stdlib::List[forge::resolve::Req],
+    target: Nat
+): IO[Null] = print(whyText(reg, roots, target))
+
+fun conflictHeadline(r: forge::resolve::SolveResult): Str =
+    if (r.ok) "resolution ok"
+    else if (stdlib::listIsEmpty(r.conflict)) "resolution failed"
+    else when(r.conflict) {
+        stdlib::Nil -> "resolution failed"
+        is stdlib::Cons(h, _) -> h
+    }
+
+fun failureLineCount(r: forge::resolve::SolveResult): Nat =
+    stdlib::listLength(r.conflict)
+
+fun cycleDiagnostic(
+    reg: stdlib::List[forge::pkg::Package],
+    b: forge::graph::BuildResult
+): Str =
+    if (b.ok) "no cycle"
+    else stdlib::strConcat(
+        "cycle: ",
+        forge::render::cycleText(reg, b.cycle)
+    )
+
+fun selectionCount(r: forge::resolve::SolveResult): Nat =
+    stdlib::listLength(r.selected)
+
+fun resultSummary(r: forge::resolve::SolveResult): Str =
+    if (r.ok) stdlib::strConcat(
+        "resolved ",
+        stdlib::strConcat(toStr(selectionCount(r)), " packages")
+    )
+    else stdlib::strConcat(
+        "conflict with ",
+        stdlib::strConcat(toStr(failureLineCount(r)), " diagnostic lines")
+    )
+
+fun printResultSummary(r: forge::resolve::SolveResult): IO[Null] =
+    print(resultSummary(r))
+
