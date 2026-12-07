@@ -21,6 +21,22 @@ proof state on top of the existing editing and navigation features.
 The server advertises the custom entry points under
 `capabilities.experimental.subl`.
 
+## Completion and hover
+
+- Engine builtins `print` and `toStr` complete even though they have no source
+  declaration; they also have hover text and signature help.
+- Inside a `do` block, IO-returning functions and `print` are ranked first.
+- Type positions (`param: …`, `var x: …`, return types) only offer type-like
+  symbols and primitive types.
+- Completion is suppressed inside string literals and comments.
+- Trigger characters include `.`, `:`, `#`, `{`, `(`, `,`, `@` and `=`.
+- Hover uses the token under the cursor as its range, shows the symbol kind and
+  signature, and includes contiguous `//` documentation comments. Hovering an
+  identifier inside a proof statement prefers the identifier's own info; the
+  full proof state is shown on `∴` / `∵` and on whitespace.
+- Hover honors the client's `textDocument.hover.contentFormat`; clients that
+  only accept plain text get a Markdown-stripped fallback.
+
 ## `subl/proofState`
 
 Request params are the standard `TextDocumentPositionParams`:

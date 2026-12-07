@@ -25,9 +25,15 @@ framing errors go to stderr.
   preserved.
 - Navigation: hover, definition, type definition, references, document
   highlights, document symbols and workspace symbols.
-- Language features: completion (scope- and type-aware), signature help
-  (functions and struct constructors), rename + prepare rename (globals and
-  scope-aware locals), call hierarchy.
+- Language features: completion (scope- and type-aware, including do-block
+  IO ranking), signature help (functions, struct constructors and engine
+  builtins `print`/`toStr`), rename + prepare rename (globals and scope-aware
+  locals), call hierarchy.
+- Hover shows the symbol kind, signature and contiguous `//` documentation,
+  uses the token under the cursor as its range, and falls back to plain text
+  when the client does not accept Markdown. `print`/`toStr` and primitive types
+  have built-in explanations. Hovering an identifier inside a proof statement
+  shows that identifier's info instead of the whole proof state.
 - Editing: diagnostic-driven quick fixes (unknown names/fields/methods,
   module-qualified names, exhaustiveness, missing `axiom`, proof-strategy
   switches), generated function/struct/contract skeletons, document and range
@@ -66,8 +72,9 @@ framing errors go to stderr.
   when only one file changed. The parse cache (and signature short-circuit)
   removes lexing/parsing work and all work for no-op edits, but there is no
   per-file lowering API in `subl-frontend` to reuse.
-- Hover does not resolve host `@root` builtins unless they appear in the IR
-  symbol table.
+- Hover covers the engine builtins `print`/`toStr`; other host `@root` builtins
+  are resolved when they appear in the IR symbol table (for example after
+  mounting `stdlib`).
 - Formatting intentionally normalizes only trailing whitespace and the final
   newline; it is not a full pretty-printer.
 - Cancellation is cooperative between messages (the server is single-threaded),

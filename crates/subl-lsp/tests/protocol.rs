@@ -333,6 +333,78 @@ fn hover_definition_symbols_completion_signature_and_navigation() {
 }
 
 #[test]
+fn hover_falls_back_to_plain_text_when_client_does_not_support_markdown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let uri = Url::from_file_path(dir.path().join("main.subl")).expect("uri");
+    let root_uri = Url::from_directory_path(dir.path()).expect("root uri");
+    let source =
+        "fun add(a: Nat, b: Nat): Nat = a + b\n\nfun main(): IO[Null] = print(toStr(add(1, 2)))\n";
+    let (line, character) = position_of(source, "add(1, 2)");
+    let messages = run_session(&[
+        Message::request(
+            json!(1),
+            "initialize",
+            Some(json!({
+                "processId": null,
+                "rootUri": root_uri,
+                "capabilities": {
+                    "textDocument": {
+                        "hover": { "contentFormat": ["plaintext"] }
+                    }
+                }
+            })),
+        ),
+        open(&uri, source),
+        position_request(2, "textDocument/hover", &uri, line, character + 1),
+        shutdown(3),
+    ]);
+    let hover = response(&messages, 2);
+    assert_eq!(hover["contents"]["kind"], json!("plaintext"));
+    let value = hover["contents"]["value"].as_str().expect("hover value");
+    assert!(!value.contains("**"), "{value}");
+    assert!(!value.contains("```"), "{value}");
+    assert!(value.contains("function add"), "{value}");
+}
+
+#[test]
+fn completion_hover_and_signature_help_cover_do_and_builtins() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let uri = Url::from_file_path(dir.path().join("main.subl")).expect("uri");
+    let source = "fun main(): IO[Null] = do {\n    print(toStr(1))\n}\n";
+    let (line, character) = position_of(source, "print");
+    let messages = run_session(&[
+        initialize(1, dir.path()),
+        open(&uri, source),
+        position_request(2, "textDocument/completion", &uri, line, character),
+        position_request(3, "textDocument/hover", &uri, line, character + 2),
+        position_request(4, "textDocument/signatureHelp", &uri, line, character + 6),
+        shutdown(5),
+    ]);
+
+    let completion = response(&messages, 2);
+    let labels: Vec<&str> = completion
+        .as_array()
+        .expect("completion")
+        .iter()
+        .filter_map(|item| item["label"].as_str())
+        .collect();
+    assert!(labels.contains(&"print"), "labels: {labels:?}");
+    assert!(labels.contains(&"toStr"), "labels: {labels:?}");
+
+    let hover = response(&messages, 3);
+    let hover_text = hover["contents"]["value"].as_str().expect("hover");
+    assert!(hover_text.contains("builtin"), "hover: {hover_text}");
+    assert!(hover_text.contains("IO[Null]"), "hover: {hover_text}");
+
+    let signature = response(&messages, 4);
+    let label = signature["signatures"][0]["label"]
+        .as_str()
+        .expect("signature label");
+    assert!(label.contains("print"), "signature: {label}");
+    assert!(label.contains("IO[Null]"), "signature: {label}");
+}
+
+#[test]
 fn proof_state_and_analysis_stats_requests() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.subl");

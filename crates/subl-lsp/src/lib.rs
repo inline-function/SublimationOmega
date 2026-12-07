@@ -5,6 +5,7 @@
 //! (compile/cache plus span mapping) and protocol handlers.
 
 pub mod analysis;
+pub mod builtins;
 pub mod context;
 pub mod documents;
 pub mod handlers;

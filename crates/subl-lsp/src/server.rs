@@ -53,6 +53,7 @@ pub struct Server<R: BufRead, W: Write> {
     cancelled: HashSet<String>,
     published: BTreeSet<String>,
     config: Value,
+    hover_markdown: bool,
     exit_code: i32,
     next_request_id: i64,
 }
@@ -70,6 +71,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
             cancelled: HashSet::new(),
             published: BTreeSet::new(),
             config: Value::Null,
+            hover_markdown: true,
             exit_code: 0,
             next_request_id: 0,
         }
@@ -187,7 +189,8 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let unit = self.unit_for_uri(&uri)?;
                 let ir = self.ir_for(&unit)?;
                 let doc = self.document(&uri)?;
-                to_value(handlers::hover(ir.as_ref(), &unit, doc, position))
+                let hover = handlers::hover(ir.as_ref(), &unit, doc, position);
+                to_value(hover.map(|hover| adapt_hover(hover, self.hover_markdown)))
             }
             "subl/proofState" => {
                 let params: lsp_types::TextDocumentPositionParams = parse_params(params)?;
@@ -508,6 +511,18 @@ impl<R: BufRead, W: Write> Server<R, W> {
         if let Some(options) = &params.initialization_options {
             self.config = options.clone();
         }
+        self.hover_markdown = params
+            .capabilities
+            .text_document
+            .as_ref()
+            .and_then(|text_document| text_document.hover.as_ref())
+            .and_then(|hover| hover.content_format.as_ref())
+            .map(|formats| {
+                formats
+                    .iter()
+                    .any(|format| matches!(format, lsp_types::MarkupKind::Markdown))
+            })
+            .unwrap_or(true);
         self.initialized = true;
 
         let result = InitializeResult {
@@ -993,6 +1008,49 @@ fn collect_source_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn adapt_hover(hover: lsp_types::Hover, markdown: bool) -> lsp_types::Hover {
+    if markdown {
+        return hover;
+    }
+    let lsp_types::Hover { contents, range } = hover;
+    let contents = match contents {
+        lsp_types::HoverContents::Markup(content) => {
+            lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
+                kind: lsp_types::MarkupKind::PlainText,
+                value: markdown_to_plain(&content.value),
+            })
+        }
+        other => other,
+    };
+    lsp_types::Hover { contents, range }
+}
+
+fn markdown_to_plain(markdown: &str) -> String {
+    let mut out = String::new();
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        let value = if in_fence {
+            line.to_string()
+        } else {
+            line.trim_start_matches('#')
+                .trim_start()
+                .replace("**", "")
+                .replace('`', "")
+                .replace("---", "")
+        };
+        if !value.trim().is_empty() {
+            out.push_str(value.trim_end());
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
+}
+
 fn server_capabilities() -> ServerCapabilities {
     ServerCapabilities {
         position_encoding: Some(PositionEncodingKind::UTF16),
@@ -1008,7 +1066,16 @@ fn server_capabilities() -> ServerCapabilities {
         selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".to_string(), ":".to_string(), "#".to_string()]),
+            trigger_characters: Some(vec![
+                ".".to_string(),
+                ":".to_string(),
+                "#".to_string(),
+                "{".to_string(),
+                "(".to_string(),
+                ",".to_string(),
+                "@".to_string(),
+                "=".to_string(),
+            ]),
             resolve_provider: Some(false),
             ..CompletionOptions::default()
         }),
@@ -1109,6 +1176,17 @@ mod tests {
         assert!(capabilities.references_provider.is_some());
         assert!(capabilities.document_symbol_provider.is_some());
         assert!(capabilities.completion_provider.is_some());
+        let triggers = capabilities
+            .completion_provider
+            .as_ref()
+            .and_then(|provider| provider.trigger_characters.as_ref())
+            .expect("completion triggers");
+        for trigger in ["{", "(", ",", "@", "="] {
+            assert!(
+                triggers.contains(&trigger.to_string()),
+                "missing trigger {trigger}"
+            );
+        }
         assert!(capabilities.rename_provider.is_some());
         assert!(capabilities.semantic_tokens_provider.is_some());
         assert!(capabilities.inlay_hint_provider.is_some());
