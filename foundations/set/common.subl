@@ -1,0 +1,154 @@
+// 常用集合定理库 / Common set theorem library
+//
+// 本模块收集集合论基础层的常用引理：子集的自反性、空集、二元并、二元交，
+// 以及配对与并集的成员引入规则。命题统一使用 `p<a, b>` 形式书写，
+// 它是 `p(a, b) = True` 的简写，读起来更接近通常的数学记号。
+// This module collects frequently used lemmas of the set-theoretic core:
+// reflexivity of inclusion, the empty set, binary union and intersection,
+// and membership introduction rules for pairing and union. Propositions use
+// the `p<a, b>` form, shorthand for `p(a, b) = True`, which reads like the
+// usual mathematical notation.
+
+// 中文：二元并，`myJoin(a, b) = ⋃ {a, b}`。
+// EN: Binary union, `myJoin(a, b) = ⋃ {a, b}`.
+fun myJoin(a: foundations::Set, b: foundations::Set): foundations::Set =
+    foundations::myUnion(foundations::myPair(a, b))
+
+// 中文：二元交，`myInter(a, b) = { x ∈ a | x ∈ b }`（以集合编码谓词）。
+// EN: Binary intersection, `myInter(a, b) = { x ∈ a | x ∈ b }` with a
+// EN: set-coded predicate.
+fun myInter(a: foundations::Set, b: foundations::Set): foundations::Set =
+    foundations::mySep(a, b)
+
+// 中文：子集关系是自反的，即 `a ⊆ a`。
+// EN: Inclusion is reflexive, i.e. `a ⊆ a`.
+@theorem
+fun subsetRefl(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::mySubset<a, a>> {
+    #decide[foundations::mySubset<a, a>]
+}
+
+// 中文：空集是任何集合的子集，即 `∅ ⊆ a`。
+// EN: The empty set is a subset of every set, i.e. `∅ ⊆ a`.
+@theorem
+fun emptySubset(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::mySubset<foundations::myEmpty(), a>> {
+    #decide[foundations::mySubset<foundations::myEmpty(), a>]
+}
+
+// 中文：`a` 是配对 `{a, b}` 的成员。
+// EN: `a` is a member of the pair `{a, b}`.
+@theorem
+fun pairLeftMem(a: foundations::Set, b: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set)>:
+    Null<foundations::myMem<a, foundations::myPair(a, b)>> {
+    #inst[foundations::myMem<a, foundations::myPair(a, b)>]
+}
+
+// 中文：`b` 是配对 `{a, b}` 的成员。
+// EN: `b` is a member of the pair `{a, b}`.
+@theorem
+fun pairRightMem(a: foundations::Set, b: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set)>:
+    Null<foundations::myMem<b, foundations::myPair(a, b)>> {
+    #inst[foundations::myMem<b, foundations::myPair(a, b)>]
+}
+
+// 中文：若 `x ∈ a`，则 `x` 属于二元并 `a ∪ b`。
+// EN: If `x ∈ a`, then `x` belongs to the binary union `a ∪ b`.
+@theorem
+fun unionIntroLeft(a: foundations::Set, b: foundations::Set, x: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set) ∧ (x : foundations::Set) ∧
+     foundations::myMem<x, a>>:
+    Null<foundations::myMem<x, myJoin(a, b)>> {
+    #inst[foundations::myMem<a, foundations::myPair(a, b)>]
+    #inst[foundations::myMem<x, myJoin(a, b)>]
+}
+
+// 中文：若 `x ∈ b`，则 `x` 属于二元并 `a ∪ b`。
+// EN: If `x ∈ b`, then `x` belongs to the binary union `a ∪ b`.
+@theorem
+fun unionIntroRight(a: foundations::Set, b: foundations::Set, x: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set) ∧ (x : foundations::Set) ∧
+     foundations::myMem<x, b>>:
+    Null<foundations::myMem<x, myJoin(a, b)>> {
+    #inst[foundations::myMem<b, foundations::myPair(a, b)>]
+    #inst[foundations::myMem<x, myJoin(a, b)>]
+}
+
+// 中文：并集在左侧单调，即 `a ⊆ a ∪ b`。
+// EN: Union is monotone on the left, i.e. `a ⊆ a ∪ b`.
+@theorem
+fun subsetUnionLeft(a: foundations::Set, b: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set)>:
+    Null<foundations::mySubset<a, myJoin(a, b)>> {
+    #inst[(∀ x. (x : foundations::Set) →
+        foundations::myMem<x, a> → foundations::myMem<x, myJoin(a, b)>)]
+    #inst[foundations::mySubset<a, myJoin(a, b)>]
+}
+
+// 中文：并集在右侧单调，即 `b ⊆ a ∪ b`。
+// EN: Union is monotone on the right, i.e. `b ⊆ a ∪ b`.
+@theorem
+fun subsetUnionRight(a: foundations::Set, b: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set)>:
+    Null<foundations::mySubset<b, myJoin(a, b)>> {
+    #inst[(∀ x. (x : foundations::Set) →
+        foundations::myMem<x, b> → foundations::myMem<x, myJoin(a, b)>)]
+    #inst[foundations::mySubset<b, myJoin(a, b)>]
+}
+
+// 中文：若 `x` 同时属于 `a` 与 `b`，则 `x ∈ a ∩ b`。
+// EN: If `x` belongs to both `a` and `b`, then `x ∈ a ∩ b`.
+@theorem
+fun interIntro(a: foundations::Set, b: foundations::Set, x: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set) ∧ (x : foundations::Set) ∧
+     foundations::myMem<x, a> ∧ foundations::myMem<x, b>>:
+    Null<foundations::myMem<x, myInter(a, b)>> {
+    #inst[foundations::myMem<x, myInter(a, b)>]
+}
+
+// 中文：空集没有成员，即 `x ∉ ∅`。
+// EN: The empty set has no members, i.e. `x ∉ ∅`.
+@theorem
+fun emptyMemFalse(a: foundations::Set, x: foundations::Set)
+    <(a : foundations::Set) ∧ (x : foundations::Set)>:
+    Null<foundations::myMem(x, foundations::myEmpty()) = False> {
+    #inst[foundations::myMem(x, foundations::myEmpty()) = False]
+}
+
+// 中文：配对 `{a, b}` 的成员只能是 `a` 或 `b`。
+// EN: Every member of the pair `{a, b}` is `a` or `b`.
+@theorem
+fun pairElimMem(a: foundations::Set, b: foundations::Set, x: foundations::Set)
+    <(a : foundations::Set) ∧ (b : foundations::Set) ∧ (x : foundations::Set) ∧
+     foundations::myMem<x, foundations::myPair(a, b)>>:
+    Null<(x = a ∨ x = b)> {
+    #inst[(x = a ∨ x = b)]
+}
+
+// 中文：`a` 是单点集 `{a}` 的成员。
+// EN: `a` is a member of the singleton `{a}`.
+@theorem
+fun singletonSelfMem(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::myMem<a, foundations::mySingleton(a)>> {
+    #inst[foundations::myMem<a, foundations::mySingleton(a)>]
+}
+
+// 中文：任何集合都属于自己的幂集，即 `a ∈ 𝒫(a)`。
+// EN: Every set belongs to its own power set, i.e. `a ∈ 𝒫(a)`.
+@theorem
+fun selfMemPower(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::myMem<a, foundations::myPower(a)>> {
+    #decide[foundations::mySubset<a, a>]
+    #inst[foundations::myMem<a, foundations::myPower(a)>]
+}
+
+// 中文：空集属于任何幂集，即 `∅ ∈ 𝒫(a)`。
+// EN: The empty set belongs to every power set, i.e. `∅ ∈ 𝒫(a)`.
+@theorem
+fun emptyMemPower(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::myMem<foundations::myEmpty(), foundations::myPower(a)>> {
+    #decide[foundations::mySubset<foundations::myEmpty(), a>]
+    #inst[foundations::myMem<foundations::myEmpty(), foundations::myPower(a)>]
+}

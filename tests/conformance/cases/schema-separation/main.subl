@@ -1,0 +1,29 @@
+// Restricted `∀@P` schema instantiation: the Separation schema is matched
+// against the goal, with `P(x)` substituted by `mem(x, p) = True`.
+@opaque type Set
+@opaque fun mem(a: Set, b: Set): Bool
+
+axiom ∀@P. ∀ a. (a : Set) →
+    ∃ s. (s : Set) ∧
+        ∀ x. (x : Set) →
+            (mem(x, s) = True ↔ (mem(x, a) = True ∧ P(x)))
+
+@theorem
+fun sepSchema(a: Set, p: Set): Null<(∃ s. (s : Set) ∧
+        ∀ x. (x : Set) →
+            (mem(x, s) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))> {
+    axiom True
+}
+
+// Integration with existential elimination: the schema proves the source
+// existential, `obtain` introduces the witness, and the block re-exists it.
+@theorem
+fun sepObtain(a: Set, p: Set): Null<(∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))> {
+    obtain s from (∃ z. (z : Set) ∧ ∀ x. (x : Set) → (mem(x, z) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))) proving (∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))) with {
+        ∃ t = s . (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))
+    }
+}
+
+fun main(): IO[Null] = do {
+    print("schema separation ok")
+}

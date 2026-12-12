@@ -1,0 +1,14 @@
+// Atomic proposition declaration: no body, used as an uninterpreted relation.
+@opaque type U
+def rel(a: U, b: U)
+
+axiom ∀ a, b. (a : U) → (b : U) → rel<a, b> → rel<b, a>
+
+@theorem
+fun sym(a: U, b: U)<(a : U) ∧ (b : U) ∧ rel<a, b>>: Null<rel<b, a>> {
+    #decide[rel<b, a>]
+}
+
+fun main(): IO[Null] = do {
+    print("def atomic ok")
+}

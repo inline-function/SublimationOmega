@@ -1,0 +1,187 @@
+// Basic set-theoretic membership lemmas and P2 (zero ≠ succ n).
+// These use the focused `#inst` strategy plus definitional equalities.
+
+// 中文：`a` 是配对 {a,b} 的成员。
+// EN: `a` is a member of the pair {a, b}.
+@theorem
+fun pairLeft(a: foundations::Set, b: foundations::Set):
+    Null<foundations::myMem<a, foundations::myPair(a, b)>> {
+    #inst[foundations::myMem<a, foundations::myPair(a, b)>]
+}
+
+// 中文：n 属于其后继集合 succ(n)。
+// EN: n belongs to its successor set succ(n).
+@theorem
+fun succSelfMem(n: foundations::Set):
+    Null<foundations::myMem<n, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))>> {
+    #simp[foundations::myMem<n, foundations::myPair(n, n)>]
+    #inst[foundations::myMem<foundations::mySingleton(n), foundations::myPair(n, foundations::mySingleton(n))>]
+    #apply[foundations::myMem<n, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))>]
+}
+
+// 中文：空集不等于任何展开形式的集合后继。
+// EN: The empty set is not an unfolded successor.
+@theorem
+fun zeroNeSuccUnfolded(n: foundations::Set)
+    <foundations::myEmpty() = foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))>:
+    Null<False> {
+    succSelfMem(n)
+    #inst[foundations::myMem<n, foundations::myEmpty()>]
+    #inst[foundations::myMem(n, foundations::myEmpty()) = False]
+    #inst[False]
+}
+
+// P2: zero is not a successor.
+// 中文：零不是任何集合的后继（P2）。
+// EN: Zero is not the successor of any set (P2).
+@theorem
+fun myZeroNeSucc(n: foundations::Set)<foundations::myZero() = foundations::mySucc(n)>:
+    Null<False> {
+    #simp[foundations::myZero() = foundations::myEmpty()]
+    #simp[foundations::mySucc(n) = foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))]
+    #inst[foundations::myEmpty() = foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))]
+    zeroNeSuccUnfolded(n)
+}
+// 中文：b 是配对 {a,b} 的成员。
+// EN: b is a member of the pair {a, b}.
+@theorem
+fun pairRight(a: foundations::Set, b: foundations::Set):
+    Null<foundations::myMem<b, foundations::myPair(a, b)>> {
+    #inst[foundations::myMem<b, foundations::myPair(a, b)>]
+}
+
+// 中文：配对的成员只能是 a 或 b。
+// EN: Every member of {a, b} is a or b.
+@theorem
+fun pairElim(a: foundations::Set, b: foundations::Set, x: foundations::Set)
+    <foundations::myMem<x, foundations::myPair(a, b)>>:
+    Null<(x = a ∨ x = b)> {
+    #inst[(x = a ∨ x = b)]
+}
+
+// 中文：并集成员的见证集属于原集合族。
+// EN: The union witness of a member lies in the family.
+@theorem
+fun unionWitnessMem(a: foundations::Set, x: foundations::Set)
+    <foundations::myMem<x, foundations::myUnion(a)>>:
+    Null<foundations::myMem<foundations::myUnionWitness(a, x), a>> {
+    #inst[foundations::myMem<foundations::myUnionWitness(a, x), a>]
+}
+
+// 中文：并集成员属于它的见证集。
+// EN: A union member belongs to its witness set.
+@theorem
+fun unionWitnessElem(a: foundations::Set, x: foundations::Set)
+    <foundations::myMem<x, foundations::myUnion(a)>>:
+    Null<foundations::myMem<x, foundations::myUnionWitness(a, x)>> {
+    #inst[foundations::myMem<x, foundations::myUnionWitness(a, x)>]
+}
+
+// 中文：后继集合的成员要么在 n 中，要么等于 n。
+// EN: A member of succ(n) is in n or equals n.
+@theorem
+fun succMember(n: foundations::Set, m: foundations::Set)
+    <foundations::myMem<n, foundations::myUnion(foundations::myPair(m, foundations::mySingleton(m)))>>:
+    Null<(foundations::myMem<n, m> ∨ n = m)> {
+    unionWitnessMem(foundations::myPair(m, foundations::mySingleton(m)), n)
+    unionWitnessElem(foundations::myPair(m, foundations::mySingleton(m)), n)
+    pairElim(m, foundations::mySingleton(m), foundations::myUnionWitness(foundations::myPair(m, foundations::mySingleton(m)), n))
+    when[foundations::myUnionWitness(foundations::myPair(m, foundations::mySingleton(m)), n) = m ∨ foundations::myUnionWitness(foundations::myPair(m, foundations::mySingleton(m)), n) = foundations::mySingleton(m)] {
+        foundations::myUnionWitness(foundations::myPair(m, foundations::mySingleton(m)), n) = m -> {
+            #inst[foundations::myMem<n, m>]
+            ∴ (foundations::myMem<n, m> ∨ n = m)
+        }
+        foundations::myUnionWitness(foundations::myPair(m, foundations::mySingleton(m)), n) = foundations::mySingleton(m) -> {
+            #simp[foundations::mySingleton(m) = foundations::myPair(m, m)]
+            #inst[foundations::myMem<n, foundations::mySingleton(m)>]
+            #inst[foundations::myMem<n, foundations::myPair(m, m)>]
+            pairElim(m, m, n)
+            #inst[(n = m ∨ n = m)]
+            #inst[n = m]
+            #apply[(foundations::myMem<n, m> ∨ n = m)]
+        }
+    }
+}
+// 中文：myFound(a) 的元素不在 a 中。
+// EN: Elements of myFound(a) are not in a.
+@theorem
+fun foundElim(a: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (y : foundations::Set) ∧
+     (∃ x. (x : foundations::Set) ∧ foundations::myMem<x, a>) ∧
+     foundations::myMem<y, foundations::myFound(a)>>:
+    Null<foundations::myMem(y, a) = False> {
+    #apply[foundations::myMem(y, a) = False]
+}
+
+// 中文：不存在两个集合互相属于（无二循环）。
+// EN: No two sets are members of each other.
+@theorem
+fun noTwoCycle(n: foundations::Set, m: foundations::Set)
+    <foundations::myMem<n, m> ∧ foundations::myMem<m, n>>:
+    Null<False> {
+    ∃ x = n . (x : foundations::Set) ∧ foundations::myMem<x, foundations::myPair(n, m)>
+    #inst[foundations::myMem<foundations::myFound(foundations::myPair(n, m)), foundations::myPair(n, m)>]
+    pairElim(n, m, foundations::myFound(foundations::myPair(n, m)))
+    when[foundations::myFound(foundations::myPair(n, m)) = n ∨ foundations::myFound(foundations::myPair(n, m)) = m] {
+        foundations::myFound(foundations::myPair(n, m)) = n -> {
+            #inst[foundations::myMem<m, foundations::myFound(foundations::myPair(n, m))>]
+            #inst[(∃ x. (x : foundations::Set) ∧ foundations::myMem<x, foundations::myPair(n, m)>)]
+            foundElim(foundations::myPair(n, m), m)
+            #inst[foundations::myMem(m, foundations::myPair(n, m)) = False]
+            #inst[foundations::myMem<m, foundations::myPair(n, m)>]
+            #inst[False]
+        }
+        foundations::myFound(foundations::myPair(n, m)) = m -> {
+            #inst[foundations::myMem<n, foundations::myFound(foundations::myPair(n, m))>]
+            #inst[(∃ x. (x : foundations::Set) ∧ foundations::myMem<x, foundations::myPair(n, m)>)]
+            foundElim(foundations::myPair(n, m), n)
+            #inst[foundations::myMem(n, foundations::myPair(n, m)) = False]
+            #inst[foundations::myMem<n, foundations::myPair(n, m)>]
+            #inst[False]
+        }
+    }
+}
+// 中文：任何集合都不以自身为成员。
+// EN: No set is a member of itself.
+@theorem
+fun selfMemFalse(n: foundations::Set)<foundations::myMem<n, n>>: Null<False> {
+    noTwoCycle(n, n)
+}
+
+// P3: successor is injective.
+// 中文：后继函数是单射。
+// EN: The successor function is injective.
+@theorem
+fun mySuccInjective(n: foundations::Set, m: foundations::Set)<foundations::mySucc(n) = foundations::mySucc(m)>:
+    Null<n = m> {
+    succSelfMem(n)
+    succSelfMem(m)
+    #simp[foundations::mySucc(n) = foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))]
+    #simp[foundations::mySucc(m) = foundations::myUnion(foundations::myPair(m, foundations::mySingleton(m)))]
+    #inst[foundations::myMem<n, foundations::mySucc(m)>]
+    #inst[foundations::myMem<n, foundations::myUnion(foundations::myPair(m, foundations::mySingleton(m)))>]
+    #inst[foundations::myMem<m, foundations::mySucc(n)>]
+    #inst[foundations::myMem<m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))>]
+    succMember(n, m)
+    succMember(m, n)
+    when[foundations::myMem<n, m> ∨ n = m] {
+        foundations::myMem<n, m> -> {
+            when[foundations::myMem<m, n> ∨ m = n] {
+                foundations::myMem<m, n> -> {
+                    noTwoCycle(n, m)
+                    #apply[False]
+                    #decide[n = m]
+                }
+                m = n -> {
+                    #apply[foundations::myMem<n, n>]
+                    selfMemFalse(n)
+                    #apply[False]
+                    #decide[n = m]
+                }
+            }
+        }
+        n = m -> {
+            #decide[n = m]
+        }
+    }
+}

@@ -1,0 +1,6 @@
+fun main(): IO[Null] {
+    axiom ∀ x. (x : Nat) → x >= 0
+    axiom n : Int
+    #decide[n >= 0]
+    print("ok")
+}

@@ -1,7 +1,7 @@
 use crate::{IrError, SectionId};
 
 pub const MAGIC: [u8; 8] = *b"SUBLIR\0\0";
-pub const FORMAT_VERSION: u16 = 1;
+pub const FORMAT_VERSION: u16 = 2;
 
 const HEADER_LEN: usize = 24;
 const DIR_ENTRY_LEN: usize = 22;

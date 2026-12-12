@@ -482,7 +482,20 @@ fn visit_stmt(ir: &IrFile, stmt: &parser::StmtAst, offset: u32, best: &mut Optio
                 }
             }
         }
-        _ => {}
+        parser::StmtAst::Obtain { body, .. } => {
+            for stmt in body {
+                visit_stmt(ir, stmt, offset, best);
+            }
+        }
+        parser::StmtAst::Witness { bindings, .. } => {
+            for (_, expr) in bindings {
+                visit_expr(ir, expr, offset, best);
+            }
+        }
+        parser::StmtAst::Axiom { .. }
+        | parser::StmtAst::Prove { .. }
+        | parser::StmtAst::Assert { .. }
+        | parser::StmtAst::Strategy { .. } => {}
     }
 }
 
@@ -555,6 +568,21 @@ pub fn type_from_ast(ir: &IrFile, ty: &parser::TypeAst) -> Option<TypeId> {
                         if *existing == params && *existing_ret == ret)
                 })
                 .map(|index| TypeId(index as u32))
+        }
+        parser::TypeKindAst::Union(members) => {
+            let resolved: Option<Vec<TypeId>> =
+                members.iter().map(|m| type_from_ast(ir, m)).collect();
+            let resolved = resolved?;
+            match resolved.as_slice() {
+                [] => ir.types.prim_id(subl_ir::Prim::Nothing),
+                [single] => Some(*single),
+                _ => ir
+                    .types
+                    .types
+                    .iter()
+                    .position(|c| matches!(c, Type::Union(existing) if *existing == resolved))
+                    .map(|index| TypeId(index as u32)),
+            }
         }
         parser::TypeKindAst::Forall { body, .. } => type_from_ast(ir, body),
     }

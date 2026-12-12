@@ -95,6 +95,17 @@ Existential witnesses can be found automatically:
 ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
 ```
 
+You can also supply witnesses explicitly. This is a **standalone proof
+statement**, so it must not be prefixed with `∴`:
+
+```subl
+∃ x = mySqrt2(), y = mySqrt2(), z = myR() .
+  myIrrational(x) = 1 ∧ myPow(x, y, z) = 1
+```
+
+Separate multiple bindings with commas; witness expressions may have any type,
+including user-defined types.
+
 ## Type propositions
 
 ```subl
@@ -113,9 +124,44 @@ Prefix a statement with `#strategy[proposition]`:
 #auto[p]
 #ring[2 * 2 = 4]
 #peano[∀ k. (k : Nat) → k + 0 = k]
+#cases[∀ b. (b : Bool) → b = True ∨ b = False]
 ```
 
-All five passed in this page's probe. A failure reports `E-STRATEGY-FAIL`.
+All of these strategies are tested. A failure reports `E-STRATEGY-FAIL` with a next-step hint.
+
+- `#simp` performs literal evaluation and unfolds visible function definitions (including `when` arms), but does not eliminate quantifiers or run a general search.
+- `#peano` performs induction on built-in `Nat` and, for custom ADTs such as `type MyNat = Zero | Succ`, structural induction over constructors.
+- `#cases` splits ADTs and structs: `Bool` fields become `True` / `False`, and field-projection equations are added.
+
+## Predicate induction
+
+Property parameters can be applied to terms, so a generic induction principle
+can be declared:
+
+```subl
+struct Zero
+struct Succ(pred: MyNat)
+type MyNat = Zero | Succ
+
+fun myAdd(a: MyNat, b: MyNat): MyNat = when(a) {
+    Zero -> b
+    is Succ(p) -> Succ(myAdd(p, b))
+}
+
+axiom ∀@P. P(Zero) →
+    (∀ n. (n : MyNat) → P(n) → P(Succ(n))) →
+    ∀ n. (n : MyNat) → P(n)
+
+fun main(): IO[Null] {
+    #induct[∀ n. (n : MyNat) → myAdd(n, Zero) = n]
+    print("ok")
+}
+```
+
+`P(Zero)`, `P(n)` and `P(Succ(n))` are predicate-parameter applications.
+`#induct` instantiates `P(t)` with the goal's predicate, proves base and step,
+and then accepts the conclusion. Without a declared `∀@P` induction axiom,
+`#induct` fails.
 
 ## Automatic induction
 
@@ -225,6 +271,7 @@ fun strategies(): Null {
     #auto[p]
     #ring[2 * 2 = 4]
     #peano[∀ k. (k : Nat) → k + 0 = k]
+    #cases[∀ b. (b : Bool) → b = True ∨ b = False]
     ∴ ∀ k. (k : Nat) → 2 * k >= k
 }
 

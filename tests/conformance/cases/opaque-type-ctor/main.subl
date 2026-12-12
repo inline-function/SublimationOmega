@@ -1,0 +1,9 @@
+@opaque type Set
+
+fun bad(): Null {
+    Set()
+}
+
+fun main(): IO[Null] = do {
+    print("bad")
+}

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use subl_ir::{
-    BinOp, Callee, Def, DefId, ExprId, ExprKind, FunKind, IrFile, MethodResolution, Pattern, Prim,
-    StructDef, TraitMember, Type, TypeId,
+    BinOp, Callee, Def, DefId, ExprId, ExprKind, FunDef, FunKind, IrFile, MethodResolution,
+    Pattern, Prim, StructDef, TraitMember, Type, TypeId,
 };
 
 /// Minimal IO runtime. `IO[T]` is represented as a thunk object so constructing
@@ -300,6 +300,7 @@ export const __num = {
     b = __toRat(b);
     return __rat(a.n * b.d, a.d * b.n);
   },
+  mod: (a, b) => a % b,
   eq: (a, b) =>
     __isRat(a) || __isRat(b)
       ? (() => {
@@ -390,6 +391,7 @@ export const __root = {
   hostDouble: (value) => value * BigInt(2),
   strConcat: (a, b) => a + b,
   strLength: (s) => BigInt(s.length),
+  strCharAt: (s, index) => s[Number(index)] ?? "",
   strUpper: (s) => s.toUpperCase(),
   absInt: (i) => (i < BigInt(0) ? -i : i),
   powNat: (a, b) => a ** b,
@@ -1235,6 +1237,9 @@ fn emit_inner(ir: &IrFile, out_dir: &Path) -> Result<()> {
     );
 
     for def in &ir.types.structs {
+        if def.opaque {
+            continue;
+        }
         emit_struct_class(&mut js, ir, def);
     }
 
@@ -1243,13 +1248,35 @@ fn emit_inner(ir: &IrFile, out_dir: &Path) -> Result<()> {
         if fun.kind == FunKind::Theorem {
             continue;
         }
+        if fun.kind == FunKind::Opaque {
+            let name = ir.symbols.get(fun.id).mangled.clone();
+            let params = fun
+                .params
+                .iter()
+                .map(|param| sanitize(&param.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            js.push_str(&format!(
+                "function {name}({params}) {{\n  throw new Error({:?});\n}}\n\n",
+                format!("opaque function `{name}` called at runtime")
+            ));
+            continue;
+        }
         let name = ir.symbols.get(fun.id).mangled.clone();
-        let params = fun
+        let param_names: Vec<String> = fun
             .params
             .iter()
             .map(|param| sanitize(&param.name))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect();
+        let params = param_names.join(", ");
+        if !is_io_type(ir, fun.ret) {
+            if let Some(body) = emit_tail_body(ir, fun, &param_names)? {
+                js.push_str(&format!(
+                    "function {name}({params}) {{\n  while (true) {{\n{body}\n  }}\n}}\n\n"
+                ));
+                continue;
+            }
+        }
         let body = emit_expr(ir, fun.body)?;
         js.push_str(&format!(
             "function {name}({params}) {{\n  return {body};\n}}\n\n"
@@ -1429,6 +1456,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                         "hostDouble",
                         "strConcat",
                         "strLength",
+                        "strCharAt",
                         "strUpper",
                         "absInt",
                         "powNat",
@@ -1634,6 +1662,7 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
                 } else {
                     "div"
                 }),
+                BinOp::Mod => Some("mod"),
                 BinOp::Eq => Some("eq"),
                 BinOp::Ne => Some("ne"),
                 BinOp::Lt => Some("lt"),
@@ -1824,6 +1853,103 @@ fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
             Err(_) => "false".to_string(),
         },
         Pattern::LitBool(value) => format!("__v === {value}"),
+    }
+}
+
+fn is_io_type(ir: &IrFile, ty: TypeId) -> bool {
+    matches!(ir.types.get(ty), Type::Io(_))
+}
+
+/// Emit a self-recursive function body as a `while (true)` loop when every
+/// recursive call is in tail position. Returns `None` when the function is not
+/// tail recursive, so the caller can keep the plain `return <expr>` form.
+fn emit_tail_body(ir: &IrFile, fun: &FunDef, params: &[String]) -> Result<Option<String>> {
+    let mut used = false;
+    let code = emit_tail_code(ir, fun.body, fun.id, params, &mut used)?;
+    Ok(if used { Some(code) } else { None })
+}
+
+fn emit_tail_code(
+    ir: &IrFile,
+    id: ExprId,
+    self_def: DefId,
+    params: &[String],
+    used: &mut bool,
+) -> Result<String> {
+    let expr = ir.hir.expr(id);
+    match &expr.kind {
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let cond = emit_expr(ir, *cond)?;
+            let then_code = emit_tail_code(ir, *then_branch, self_def, params, used)?;
+            let else_code = match else_branch {
+                Some(branch) => emit_tail_code(ir, *branch, self_def, params, used)?,
+                None => "return null;".to_string(),
+            };
+            Ok(format!(
+                "if ({cond}) {{\n{then_code}\n}} else {{\n{else_code}\n}}"
+            ))
+        }
+        ExprKind::Block { stmts, value } => {
+            let mut body = String::new();
+            for stmt in stmts {
+                let expr = ir.hir.expr(*stmt);
+                match &expr.kind {
+                    ExprKind::VarDecl { name, value } => {
+                        body.push_str(&format!(
+                            "const {} = {};\n",
+                            sanitize(name),
+                            emit_expr(ir, *value)?
+                        ));
+                    }
+                    _ => body.push_str(&format!("{};\n", emit_expr(ir, *stmt)?)),
+                }
+            }
+            match value {
+                Some(value) => {
+                    body.push_str(&emit_tail_code(ir, *value, self_def, params, used)?);
+                }
+                None => body.push_str("return null;"),
+            }
+            Ok(body)
+        }
+        ExprKind::When { scrutinee, arms } => {
+            let mut body = format!("const __v = {};\n", emit_expr(ir, *scrutinee)?);
+            for arm in arms {
+                let test = pattern_test(ir, &arm.pattern);
+                let bindings = pattern_bindings(ir, &arm.pattern)?;
+                let inner = emit_tail_code(ir, arm.body, self_def, params, used)?;
+                if let Some(guard) = arm.guard {
+                    let guard = emit_expr(ir, guard)?;
+                    body.push_str(&format!(
+                        "if ({test}) {{\n{bindings}  if ({guard}) {{\n{inner}\n  }}\n}}\n"
+                    ));
+                } else {
+                    body.push_str(&format!("if ({test}) {{\n{bindings}{inner}\n}}\n"));
+                }
+            }
+            body.push_str("throw new Error(\"non-exhaustive when\");");
+            Ok(body)
+        }
+        ExprKind::Call {
+            callee: Callee::Def(def),
+            args,
+        } if *def == self_def && args.len() == params.len() => {
+            *used = true;
+            let mut body = String::new();
+            for (index, arg) in args.iter().enumerate() {
+                body.push_str(&format!("const __tco{index} = {};\n", emit_expr(ir, *arg)?));
+            }
+            for (index, param) in params.iter().enumerate() {
+                body.push_str(&format!("{param} = __tco{index};\n"));
+            }
+            body.push_str("continue;");
+            Ok(body)
+        }
+        _ => Ok(format!("return {};", emit_expr(ir, id)?)),
     }
 }
 

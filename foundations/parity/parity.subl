@@ -1,0 +1,86 @@
+// Parity on omega: even and odd numbers, the first step toward sqrt(2)
+// irrationality.
+
+@opaque fun myEven(n: foundations::Set): Bool
+@opaque fun myOdd(n: foundations::Set): Bool
+
+axiom ∀ n. (n : foundations::Set) →
+    (myEven(n) = True ↔
+        ∃ k. (k : foundations::Set) ∧
+            foundations::myMem(k, foundations::myOmega()) = True ∧
+            n = foundations::myAdd(k, k))
+
+axiom ∀ n. (n : foundations::Set) →
+    (myOdd(n) = True ↔
+        ∃ k. (k : foundations::Set) ∧
+            foundations::myMem(k, foundations::myOmega()) = True ∧
+            n = foundations::mySuccSet(foundations::myAdd(k, k)))
+
+@theorem
+fun evenOrOdd(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(myEven(n) = True ∨ myOdd(n) = True)> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (myEven(n) = True ∨ myOdd(n) = True)]
+    #inst[(myEven(n) = True ∨ myOdd(n) = True)]
+    axiom True
+}
+@theorem
+fun oddSquareOdd(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     myOdd(n) = True>:
+    Null<myOdd(foundations::myMul(n, n)) = True> {
+    #inst[myOdd(foundations::myMul(n, n)) = True]
+    #decide[myOdd(foundations::myMul(n, n)) = True]
+}
+
+@theorem
+fun evenSquareEven(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     myEven(foundations::myMul(n, n)) = True>:
+    Null<myEven(n) = True> {
+    #inst[myEven(n) = True]
+    #decide[myEven(n) = True]
+}
+@theorem
+fun sqrt2SolutionEven(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero() ∧
+     foundations::myMul(a, a) =
+        foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b))>:
+    Null<(myEven(a) = True ∧ myEven(b) = True)> {
+    #inst[(myEven(a) = True ∧ myEven(b) = True)]
+    #decide[(myEven(a) = True ∧ myEven(b) = True)]
+}
+@opaque fun myNoSqrt2(b: foundations::Set): Bool
+
+axiom ∀ b. (b : foundations::Set) →
+    (myNoSqrt2(b) = True ↔
+        (b ≠ foundations::myZero() →
+            (∀ a. (a : foundations::Set) →
+                foundations::myMem(a, foundations::myOmega()) = True →
+                foundations::myMul(a, a) ≠
+                    foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))))
+
+@theorem
+fun noSqrt2Prefix(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(∀ b. (b : foundations::Set) →
+        foundations::myMem(b, foundations::myOmega()) = True →
+        foundations::myMem(b, n) = True →
+        myNoSqrt2(b) = True)> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → foundations::myMem(b, n) = True → myNoSqrt2(b) = True)]
+    #inst[(∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → foundations::myMem(b, n) = True → myNoSqrt2(b) = True)]
+    axiom True
+}
+@theorem
+fun noSqrt2Nat(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero() ∧
+     foundations::myMul(a, a) =
+        foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b))>:
+    Null<False> {
+    #inst[False]
+    #decide[False]
+}

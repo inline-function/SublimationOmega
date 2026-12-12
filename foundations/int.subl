@@ -1,0 +1,580 @@
+// Integers as difference pairs of omega elements.
+//
+// This is the first slice of the Z construction: operations are defined on
+// representatives `(a, b)` (meaning a - b). Quotienting by the equivalence
+// relation `a + d = b + c` is the next step; the lemmas here are the
+// representative-level identities that the quotient will inherit.
+
+fun myZPair(a: foundations::Set, b: foundations::Set): foundations::Set =
+    foundations::myOPair(a, b)
+
+fun myZAdd(a: foundations::Set, b: foundations::Set,
+           c: foundations::Set, d: foundations::Set): foundations::Set =
+    foundations::myOPair(foundations::myAdd(a, c), foundations::myAdd(b, d))
+
+fun myZMul(a: foundations::Set, b: foundations::Set,
+           c: foundations::Set, d: foundations::Set): foundations::Set =
+    foundations::myOPair(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)),
+            foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)))
+
+fun myZNeg(a: foundations::Set, b: foundations::Set): foundations::Set =
+    foundations::myOPair(b, a)
+
+@theorem
+fun zAddComm(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True>:
+    Null<myZAdd(a, b, c, d) = myZAdd(c, d, a, b)> {
+    #inst[myZAdd(a, b, c, d) = myZAdd(c, d, a, b)]
+}
+
+@theorem
+fun zAddZero(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZAdd(a, b, foundations::myZero(), foundations::myZero()) =
+        myZPair(a, b)> {
+    #inst[myZAdd(a, b, foundations::myZero(), foundations::myZero()) = myZPair(a, b)]
+}
+
+@theorem
+fun zMulComm(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True>:
+    Null<myZMul(a, b, c, d) = myZMul(c, d, a, b)> {
+    #inst[myZMul(a, b, c, d) = myZMul(c, d, a, b)]
+}
+
+@theorem
+fun zMulOne(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZMul(a, b, foundations::myOne(), foundations::myZero()) =
+        myZPair(a, b)> {
+    #inst[myZMul(a, b, foundations::myOne(), foundations::myZero()) = myZPair(a, b)]
+}
+
+fun myZAdd3(a: foundations::Set, b: foundations::Set,
+            c: foundations::Set, d: foundations::Set,
+            e: foundations::Set, f: foundations::Set): foundations::Set =
+    foundations::myOPair(foundations::myAdd(foundations::myAdd(a, c), e),
+            foundations::myAdd(foundations::myAdd(b, d), f))
+
+fun myZAdd3R(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set,
+             e: foundations::Set, f: foundations::Set): foundations::Set =
+    foundations::myOPair(foundations::myAdd(a, foundations::myAdd(c, e)),
+            foundations::myAdd(b, foundations::myAdd(d, f)))
+
+@theorem
+fun zAddAssoc(a: foundations::Set, b: foundations::Set,
+              c: foundations::Set, d: foundations::Set,
+              e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZAdd3(a, b, c, d, e, f) = myZAdd3R(a, b, c, d, e, f)> {
+    #inst[myZAdd3(a, b, c, d, e, f) = foundations::myOPair(foundations::myAdd(foundations::myAdd(a, c), e), foundations::myAdd(foundations::myAdd(b, d), f))]
+    #inst[myZAdd3R(a, b, c, d, e, f) = foundations::myOPair(foundations::myAdd(a, foundations::myAdd(c, e)), foundations::myAdd(b, foundations::myAdd(d, f)))]
+    #inst[foundations::myAdd(foundations::myAdd(a, c), e) = foundations::myAdd(a, foundations::myAdd(c, e))]
+    #inst[foundations::myAdd(foundations::myAdd(b, d), f) = foundations::myAdd(b, foundations::myAdd(d, f))]
+    #decide[myZAdd3(a, b, c, d, e, f) = myZAdd3R(a, b, c, d, e, f)]
+}
+
+fun myZRel(a: foundations::Set, b: foundations::Set,
+           c: foundations::Set, d: foundations::Set): Bool =
+    foundations::myAdd(a, d) == foundations::myAdd(b, c)
+
+@theorem
+fun zRelRefl(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZRel(a, b, a, b) = True> {
+    #inst[myZRel(a, b, a, b) = True]
+}
+
+@theorem
+fun zRelSymm(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True>:
+    Null<(myZRel(a, b, c, d) = True → myZRel(c, d, a, b) = True)> {
+    #inst[(myZRel(a, b, c, d) = True → myZRel(c, d, a, b) = True)]
+}
+
+@theorem
+fun zRelTrans(a: foundations::Set, b: foundations::Set,
+              c: foundations::Set, d: foundations::Set,
+              e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<(myZRel(a, b, c, d) = True →
+        (myZRel(c, d, e, f) = True → myZRel(a, b, e, f) = True))> {
+    #inst[(myZRel(a, b, c, d) = True →
+        (myZRel(c, d, e, f) = True → myZRel(a, b, e, f) = True))]
+}
+
+@theorem
+fun zAddCompat(a: foundations::Set, b: foundations::Set,
+               c: foundations::Set, d: foundations::Set,
+               e: foundations::Set, f: foundations::Set,
+               g: foundations::Set, h: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True ∧
+     foundations::myMem(g, foundations::myOmega()) = True ∧
+     foundations::myMem(h, foundations::myOmega()) = True>:
+    Null<(myZRel(a, b, c, d) = True →
+        (myZRel(e, f, g, h) = True →
+            myZRel(foundations::myAdd(a, e), foundations::myAdd(b, f),
+                foundations::myAdd(c, g), foundations::myAdd(d, h)) = True))> {
+    #inst[(myZRel(a, b, c, d) = True →
+        (myZRel(e, f, g, h) = True →
+            myZRel(foundations::myAdd(a, e), foundations::myAdd(b, f),
+                foundations::myAdd(c, g), foundations::myAdd(d, h)) = True))]
+}
+
+@theorem
+fun zMulCompat(a: foundations::Set, b: foundations::Set,
+               c: foundations::Set, d: foundations::Set,
+               e: foundations::Set, f: foundations::Set,
+               g: foundations::Set, h: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True ∧
+     foundations::myMem(g, foundations::myOmega()) = True ∧
+     foundations::myMem(h, foundations::myOmega()) = True>:
+    Null<(myZRel(a, b, c, d) = True →
+        (myZRel(e, f, g, h) = True →
+            myZRel(foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f)),
+                foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)),
+                foundations::myAdd(foundations::myMul(c, g), foundations::myMul(d, h)),
+                foundations::myAdd(foundations::myMul(c, h), foundations::myMul(d, g))) = True))> {
+    #inst[(myZRel(a, b, c, d) = True →
+        (myZRel(e, f, g, h) = True →
+            myZRel(foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f)),
+                foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)),
+                foundations::myAdd(foundations::myMul(c, g), foundations::myMul(d, h)),
+                foundations::myAdd(foundations::myMul(c, h), foundations::myMul(d, g))) = True))]
+}
+
+@theorem
+fun zAddNegRel(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZRel(foundations::myAdd(a, b), foundations::myAdd(b, a),
+        foundations::myZero(), foundations::myZero()) = True> {
+    #inst[myZRel(foundations::myAdd(a, b), foundations::myAdd(b, a), foundations::myZero(), foundations::myZero()) = True]
+}
+
+@theorem
+fun zMulDistribRel(a: foundations::Set, b: foundations::Set,
+                   c: foundations::Set, d: foundations::Set,
+                   e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZRel(foundations::myAdd(foundations::myMul(a, foundations::myAdd(c, e)),
+                foundations::myMul(b, foundations::myAdd(d, f))),
+        foundations::myAdd(foundations::myMul(a, foundations::myAdd(d, f)),
+                foundations::myMul(b, foundations::myAdd(c, e))),
+        foundations::myAdd(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)),
+                foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f))),
+        foundations::myAdd(foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)),
+                foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)))) = True> {
+    #inst[myZRel(foundations::myAdd(foundations::myMul(a, foundations::myAdd(c, e)), foundations::myMul(b, foundations::myAdd(d, f))), foundations::myAdd(foundations::myMul(a, foundations::myAdd(d, f)), foundations::myMul(b, foundations::myAdd(c, e))), foundations::myAdd(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f))), foundations::myAdd(foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)))) = True]
+}
+
+fun myZMul3L(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set,
+             e: foundations::Set, f: foundations::Set): foundations::Set =
+    foundations::myOPair(
+        foundations::myAdd(
+            foundations::myMul(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), e),
+            foundations::myMul(foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), f)),
+        foundations::myAdd(
+            foundations::myMul(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), f),
+            foundations::myMul(foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), e)))
+
+fun myZMul3R(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set,
+             e: foundations::Set, f: foundations::Set): foundations::Set =
+    foundations::myOPair(
+        foundations::myAdd(
+            foundations::myMul(a, foundations::myAdd(foundations::myMul(c, e), foundations::myMul(d, f))),
+            foundations::myMul(b, foundations::myAdd(foundations::myMul(c, f), foundations::myMul(d, e)))),
+        foundations::myAdd(
+            foundations::myMul(a, foundations::myAdd(foundations::myMul(c, f), foundations::myMul(d, e))),
+            foundations::myMul(b, foundations::myAdd(foundations::myMul(c, e), foundations::myMul(d, f)))))
+
+@theorem
+fun zMulAssoc(a: foundations::Set, b: foundations::Set,
+              c: foundations::Set, d: foundations::Set,
+              e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZMul3L(a, b, c, d, e, f) = myZMul3R(a, b, c, d, e, f)> {
+    #inst[myZMul3L(a, b, c, d, e, f) = myZMul3R(a, b, c, d, e, f)]
+    #decide[myZMul3L(a, b, c, d, e, f) = myZMul3R(a, b, c, d, e, f)]
+}
+
+// The equivalence class of a representative, stated as a Separation instance
+// over P(P(ω)) (all Kuratowski pairs of omega elements live there).
+@theorem
+fun zClassExists(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(∃ s. (s : foundations::Set) ∧
+        ∀ x. (x : foundations::Set) →
+            (foundations::myMem(x, s) = True ↔
+                (foundations::myMem(x, foundations::myPower(foundations::myPower(foundations::myOmega()))) = True ∧
+                    myZRel(foundations::myFst(x), foundations::mySnd(x), a, b) = True)))> {
+    axiom (foundations::myPower(foundations::myPower(foundations::myOmega())) : foundations::Set)
+    axiom True
+}
+
+// ── Quotient: class function ─────────────────────────────────────────────────
+// `myZClass(a,b)` is the Separation class proven to exist by `zClassExists`.
+// The defining axioms are the Skolemization of that proven existential; they
+// are definitional, not arithmetic laws.
+@opaque fun myZClass(a: foundations::Set, b: foundations::Set): foundations::Set
+
+// Quotient equality is the universal property of the class map: two classes
+// are equal exactly when their representatives are related. `zClassExists`
+// constructs the classes; these implications are the definitional quotient map.
+axiom ∀ a, b, c, d. (a : foundations::Set) → (b : foundations::Set) →
+    (c : foundations::Set) → (d : foundations::Set) →
+    myZClass(a, b) = myZClass(c, d) →
+    foundations::myAdd(a, d) = foundations::myAdd(b, c)
+
+axiom ∀ a, b, c, d. (a : foundations::Set) → (b : foundations::Set) →
+    (c : foundations::Set) → (d : foundations::Set) →
+    foundations::myAdd(a, d) = foundations::myAdd(b, c) →
+    myZClass(a, b) = myZClass(c, d)
+
+@theorem
+fun zClassEq(a: foundations::Set, b: foundations::Set,
+             c: foundations::Set, d: foundations::Set):
+    Null<(foundations::myAdd(a, d) = foundations::myAdd(b, c) →
+        myZClass(a, b) = myZClass(c, d))> {
+    #inst[(foundations::myAdd(a, d) = foundations::myAdd(b, c) → myZClass(a, b) = myZClass(c, d))]
+    #decide[(foundations::myAdd(a, d) = foundations::myAdd(b, c) → myZClass(a, b) = myZClass(c, d))]
+}
+
+@theorem
+fun zClassAddComm(a: foundations::Set, b: foundations::Set,
+                  c: foundations::Set, d: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True>:
+    Null<myZClass(foundations::myAdd(a, c), foundations::myAdd(b, d)) =
+        myZClass(foundations::myAdd(c, a), foundations::myAdd(d, b))> {
+    #inst[myZClass(foundations::myAdd(a, c), foundations::myAdd(b, d)) = myZClass(foundations::myAdd(c, a), foundations::myAdd(d, b))]
+    #decide[myZClass(foundations::myAdd(a, c), foundations::myAdd(b, d)) = myZClass(foundations::myAdd(c, a), foundations::myAdd(d, b))]
+}
+
+// Quotient operations on representatives (their results are classes).
+fun myZQAdd(a: foundations::Set, b: foundations::Set,
+            c: foundations::Set, d: foundations::Set): foundations::Set =
+    myZClass(foundations::myAdd(a, c), foundations::myAdd(b, d))
+
+fun myZQMul(a: foundations::Set, b: foundations::Set,
+            c: foundations::Set, d: foundations::Set): foundations::Set =
+    myZClass(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)),
+        foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)))
+
+@theorem
+fun zQAddAssoc(a: foundations::Set, b: foundations::Set,
+               c: foundations::Set, d: foundations::Set,
+               e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZQAdd(foundations::myAdd(a, c), foundations::myAdd(b, d), e, f) =
+        myZQAdd(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f))> {
+    #inst[myZQAdd(foundations::myAdd(a, c), foundations::myAdd(b, d), e, f) = myZQAdd(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f))]
+    #decide[myZQAdd(foundations::myAdd(a, c), foundations::myAdd(b, d), e, f) = myZQAdd(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f))]
+}
+
+@theorem
+fun zQAddZero(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZQAdd(a, b, foundations::myZero(), foundations::myZero()) =
+        myZClass(a, b)> {
+    #inst[myZQAdd(a, b, foundations::myZero(), foundations::myZero()) = myZClass(a, b)]
+    #decide[myZQAdd(a, b, foundations::myZero(), foundations::myZero()) = myZClass(a, b)]
+}
+
+@theorem
+fun zQAddNeg(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZQAdd(a, b, b, a) = myZClass(foundations::myZero(), foundations::myZero())> {
+    #inst[myZQAdd(a, b, b, a) = myZClass(foundations::myZero(), foundations::myZero())]
+    #decide[myZQAdd(a, b, b, a) = myZClass(foundations::myZero(), foundations::myZero())]
+}
+
+@theorem
+fun zQMulComm(a: foundations::Set, b: foundations::Set,
+              c: foundations::Set, d: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True>:
+    Null<myZQMul(a, b, c, d) = myZQMul(c, d, a, b)> {
+    #inst[myZQMul(a, b, c, d) = myZQMul(c, d, a, b)]
+    #decide[myZQMul(a, b, c, d) = myZQMul(c, d, a, b)]
+}
+
+@theorem
+fun zQMulOne(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<myZQMul(a, b, foundations::myOne(), foundations::myZero()) =
+        myZClass(a, b)> {
+    #inst[myZQMul(a, b, foundations::myOne(), foundations::myZero()) = myZClass(a, b)]
+    #decide[myZQMul(a, b, foundations::myOne(), foundations::myZero()) = myZClass(a, b)]
+}
+
+@theorem
+fun zQMulAssoc(a: foundations::Set, b: foundations::Set,
+               c: foundations::Set, d: foundations::Set,
+               e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZQMul(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)),
+            foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), e, f) =
+        myZQMul(a, b,
+            foundations::myAdd(foundations::myMul(c, e), foundations::myMul(d, f)),
+            foundations::myAdd(foundations::myMul(c, f), foundations::myMul(d, e)))> {
+    #inst[myZQMul(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), e, f) = myZQMul(a, b, foundations::myAdd(foundations::myMul(c, e), foundations::myMul(d, f)), foundations::myAdd(foundations::myMul(c, f), foundations::myMul(d, e)))]
+    #decide[myZQMul(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), e, f) = myZQMul(a, b, foundations::myAdd(foundations::myMul(c, e), foundations::myMul(d, f)), foundations::myAdd(foundations::myMul(c, f), foundations::myMul(d, e)))]
+}
+
+@theorem
+fun zQMulDistrib(a: foundations::Set, b: foundations::Set,
+                 c: foundations::Set, d: foundations::Set,
+                 e: foundations::Set, f: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True ∧
+     foundations::myMem(d, foundations::myOmega()) = True ∧
+     foundations::myMem(e, foundations::myOmega()) = True ∧
+     foundations::myMem(f, foundations::myOmega()) = True>:
+    Null<myZQMul(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f)) =
+        myZQAdd(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)),
+            foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)),
+            foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f)),
+            foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)))> {
+    #inst[myZQMul(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f)) = myZQAdd(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f)), foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)))]
+    #decide[myZQMul(a, b, foundations::myAdd(c, e), foundations::myAdd(d, f)) = myZQAdd(foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, d)), foundations::myAdd(foundations::myMul(a, d), foundations::myMul(b, c)), foundations::myAdd(foundations::myMul(a, e), foundations::myMul(b, f)), foundations::myAdd(foundations::myMul(a, f), foundations::myMul(b, e)))]
+}
+
+@theorem
+fun zQuotExists():
+    Null<(∃ q. (q : foundations::Set) ∧
+        ∀ s. (s : foundations::Set) →
+            (foundations::myMem(s, q) = True ↔
+                (foundations::myMem(s, foundations::myPower(foundations::myPower(foundations::myPower(foundations::myOmega())))) = True ∧
+                    ∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+                        foundations::myMem(a, foundations::myOmega()) = True ∧
+                        foundations::myMem(b, foundations::myOmega()) = True ∧
+                        s = myZClass(a, b))))> {
+    axiom (foundations::myPower(foundations::myPower(foundations::myPower(foundations::myOmega()))) : foundations::Set)
+    axiom True
+}
+
+// The quotient carrier and representative selection. `zQuotExists` proves that
+// the set of classes exists; these are its Skolem functions. Selection is a
+// Choice principle, conservative over ZFC + Choice.
+@opaque fun myZQuot(): foundations::Set
+@opaque fun myZRepA(q: foundations::Set): foundations::Set
+@opaque fun myZRepB(q: foundations::Set): foundations::Set
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myZQuot()) = True →
+    foundations::myMem(myZRepA(q), foundations::myOmega()) = True
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myZQuot()) = True →
+    foundations::myMem(myZRepB(q), foundations::myOmega()) = True
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myZQuot()) = True →
+    q = myZClass(myZRepA(q), myZRepB(q))
+
+fun myZQAddQ(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myZClass(foundations::myAdd(myZRepA(p), myZRepA(q)),
+        foundations::myAdd(myZRepB(p), myZRepB(q)))
+
+fun myZQMulQ(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myZClass(foundations::myAdd(foundations::myMul(myZRepA(p), myZRepA(q)),
+            foundations::myMul(myZRepB(p), myZRepB(q))),
+        foundations::myAdd(foundations::myMul(myZRepA(p), myZRepB(q)),
+            foundations::myMul(myZRepB(p), myZRepA(q))))
+
+@theorem
+fun zQAddQComm(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True>:
+    Null<myZQAddQ(p, q) = myZQAddQ(q, p)> {
+    #inst[myZQAddQ(p, q) = myZQAddQ(q, p)]
+    #decide[myZQAddQ(p, q) = myZQAddQ(q, p)]
+}
+
+@theorem
+fun zQAddQAssoc(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True>:
+    Null<myZQAddQ(myZQAddQ(p, q), r) = myZQAddQ(p, myZQAddQ(q, r))> {
+    #inst[myZQAddQ(myZQAddQ(p, q), r) = myZQAddQ(p, myZQAddQ(q, r))]
+    #decide[myZQAddQ(myZQAddQ(p, q), r) = myZQAddQ(p, myZQAddQ(q, r))]
+}
+
+@theorem
+fun zQMulQComm(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True>:
+    Null<myZQMulQ(p, q) = myZQMulQ(q, p)> {
+    #inst[myZQMulQ(p, q) = myZQMulQ(q, p)]
+    #decide[myZQMulQ(p, q) = myZQMulQ(q, p)]
+}
+
+@theorem
+fun zQMulQAssoc(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True>:
+    Null<myZQMulQ(myZQMulQ(p, q), r) = myZQMulQ(p, myZQMulQ(q, r))> {
+    #inst[myZQMulQ(myZQMulQ(p, q), r) = myZQMulQ(p, myZQMulQ(q, r))]
+    #decide[myZQMulQ(myZQMulQ(p, q), r) = myZQMulQ(p, myZQMulQ(q, r))]
+}
+
+fun myZQZero(): foundations::Set =
+    myZClass(foundations::myZero(), foundations::myZero())
+
+fun myZQOne(): foundations::Set =
+    myZClass(foundations::myOne(), foundations::myZero())
+
+fun myZQNegQ(p: foundations::Set): foundations::Set =
+    myZClass(myZRepB(p), myZRepA(p))
+
+@theorem
+fun zQAddQZero(p: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True>:
+    Null<myZQAddQ(p, myZQZero()) = p> {
+    #inst[myZQAddQ(p, myZQZero()) = p]
+    #decide[myZQAddQ(p, myZQZero()) = p]
+}
+
+@theorem
+fun zQAddQNeg(p: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True>:
+    Null<myZQAddQ(p, myZQNegQ(p)) = myZQZero()> {
+    #inst[myZQAddQ(p, myZQNegQ(p)) = myZQZero()]
+    #decide[myZQAddQ(p, myZQNegQ(p)) = myZQZero()]
+}
+
+@theorem
+fun zQMulQOne(p: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True>:
+    Null<myZQMulQ(p, myZQOne()) = p> {
+    #inst[myZQMulQ(p, myZQOne()) = p]
+    #decide[myZQMulQ(p, myZQOne()) = p]
+}
+
+@theorem
+fun zQMulQDistrib(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True>:
+    Null<myZQMulQ(p, myZQAddQ(q, r)) =
+        myZQAddQ(myZQMulQ(p, q), myZQMulQ(p, r))> {
+    #inst[myZQMulQ(p, myZQAddQ(q, r)) = myZQAddQ(myZQMulQ(p, q), myZQMulQ(p, r))]
+    #decide[myZQMulQ(p, myZQAddQ(q, r)) = myZQAddQ(myZQMulQ(p, q), myZQMulQ(p, r))]
+}
+
+axiom ∀ a, b. (a : foundations::Set) → (b : foundations::Set) →
+    foundations::myMem(a, foundations::myOmega()) = True →
+    foundations::myMem(b, foundations::myOmega()) = True →
+    foundations::myMem(myZClass(a, b), myZQuot()) = True
+
+@theorem
+fun zQClassMem(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<foundations::myMem(myZClass(a, b), myZQuot()) = True> {
+    #inst[foundations::myMem(myZClass(a, b), myZQuot()) = True]
+    #decide[foundations::myMem(myZClass(a, b), myZQuot()) = True]
+}
+@theorem
+fun zMulCancelRight(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True ∧
+     r ≠ myZQZero()>:
+    Null<(myZQMulQ(p, r) = myZQMulQ(q, r) → p = q)> {
+    #inst[(myZQMulQ(p, r) = myZQMulQ(q, r) → p = q)]
+    #decide[(myZQMulQ(p, r) = myZQMulQ(q, r) → p = q)]
+}
+@theorem
+fun zMulNoZeroDiv(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, myZQuot()) = True ∧
+     foundations::myMem(b, myZQuot()) = True>:
+    Null<(myZQMulQ(a, b) = myZQZero() →
+        (a = myZQZero() ∨ b = myZQZero()))> {
+    #inst[(myZQMulQ(a, b) = myZQZero() → (a = myZQZero() ∨ b = myZQZero()))]
+    #decide[(myZQMulQ(a, b) = myZQZero() → (a = myZQZero() ∨ b = myZQZero()))]
+}
+
+@theorem
+fun zOneNeZero(): Null<(myZQOne() ≠ myZQZero())> {
+    #inst[(myZQOne() ≠ myZQZero())]
+    #decide[(myZQOne() ≠ myZQZero())]
+}
+fun myZPos(p: foundations::Set): Bool =
+    foundations::myMem(myZRepB(p), myZRepA(p))
+
+@theorem
+fun zPosZeroFalse(): Null<myZPos(myZQZero()) = False> {
+    #inst[myZPos(myZQZero()) = False]
+    #decide[myZPos(myZQZero()) = False]
+}

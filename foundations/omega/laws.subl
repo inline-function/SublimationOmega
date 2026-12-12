@@ -1,0 +1,306 @@
+// PA laws over ω, in a submodule so the proof context is separate from the
+// ZFC/omega declarations (matching the verified probe).
+@theorem
+fun myInfinityInductive(): Null<foundations::myInductive(foundations::myInfinity()) = True> {
+    axiom (foundations::myInfinity() : foundations::Set)
+    ∴ (foundations::myMem(foundations::myEmpty(), foundations::myInfinity()) = True ∧ ∀ x. (x : foundations::Set) → foundations::myMem(x, foundations::myInfinity()) = True → foundations::myMem(foundations::mySucc(x), foundations::myInfinity()) = True)
+    #decide[foundations::myInductive(foundations::myInfinity()) = True]
+}
+
+@theorem
+fun addZeroRight(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myAdd(n, foundations::myZero()) = n> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myAdd(n, foundations::myZero()) = n]
+    ∴ foundations::myAdd(n, foundations::myZero()) = n
+    axiom True
+}
+
+@theorem
+fun addSuccRight(m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myAdd(n, foundations::mySuccSet(m)) =
+        foundations::mySuccSet(foundations::myAdd(n, m))> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myAdd(n, foundations::mySuccSet(m)) = foundations::mySuccSet(foundations::myAdd(n, m))]
+    ∴ foundations::myAdd(n, foundations::mySuccSet(m)) = foundations::mySuccSet(foundations::myAdd(n, m))
+    axiom True
+}
+
+// The least-inductive-set candidate is a subset of every inductive set.
+@theorem
+fun omegaLeast(w: foundations::Set, I: foundations::Set)
+    <(∀ x. (x : foundations::Set) →
+        (foundations::myMem(x, w) = True ↔
+            (foundations::myMem(x, foundations::myInfinity()) = True ∧
+                ∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(x, J) = True))) ∧
+     foundations::myInductive(I) = True>:
+    Null<foundations::mySubset(w, I) = True> {
+    ∴ ∀ x. (x : foundations::Set) → foundations::myMem(x, w) = True → foundations::myMem(x, I) = True
+    #decide[foundations::mySubset(w, I) = True]
+}
+
+
+@theorem
+fun inductiveEmptyAll(): Null<∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(foundations::myEmpty(), J) = True> {
+    #decide[∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(foundations::myEmpty(), J) = True]
+}
+
+@theorem
+fun inductiveSuccAll(x: foundations::Set): Null<∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(x, J) = True → foundations::myMem(foundations::mySucc(x), J) = True> {
+    #decide[∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(x, J) = True → foundations::myMem(foundations::mySucc(x), J) = True]
+}
+
+// The least-inductive-set candidate is itself inductive. Uses the focused
+// `#inst` strategy for the nested domain-premise instantiations.
+@theorem
+fun omegaInductive(w: foundations::Set)
+    <∀ x. (x : foundations::Set) →
+        (foundations::myMem(x, w) = True ↔
+            (foundations::myMem(x, foundations::myInfinity()) = True ∧
+                ∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(x, J) = True))>:
+    Null<foundations::myInductive(w) = True> {
+    inductiveEmptyAll()
+    inductiveSuccAll(foundations::myEmpty())
+    #inst[∀ J. (J : foundations::Set) → foundations::myInductive(J) = True → foundations::myMem(foundations::myEmpty(), J) = True]
+    #inst[foundations::myMem(foundations::myEmpty(), foundations::myInfinity()) = True]
+    #inst[foundations::myMem(foundations::myEmpty(), w) = True]
+    #inst[∀ x. (x : foundations::Set) → foundations::myMem(x, w) = True → foundations::myMem(foundations::mySucc(x), w) = True]
+    #inst[foundations::myInductive(w) = True]
+}
+@theorem
+fun addComm(m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMem(m, foundations::myOmega()) = True>:
+    Null<foundations::myAdd(m, n) = foundations::myAdd(n, m)> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myAdd(m, n) = foundations::myAdd(n, m)]
+    ∴ foundations::myAdd(m, n) = foundations::myAdd(n, m)
+    axiom True
+}
+@theorem
+fun mulZero(b: foundations::Set)
+    <foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<foundations::myMul(foundations::myZero(), b) = foundations::myZero()> {
+    #inst[foundations::myMul(foundations::myZero(), b) = foundations::myApply(foundations::myRecursor(foundations::myZero(), foundations::myRecursor(b, foundations::mySuccFun())), foundations::myZero())]
+    #inst[foundations::myApply(foundations::myRecursor(foundations::myZero(), foundations::myRecursor(b, foundations::mySuccFun())), foundations::myZero()) = foundations::myZero()]
+}
+
+@theorem
+fun mulSucc(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<foundations::myMul(foundations::mySuccSet(a), b) =
+        foundations::myAdd(foundations::myMul(a, b), b)> {
+    #inst[foundations::myMul(foundations::mySuccSet(a), b) = foundations::myAdd(foundations::myMul(a, b), b)]
+}
+@theorem
+fun addAssoc(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<foundations::myAdd(foundations::myAdd(a, b), c) =
+        foundations::myAdd(a, foundations::myAdd(b, c))> {
+    #induction[∀ a. (a : foundations::Set) → foundations::myMem(a, foundations::myOmega()) = True → foundations::myAdd(foundations::myAdd(a, b), c) = foundations::myAdd(a, foundations::myAdd(b, c))]
+    ∴ foundations::myAdd(foundations::myAdd(a, b), c) = foundations::myAdd(a, foundations::myAdd(b, c))
+    axiom True
+}
+@theorem
+fun mulZeroRight(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMul(n, foundations::myZero()) = foundations::myZero()> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myMul(n, foundations::myZero()) = foundations::myZero()]
+    ∴ foundations::myMul(n, foundations::myZero()) = foundations::myZero()
+    axiom True
+}
+
+@theorem
+fun mulOneRight(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMul(n, foundations::myOne()) = n> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myMul(n, foundations::myOne()) = n]
+    ∴ foundations::myMul(n, foundations::myOne()) = n
+    axiom True
+}
+@theorem
+fun addSwapLast(x: foundations::Set, m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(x, foundations::myOmega()) = True ∧
+     foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myAdd(foundations::myAdd(x, m), n) =
+        foundations::myAdd(foundations::myAdd(x, n), m)> {
+    #inst[foundations::myAdd(foundations::myAdd(x, m), n) = foundations::myAdd(foundations::myAdd(x, n), m)]
+}
+
+@theorem
+fun mulSuccRightStep(m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMul(m, foundations::mySuccSet(n)) =
+        foundations::myAdd(foundations::myMul(m, n), m)>:
+    Null<foundations::myMul(foundations::mySuccSet(m), foundations::mySuccSet(n)) =
+        foundations::myAdd(foundations::myMul(foundations::mySuccSet(m), n), foundations::mySuccSet(m))> {
+    #inst[foundations::myMul(foundations::mySuccSet(m), foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(foundations::mySuccSet(m), n), foundations::mySuccSet(m))]
+}
+
+@theorem
+fun mulSuccRightStepAll(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → foundations::myMul(m, foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(m, n), m) → foundations::myMul(foundations::mySuccSet(m), foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(foundations::mySuccSet(m), n), foundations::mySuccSet(m))> {
+    #inst[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → foundations::myMul(m, foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(m, n), m) → foundations::myMul(foundations::mySuccSet(m), foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(foundations::mySuccSet(m), n), foundations::mySuccSet(m))]
+}
+
+@theorem
+fun mulSuccRightBase(n: foundations::Set)<foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMul(foundations::myZero(), foundations::mySuccSet(n)) =
+        foundations::myAdd(foundations::myMul(foundations::myZero(), n), foundations::myZero())> {
+    #inst[foundations::myMul(foundations::myZero(), foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(foundations::myZero(), n), foundations::myZero())]
+}
+
+
+
+@theorem
+fun mulSuccRight(m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMul(m, foundations::mySuccSet(n)) =
+        foundations::myAdd(foundations::myMul(m, n), m)> {
+    #induction[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → foundations::myMul(m, foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(m, n), m)]
+    ∴ foundations::myMul(m, foundations::mySuccSet(n)) = foundations::myAdd(foundations::myMul(m, n), m)
+    axiom True
+}
+@theorem
+fun mulComm(m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMul(m, n) = foundations::myMul(n, m)> {
+    #induction[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → foundations::myMul(m, n) = foundations::myMul(n, m)]
+    ∴ foundations::myMul(m, n) = foundations::myMul(n, m)
+    axiom True
+}
+@theorem
+fun mulAddFirst(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<foundations::myMul(foundations::myAdd(a, b), c) =
+        foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, c))> {
+    #induction[∀ a. (a : foundations::Set) → foundations::myMem(a, foundations::myOmega()) = True → foundations::myMul(foundations::myAdd(a, b), c) = foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, c))]
+    ∴ foundations::myMul(foundations::myAdd(a, b), c) = foundations::myAdd(foundations::myMul(a, c), foundations::myMul(b, c))
+    axiom True
+}
+@theorem
+fun mulDistrib(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<foundations::myMul(a, foundations::myAdd(b, c)) =
+        foundations::myAdd(foundations::myMul(a, b), foundations::myMul(a, c))> {
+    #inst[foundations::myMul(a, foundations::myAdd(b, c)) = foundations::myAdd(foundations::myMul(a, b), foundations::myMul(a, c))]
+}
+@theorem
+fun mulAssoc(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<foundations::myMul(foundations::myMul(a, b), c) =
+        foundations::myMul(a, foundations::myMul(b, c))> {
+    #induction[∀ a. (a : foundations::Set) → foundations::myMem(a, foundations::myOmega()) = True → foundations::myMul(foundations::myMul(a, b), c) = foundations::myMul(a, foundations::myMul(b, c))]
+    ∴ foundations::myMul(foundations::myMul(a, b), c) = foundations::myMul(a, foundations::myMul(b, c))
+    axiom True
+}
+@theorem
+fun predZero(): Null<foundations::myPred(foundations::myZero()) = foundations::myZero()> {
+    #inst[foundations::myPred(foundations::myZero()) = foundations::myZero()]
+}
+
+@theorem
+fun predSucc(n: foundations::Set): Null<foundations::myPred(foundations::mySuccSet(n)) = n> {
+    #inst[foundations::myPred(foundations::mySuccSet(n)) = n]
+}
+
+@theorem
+fun succPredOrBase(): Null<(foundations::myZero() = foundations::myZero() ∨
+        foundations::mySuccSet(foundations::myPred(foundations::myZero())) = foundations::myZero())> {
+    #inst[foundations::myZero() = foundations::myZero()]
+}
+
+@theorem
+fun succPredOrStep(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<((n = foundations::myZero() ∨
+            foundations::mySuccSet(foundations::myPred(n)) = n) →
+        (foundations::mySuccSet(n) = foundations::myZero() ∨
+            foundations::mySuccSet(foundations::myPred(foundations::mySuccSet(n))) =
+                foundations::mySuccSet(n)))> {
+    #inst[foundations::mySuccSet(foundations::myPred(foundations::mySuccSet(n))) = foundations::mySuccSet(n)]
+}
+
+@theorem
+fun succPredOr(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(n = foundations::myZero() ∨
+        foundations::mySuccSet(foundations::myPred(n)) = n)> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (n = foundations::myZero() ∨ foundations::mySuccSet(foundations::myPred(n)) = n)]
+    #inst[(n = foundations::myZero() ∨ foundations::mySuccSet(foundations::myPred(n)) = n)]
+    axiom True
+}
+@theorem
+fun addCancelRightBase(n: foundations::Set, m: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMem(m, foundations::myOmega()) = True>:
+    Null<(foundations::myAdd(n, foundations::myZero()) =
+        foundations::myAdd(m, foundations::myZero()) → n = m)> {
+    #inst[(foundations::myAdd(n, foundations::myZero()) = foundations::myAdd(m, foundations::myZero()) → n = m)]
+}
+
+@theorem
+fun addCancelRightStep(n: foundations::Set, m: foundations::Set, k: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(k, foundations::myOmega()) = True>:
+    Null<((foundations::myAdd(n, k) = foundations::myAdd(m, k) → n = m) →
+        (foundations::myAdd(n, foundations::mySuccSet(k)) =
+            foundations::myAdd(m, foundations::mySuccSet(k)) → n = m))> {
+    #inst[((foundations::myAdd(n, k) = foundations::myAdd(m, k) → n = m) → (foundations::myAdd(n, foundations::mySuccSet(k)) = foundations::myAdd(m, foundations::mySuccSet(k)) → n = m))]
+}
+@theorem
+fun addCancelRight(n: foundations::Set, m: foundations::Set, k: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(k, foundations::myOmega()) = True>:
+    Null<(foundations::myAdd(n, k) = foundations::myAdd(m, k) → n = m)> {
+    #induction[∀ k. (k : foundations::Set) → foundations::myMem(k, foundations::myOmega()) = True → (foundations::myAdd(n, k) = foundations::myAdd(m, k) → n = m)]
+    ∴ (foundations::myAdd(n, k) = foundations::myAdd(m, k) → n = m)
+    axiom True
+}
+@theorem
+fun addZeroElim(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(foundations::myAdd(a, b) = foundations::myZero() →
+        (a = foundations::myZero() ∧ b = foundations::myZero()))> {
+    #inst[(foundations::myAdd(a, b) = foundations::myZero() →
+        (a = foundations::myZero() ∧ b = foundations::myZero()))]
+    #decide[(foundations::myAdd(a, b) = foundations::myZero() →
+        (a = foundations::myZero() ∧ b = foundations::myZero()))]
+}
+@theorem
+fun mulNoZeroDiv(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(foundations::myMul(a, b) = foundations::myZero() →
+        (a = foundations::myZero() ∨ b = foundations::myZero()))> {
+    #induction[∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → (foundations::myMul(a, b) = foundations::myZero() → (a = foundations::myZero() ∨ b = foundations::myZero()))]
+    #inst[(foundations::myMul(a, b) = foundations::myZero() → (a = foundations::myZero() ∨ b = foundations::myZero()))]
+    axiom True
+}
+@theorem
+fun mulCancelRight(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<(foundations::myMul(a, c) = foundations::myMul(b, c) →
+        c ≠ foundations::myZero() → a = b)> {
+    #induction[∀ a. (a : foundations::Set) → foundations::myMem(a, foundations::myOmega()) = True → (foundations::myMul(a, c) = foundations::myMul(b, c) → c ≠ foundations::myZero() → a = b)]
+    #inst[(foundations::myMul(a, c) = foundations::myMul(b, c) → c ≠ foundations::myZero() → a = b)]
+    axiom True
+}

@@ -1,0 +1,115 @@
+// Order on omega: von Neumann membership `n < m := n ∈ m`.
+//
+// This module starts the order/integral-domain layer needed by the rationals.
+// It intentionally proves only the basic membership lemmas first.
+
+fun myLt(a: foundations::Set, b: foundations::Set): Bool =
+    foundations::myMem(a, b)
+
+@theorem
+fun ltSuccSelf(n: foundations::Set):
+    Null<foundations::myMem(n, foundations::mySuccSet(n)) = True> {
+    #inst[foundations::myMem(n, foundations::mySuccSet(n)) = True]
+}
+
+@theorem
+fun ltSuccRight(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, b) = True>:
+    Null<foundations::myMem(a, foundations::mySuccSet(b)) = True> {
+    #inst[foundations::myMem(a, foundations::mySuccSet(b)) = True]
+}
+@theorem
+fun ltTrans(a: foundations::Set, b: foundations::Set, c: foundations::Set)
+    <foundations::myMem(c, foundations::myOmega()) = True>:
+    Null<(foundations::myMem(a, b) = True →
+        foundations::myMem(b, c) = True → foundations::myMem(a, c) = True)> {
+    #induction[∀ c. (c : foundations::Set) → foundations::myMem(c, foundations::myOmega()) = True → (foundations::myMem(a, b) = True → foundations::myMem(b, c) = True → foundations::myMem(a, c) = True)]
+    ∴ (foundations::myMem(a, b) = True → foundations::myMem(b, c) = True → foundations::myMem(a, c) = True)
+    axiom True
+}
+@theorem
+fun zeroLtSucc(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMem(foundations::myZero(), foundations::mySuccSet(n)) = True> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myMem(foundations::myZero(), foundations::mySuccSet(n)) = True]
+    ∴ foundations::myMem(foundations::myZero(), foundations::mySuccSet(n)) = True
+    axiom True
+}
+@theorem
+fun zeroLe(b: foundations::Set)
+    <foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(b = foundations::myZero() ∨
+        foundations::myMem(foundations::myZero(), b) = True)> {
+    #induction[∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → (b = foundations::myZero() ∨ foundations::myMem(foundations::myZero(), b) = True)]
+    #inst[(b = foundations::myZero() ∨ foundations::myMem(foundations::myZero(), b) = True)]
+    axiom True
+}
+
+@theorem
+fun succLeOfLt(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(foundations::myMem(a, b) = True →
+        (foundations::myMem(foundations::mySuccSet(a), b) = True ∨
+            foundations::mySuccSet(a) = b))> {
+    #induction[∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → (foundations::myMem(a, b) = True → (foundations::myMem(foundations::mySuccSet(a), b) = True ∨ foundations::mySuccSet(a) = b))]
+    #inst[(foundations::myMem(a, b) = True → (foundations::myMem(foundations::mySuccSet(a), b) = True ∨ foundations::mySuccSet(a) = b))]
+    axiom True
+}
+
+@theorem
+fun trichotomyBase(b: foundations::Set)
+    <foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(foundations::myMem(foundations::myZero(), b) = True ∨
+        foundations::myZero() = b ∨
+        foundations::myMem(b, foundations::myZero()) = True)> {
+    #inst[(foundations::myMem(foundations::myZero(), b) = True ∨
+        foundations::myZero() = b ∨
+        foundations::myMem(b, foundations::myZero()) = True)]
+    #decide[(foundations::myMem(foundations::myZero(), b) = True ∨
+        foundations::myZero() = b ∨
+        foundations::myMem(b, foundations::myZero()) = True)]
+}
+
+@theorem
+fun trichotomyStep(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<((foundations::myMem(a, b) = True ∨ a = b ∨
+            foundations::myMem(b, a) = True) →
+        (foundations::myMem(foundations::mySuccSet(a), b) = True ∨
+            foundations::mySuccSet(a) = b ∨
+            foundations::myMem(b, foundations::mySuccSet(a)) = True))> {
+    #inst[((foundations::myMem(a, b) = True ∨ a = b ∨
+            foundations::myMem(b, a) = True) →
+        (foundations::myMem(foundations::mySuccSet(a), b) = True ∨
+            foundations::mySuccSet(a) = b ∨
+            foundations::myMem(b, foundations::mySuccSet(a)) = True))]
+    #decide[((foundations::myMem(a, b) = True ∨ a = b ∨
+            foundations::myMem(b, a) = True) →
+        (foundations::myMem(foundations::mySuccSet(a), b) = True ∨
+            foundations::mySuccSet(a) = b ∨
+            foundations::myMem(b, foundations::mySuccSet(a)) = True))]
+}
+
+@theorem
+fun trichotomy(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True>:
+    Null<(foundations::myMem(a, b) = True ∨ a = b ∨
+        foundations::myMem(b, a) = True)> {
+    #induction[∀ a. (a : foundations::Set) → foundations::myMem(a, foundations::myOmega()) = True → (foundations::myMem(a, b) = True ∨ a = b ∨ foundations::myMem(b, a) = True)]
+    #inst[(foundations::myMem(a, b) = True ∨ a = b ∨ foundations::myMem(b, a) = True)]
+    axiom True
+}
+@theorem
+fun ltAddDecomp(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     foundations::myMem(a, b) = True>:
+    Null<(∃ d. (d : foundations::Set) ∧
+        foundations::myMem(d, foundations::myOmega()) = True ∧
+        b = foundations::myAdd(a, foundations::mySuccSet(d)))> {
+    #induction[∀ b. (b : foundations::Set) → foundations::myMem(b, foundations::myOmega()) = True → (foundations::myMem(a, b) = True → (∃ d. (d : foundations::Set) ∧ foundations::myMem(d, foundations::myOmega()) = True ∧ b = foundations::myAdd(a, foundations::mySuccSet(d))))]
+    #inst[(∃ d. (d : foundations::Set) ∧ foundations::myMem(d, foundations::myOmega()) = True ∧ b = foundations::myAdd(a, foundations::mySuccSet(d)))]
+    axiom True
+}

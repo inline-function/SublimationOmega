@@ -1,0 +1,12 @@
+// The classical excluded-middle schema lives in
+// `stdlib/foundations/logic/classical.subl`; mounting the stdlib makes its
+// axiom visible, and the schema rule discharges `G ∨ ¬G`.
+
+@theorem
+fun lemAt[q](): Null<(q ∨ ¬q)> {
+    axiom True
+}
+
+fun main(): IO[Null] = do {
+    print("ok")
+}

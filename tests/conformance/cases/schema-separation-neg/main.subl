@@ -1,0 +1,14 @@
+// Negative control: without the Separation schema the same goal must fail.
+@opaque type Set
+@opaque fun mem(a: Set, b: Set): Bool
+
+@theorem
+fun sepSchema(a: Set, p: Set): Null<(∃ s. (s : Set) ∧
+        ∀ x. (x : Set) →
+            (mem(x, s) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))> {
+    axiom True
+}
+
+fun main(): IO[Null] = do {
+    print("should fail")
+}

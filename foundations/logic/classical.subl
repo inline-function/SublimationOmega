@@ -1,0 +1,12 @@
+// Classical logic: the law of excluded middle as a schema.
+//
+// `∀@P. P ∨ ¬P` is a *schema*: the prover instantiates `P` with a syntactic
+// proposition, so this does not introduce higher-order quantification or a
+// universe. It is the single classical assumption of the foundation library.
+
+axiom ∀@P. P ∨ ¬P
+
+@theorem
+fun classicalLem[q](): Null<(q ∨ ¬q)> {
+    axiom True
+}

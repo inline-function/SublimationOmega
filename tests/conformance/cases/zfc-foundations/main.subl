@@ -1,0 +1,6 @@
+// Mounting the stdlib loads `stdlib/foundations/zfc.subl`, so this case fails
+// if the ZFC carrier, its axioms, or the derived lemma regress.
+
+fun main(): IO[Null] = do {
+    print("zfc ok")
+}

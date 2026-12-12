@@ -1,0 +1,5 @@
+axiom ∀ e. (e : foundations::Tm) → (e : #Nat → e : #Nat)
+
+fun main(): IO[Null] = do {
+    print("typecode ok")
+}

@@ -1,0 +1,4 @@
+fun coreOk(): Str {
+    #simp[True]
+    "submodule ok"
+}

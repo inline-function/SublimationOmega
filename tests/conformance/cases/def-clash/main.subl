@@ -1,0 +1,7 @@
+def p(a: Nat) = a = 0
+
+fun p(a: Nat): Nat = a + 1
+
+fun main(): IO[Null] = do {
+    print("unreachable")
+}

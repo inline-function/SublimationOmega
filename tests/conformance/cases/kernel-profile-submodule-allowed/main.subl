@@ -1,0 +1,4 @@
+fun main(): IO[Null] {
+    #auto[True]
+    print(core::coreOk())
+}

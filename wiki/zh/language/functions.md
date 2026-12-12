@@ -193,6 +193,24 @@ generic
 120
 ```
 
+## 不透明函数
+
+`@opaque fun` 声明一个没有定义的函数符号，供证明使用：
+
+```subl
+struct R(tag: Nat)
+@opaque fun myPow(a: R, b: R): R
+
+axiom myPow(mySqrt2(), myTwo()) = myR()
+```
+
+- 没有函数体，证明器不会展开它；
+- 可以出现在公理、定理和项里；
+- 运行时如果调用会抛出错误（它只用于证明/建模）；
+- 删除依赖它的公理后，相关定理必须失败。
+
+这是把 `Pow`、抽象实数等对象从“具体表”提升为“不可解释符号”的方式。
+
 ## 已验证
 
 - 探针：`target/wiki-verify/functions/main.subl`

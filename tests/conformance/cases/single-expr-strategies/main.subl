@@ -1,0 +1,8 @@
+fun main(): IO[Null] {
+    axiom p
+    axiom q
+    #exact[p]
+    #intro[p → p]
+    #split[p ∧ q]
+    print("ok")
+}

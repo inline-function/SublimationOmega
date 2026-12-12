@@ -1,0 +1,16 @@
+axiom p
+axiom q
+
+@theorem
+fun blastAnd(): Null<(p ∧ q)> {
+    #blast[p ∧ q]
+}
+
+@theorem
+fun blastOr(): Null<(p ∨ q)> {
+    #blast[p ∨ q]
+}
+
+fun main(): IO[Null] = do {
+    print("blast ok")
+}

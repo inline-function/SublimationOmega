@@ -1,0 +1,20 @@
+def tri(a: Nat, b: Nat, c: Nat) = (a = b ∧ b = c ∧ c = a)
+
+@theorem
+fun triIntro(a: Nat, b: Nat, c: Nat)<a = b ∧ b = c ∧ c = a>: Null<tri<a, b, c>> {
+    #decide[tri<a, b, c>]
+}
+
+@theorem
+fun triProj1(a: Nat, b: Nat, c: Nat)<tri<a, b, c>>: Null<a = b> {
+    #decide[a = b]
+}
+
+@theorem
+fun triProj2(a: Nat, b: Nat, c: Nat)<tri<a, b, c>>: Null<b = c> {
+    #decide[b = c]
+}
+
+fun main(): IO[Null] = do {
+    print("def conj ok")
+}

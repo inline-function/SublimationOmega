@@ -1,0 +1,7 @@
+@opaque type Set
+@opaque fun myMem(a: Set, b: Set): Bool
+
+fun sub(a: Set, p: Set): Set = a
+defset sub(a: Set, p: Set) = { x ∈ a | myMem(x, p) = True }
+
+fun main(): IO[Null] = do { print("unreachable") }

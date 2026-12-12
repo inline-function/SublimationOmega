@@ -1,3 +1,4 @@
+pub mod config;
 pub mod lexer;
 pub mod lower;
 pub mod obligations;
@@ -5,6 +6,8 @@ pub mod parser;
 pub mod project;
 pub mod prove;
 pub mod prove2;
+pub mod prover;
+pub mod strategy;
 pub mod terminate;
 
 pub use obligations::{obligation_stats, reset_obligation_stats};
@@ -47,6 +50,7 @@ pub fn compile_source(path: &str, text: &str) -> Result<IrFile> {
         parsed.ast,
         modules,
         BTreeSet::new(),
+        Vec::new(),
         parsed.diags,
     ))
 }

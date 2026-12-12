@@ -243,6 +243,30 @@ pub fn clone_ast(ast: &parser::Ast) -> parser::Ast {
         aliases: ast.aliases.iter().map(clone_alias).collect(),
         traits: ast.traits.iter().map(clone_trait).collect(),
         axioms: ast.axioms.iter().map(clone_axiom).collect(),
+        defs: ast.defs.iter().map(clone_def).collect(),
+        set_defs: ast.set_defs.iter().map(clone_set_def).collect(),
+    }
+}
+
+fn clone_def(ast: &parser::DefAst) -> parser::DefAst {
+    parser::DefAst {
+        module: ast.module.clone(),
+        name: ast.name.clone(),
+        params: ast.params.iter().map(clone_param).collect(),
+        body: ast.body.as_ref().map(clone_prop),
+        span: ast.span,
+    }
+}
+
+fn clone_set_def(ast: &parser::SetDefAst) -> parser::SetDefAst {
+    parser::SetDefAst {
+        module: ast.module.clone(),
+        name: ast.name.clone(),
+        params: ast.params.iter().map(clone_param).collect(),
+        elem: ast.elem.clone(),
+        set: clone_expr(&ast.set),
+        body: clone_prop(&ast.body),
+        span: ast.span,
     }
 }
 
@@ -268,6 +292,7 @@ fn clone_struct(ast: &parser::StructAst) -> parser::StructAst {
             })
             .collect(),
         pre: ast.pre.as_ref().map(clone_prop),
+        opaque: ast.opaque,
         span: ast.span,
     }
 }
@@ -320,9 +345,11 @@ fn clone_fun(ast: &parser::FunAst) -> parser::FunAst {
         module: ast.module.clone(),
         is_root: ast.is_root,
         is_theorem: ast.is_theorem,
+        is_opaque: ast.is_opaque,
+        is_diverges: ast.is_diverges,
         has_errors: ast.has_errors,
         type_params: ast.type_params.iter().map(clone_type_param).collect(),
-        receiver: ast.receiver.as_ref().map(clone_type),
+        receiver: ast.receiver.iter().map(clone_type).collect(),
         name: ast.name.clone(),
         params: ast.params.iter().map(clone_param).collect(),
         ret: clone_type(&ast.ret),
@@ -403,6 +430,9 @@ fn clone_type(ast: &parser::TypeAst) -> parser::TypeAst {
                 pre: pre.as_ref().map(|prop| Box::new(clone_prop(prop))),
                 post: post.as_ref().map(|prop| Box::new(clone_prop(prop))),
             },
+            parser::TypeKindAst::Union(members) => {
+                parser::TypeKindAst::Union(members.iter().map(clone_type).collect())
+            }
             parser::TypeKindAst::Forall { params, body } => parser::TypeKindAst::Forall {
                 params: params.iter().map(clone_type_param).collect(),
                 body: Box::new(clone_type(body)),
@@ -422,7 +452,15 @@ fn clone_prop(ast: &parser::PropAst) -> parser::PropAst {
             lhs: clone_expr(lhs),
             rhs: clone_expr(rhs),
         },
+        parser::PropAst::In { elem, set } => parser::PropAst::In {
+            elem: clone_expr(elem),
+            set: clone_expr(set),
+        },
         parser::PropAst::TypeOf { expr, ty } => parser::PropAst::TypeOf {
+            expr: clone_expr(expr),
+            ty: clone_type(ty),
+        },
+        parser::PropAst::HasCode { expr, ty } => parser::PropAst::HasCode {
             expr: clone_expr(expr),
             ty: clone_type(ty),
         },
@@ -448,6 +486,10 @@ fn clone_prop(ast: &parser::PropAst) -> parser::PropAst {
             body: Box::new(clone_prop(body)),
         },
         parser::PropAst::Exists { name, body } => parser::PropAst::Exists {
+            name: name.clone(),
+            body: Box::new(clone_prop(body)),
+        },
+        parser::PropAst::ExistsUnique { name, body } => parser::PropAst::ExistsUnique {
             name: name.clone(),
             body: Box::new(clone_prop(body)),
         },
@@ -514,6 +556,14 @@ fn clone_expr(ast: &parser::ExprAst) -> parser::ExprAst {
                 lhs: Box::new(clone_expr(lhs)),
                 rhs: Box::new(clone_expr(rhs)),
             },
+            parser::ExprKindAst::Unary { op, value } => parser::ExprKindAst::Unary {
+                op: *op,
+                value: Box::new(clone_expr(value)),
+            },
+            parser::ExprKindAst::Index { receiver, index } => parser::ExprKindAst::Index {
+                receiver: Box::new(clone_expr(receiver)),
+                index: Box::new(clone_expr(index)),
+            },
             parser::ExprKindAst::Block(stmts) => {
                 parser::ExprKindAst::Block(stmts.iter().map(clone_stmt).collect())
             }
@@ -555,8 +605,37 @@ fn clone_expr(ast: &parser::ExprAst) -> parser::ExprAst {
                 returns_receiver: *returns_receiver,
             },
             parser::ExprKindAst::Do(inner) => parser::ExprKindAst::Do(Box::new(clone_expr(inner))),
+            parser::ExprKindAst::BindBlock { bindings, body } => parser::ExprKindAst::BindBlock {
+                bindings: bindings.iter().map(clone_var_decl).collect(),
+                body: Box::new(clone_expr(body)),
+            },
+            parser::ExprKindAst::ByBlock { prop, proof, body } => parser::ExprKindAst::ByBlock {
+                prop: Box::new(clone_prop(prop)),
+                proof: Box::new(clone_expr(proof)),
+                body: Box::new(clone_expr(body)),
+            },
+            parser::ExprKindAst::ExistsElim {
+                names,
+                source,
+                target,
+            } => parser::ExprKindAst::ExistsElim {
+                names: names.clone(),
+                source: Box::new(clone_prop(source)),
+                target: Box::new(clone_prop(target)),
+            },
         },
         span: ast.span,
+    }
+}
+
+fn clone_var_decl(decl: &parser::VarDeclAst) -> parser::VarDeclAst {
+    parser::VarDeclAst {
+        name: decl.name.clone(),
+        pattern: decl.pattern.as_ref().map(clone_bind),
+        ty: decl.ty.as_ref().map(clone_type),
+        bind: decl.bind,
+        value: clone_expr(&decl.value),
+        span: decl.span,
     }
 }
 
@@ -613,9 +692,15 @@ fn clone_stmt(ast: &parser::StmtAst) -> parser::StmtAst {
             arms: arms.iter().map(clone_proof_arm).collect(),
             span: *span,
         },
-        parser::StmtAst::Strategy { name, prop, span } => parser::StmtAst::Strategy {
+        parser::StmtAst::Strategy {
+            name,
+            prop,
+            occurrence,
+            span,
+        } => parser::StmtAst::Strategy {
             name: name.clone(),
             prop: clone_prop(prop),
+            occurrence: *occurrence,
             span: *span,
         },
         parser::StmtAst::Witness {
@@ -628,6 +713,19 @@ fn clone_stmt(ast: &parser::StmtAst) -> parser::StmtAst {
                 .map(|(name, expr)| (name.clone(), clone_expr(expr)))
                 .collect(),
             body: clone_prop(body),
+            span: *span,
+        },
+        parser::StmtAst::Obtain {
+            name,
+            from,
+            target,
+            body,
+            span,
+        } => parser::StmtAst::Obtain {
+            name: name.clone(),
+            from: clone_prop(from),
+            target: clone_prop(target),
+            body: body.iter().map(clone_stmt).collect(),
             span: *span,
         },
     }

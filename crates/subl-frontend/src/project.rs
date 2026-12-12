@@ -20,6 +20,19 @@ pub struct Project {
     pub files: Vec<ProjectFile>,
     pub mounts: Vec<String>,
     pub trusted: BTreeSet<String>,
+    pub kernel_modules: Vec<String>,
+    /// Proof budget from the project's `.settings` (`budget <ms>`, `steps <n>`).
+    pub budget_ms: Option<u64>,
+    pub budget_steps: Option<u64>,
+}
+
+/// Whether `module` inherits the `kernel` profile from one of the declaring
+/// directories. A declaration covers the declaring module and all nested
+/// modules (`m` and `m.*`). The root declaration (`""`) covers everything.
+pub fn module_has_kernel_profile(module: &str, kernel_modules: &[String]) -> bool {
+    kernel_modules.iter().any(|kernel| {
+        kernel.is_empty() || module == kernel || module.starts_with(&format!("{kernel}."))
+    })
 }
 
 pub fn load_project(root: &Path) -> Result<Project> {
@@ -31,8 +44,17 @@ pub fn load_project(root: &Path) -> Result<Project> {
     let mut files = Vec::new();
     let mut seen_files: BTreeSet<PathBuf> = BTreeSet::new();
     let mut seen_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut kernel_modules: Vec<String> = Vec::new();
 
-    collect_module_tree(root, root, "", &mut seen_dirs, &mut seen_files, &mut files)?;
+    collect_module_tree(
+        root,
+        root,
+        "",
+        &mut seen_dirs,
+        &mut seen_files,
+        &mut files,
+        &mut kernel_modules,
+    )?;
 
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
 
@@ -50,11 +72,15 @@ pub fn load_project(root: &Path) -> Result<Project> {
         }
     }
     let mount_names = root_mounts.iter().map(|(name, _)| name.clone()).collect();
+    let (budget_ms, budget_steps) = read_budget_in(root)?;
 
     Ok(Project {
         files,
         mounts: mount_names,
         trusted,
+        kernel_modules,
+        budget_ms,
+        budget_steps,
     })
 }
 
@@ -63,6 +89,16 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
     let total_start = std::time::Instant::now();
     let load_start = std::time::Instant::now();
     let project = load_project(root)?;
+    crate::config::set_budget(project.budget_ms, project.budget_steps);
+    crate::config::event(
+        "project",
+        format!(
+            "{} files budget={}ms steps={}",
+            project.files.len(),
+            crate::config::budget_ms(),
+            crate::config::budget_steps()
+        ),
+    );
     if timing {
         eprintln!(
             "timing load={:?} files={}",
@@ -193,12 +229,20 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         for axiom in &mut file_ast.axioms {
             axiom.module = file.module.clone();
         }
+        for def in &mut file_ast.defs {
+            def.module = file.module.clone();
+        }
+        for def in &mut file_ast.set_defs {
+            def.module = file.module.clone();
+        }
         ast.funs.extend(file_ast.funs);
         ast.structs.extend(file_ast.structs);
         ast.unions.extend(file_ast.unions);
         ast.aliases.extend(file_ast.aliases);
         ast.traits.extend(file_ast.traits);
         ast.axioms.extend(file_ast.axioms);
+        ast.defs.extend(file_ast.defs);
+        ast.set_defs.extend(file_ast.set_defs);
         diags.extend(parsed.diags);
     }
     if timing {
@@ -269,6 +313,7 @@ pub fn compile_project(root: &Path) -> Result<IrFile> {
         ast,
         modules,
         project.trusted,
+        project.kernel_modules,
         diags,
     );
     if timing {
@@ -308,6 +353,48 @@ fn read_mounts_in(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(mounts)
 }
 
+fn read_kernel_profile_in(dir: &Path) -> Result<bool> {
+    let path = dir.join(".settings");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .any(|line| line == "profile kernel"))
+}
+
+/// Read `budget <ms>` / `steps <n>` from the project root `.settings`.
+fn read_budget_in(dir: &Path) -> Result<(Option<u64>, Option<u64>)> {
+    let path = dir.join(".settings");
+    if !path.exists() {
+        return Ok((None, None));
+    }
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
+    let mut budget_ms = None;
+    let mut budget_steps = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        match parts.next() {
+            Some("budget") => {
+                budget_ms = parts.next().and_then(|value| value.parse::<u64>().ok());
+            }
+            Some("steps") => {
+                budget_steps = parts.next().and_then(|value| value.parse::<u64>().ok());
+            }
+            _ => {}
+        }
+    }
+    Ok((budget_ms, budget_steps))
+}
+
 fn sorted_entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
     let mut entries: Vec<fs::DirEntry> = fs::read_dir(dir)
         .with_context(|| format!("读取目录 {} 失败", dir.display()))?
@@ -324,10 +411,14 @@ fn collect_module_tree(
     seen_dirs: &mut BTreeSet<PathBuf>,
     seen_files: &mut BTreeSet<PathBuf>,
     out: &mut Vec<ProjectFile>,
+    kernel_modules: &mut Vec<String>,
 ) -> Result<()> {
     let canonical_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     if !seen_dirs.insert(canonical_dir) {
         return Ok(());
+    }
+    if read_kernel_profile_in(dir)? && !kernel_modules.iter().any(|existing| existing == module) {
+        kernel_modules.push(module.to_string());
     }
 
     let mounts = read_mounts_in(dir)?;
@@ -344,7 +435,15 @@ fn collect_module_tree(
         } else {
             format!("{module}.{name}")
         };
-        collect_module_tree(root, target, &child, seen_dirs, seen_files, out)?;
+        collect_module_tree(
+            root,
+            target,
+            &child,
+            seen_dirs,
+            seen_files,
+            out,
+            kernel_modules,
+        )?;
     }
 
     for entry in sorted_entries(dir)? {
@@ -371,7 +470,15 @@ fn collect_module_tree(
         } else {
             format!("{module}.{name}")
         };
-        collect_module_tree(root, &path, &child, seen_dirs, seen_files, out)?;
+        collect_module_tree(
+            root,
+            &path,
+            &child,
+            seen_dirs,
+            seen_files,
+            out,
+            kernel_modules,
+        )?;
     }
     Ok(())
 }
@@ -422,3 +529,36 @@ fn relative_path(root: &Path, path: &Path) -> String {
 // Keep TokenId referenced so this module stays obviously tied to the CST arena.
 #[allow(dead_code)]
 fn _token(_id: TokenId) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kernel_profile_covers_declaring_module_and_children() {
+        let kernel = vec!["foundations".to_string()];
+        assert!(module_has_kernel_profile("foundations", &kernel));
+        assert!(module_has_kernel_profile("foundations.real", &kernel));
+        assert!(module_has_kernel_profile("foundations.real.cuts", &kernel));
+        assert!(!module_has_kernel_profile("foundationsx", &kernel));
+        assert!(!module_has_kernel_profile("app", &kernel));
+    }
+
+    #[test]
+    fn kernel_profile_root_declaration_covers_every_module() {
+        let kernel = vec![String::new()];
+        assert!(module_has_kernel_profile("", &kernel));
+        assert!(module_has_kernel_profile("anything", &kernel));
+        assert!(module_has_kernel_profile("a.b", &kernel));
+    }
+
+    #[test]
+    fn kernel_profile_nested_declarations_stay_local() {
+        let kernel = vec!["app.core".to_string()];
+        assert!(module_has_kernel_profile("app.core", &kernel));
+        assert!(module_has_kernel_profile("app.core.deep", &kernel));
+        assert!(!module_has_kernel_profile("app", &kernel));
+        assert!(!module_has_kernel_profile("app.other", &kernel));
+        assert!(!module_has_kernel_profile("", &kernel));
+    }
+}

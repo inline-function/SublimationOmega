@@ -1,0 +1,8 @@
+@theorem
+fun rwOccurrence(): Null<(0 + 0 + (0 + 0) = 0)> {
+    #rw[0 + 0 = 0]@2
+}
+
+fun main(): IO[Null] = do {
+    print("rw occurrence ok")
+}

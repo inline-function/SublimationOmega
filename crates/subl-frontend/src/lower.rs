@@ -10,6 +10,26 @@ use subl_ir::{
 
 type TypeParams = BTreeMap<String, (u32, Kind)>;
 
+// ── Persistent proof cache (compatibility shims) ────────────────────────
+// The implementation now lives in `crate::prover::cache` (v2 file format,
+// prover-semantics versioning). These shims keep the historical signatures
+// so existing call sites are untouched; the main agent can migrate them to
+// the `Prover` facade and delete this block afterwards.
+
+const PROOF_CACHE_VERSION: u64 = crate::prover::cache::PROVER_VERSION;
+
+fn proof_cache_lookup(ns: u64, key: &str) -> Option<bool> {
+    crate::prover::cache::PersistentCache::shared().lookup_str_key(ns, key)
+}
+
+fn proof_cache_insert(ns: u64, key: &str, value: bool) {
+    crate::prover::cache::PersistentCache::shared().insert_str_key(ns, key, value);
+}
+
+fn proof_cache_flush() {
+    let _ = crate::prover::cache::PersistentCache::shared().flush();
+}
+
 /// Immutable name-resolution context for lowering source expressions into
 /// structural logic terms. Global definitions are keyed by their dotted
 /// qualified names (for example `stdlib.listLength`).
@@ -18,6 +38,20 @@ struct TermNames<'a> {
     sigs: &'a BTreeMap<String, FunSig>,
     structs: &'a BTreeMap<String, StructInfo>,
     locals: Option<&'a BTreeMap<String, TypeId>>,
+}
+
+fn resolve_mounted_name<T>(map: &BTreeMap<String, T>, name: &str) -> Option<String> {
+    if map.contains_key(name) {
+        return Some(name.to_string());
+    }
+    let suffix = format!(".{name}");
+    let mut matches = map.keys().filter(|key| key.ends_with(&suffix));
+    let first = matches.next()?;
+    if matches.next().is_none() {
+        Some(first.clone())
+    } else {
+        None
+    }
 }
 
 fn scoped_key<T>(map: &BTreeMap<String, T>, module: &str, name: &str) -> Option<String> {
@@ -40,10 +74,49 @@ fn scoped_key<T>(map: &BTreeMap<String, T>, module: &str, name: &str) -> Option<
     map.contains_key(name).then(|| name.to_string())
 }
 
+/// True when an expression mentions `$` or `self`, i.e. it only makes sense
+/// inside a contract. Used to skip contract restatements during the
+/// proposition-call pre-pass.
+fn expr_uses_self(expr: &ExprAst) -> bool {
+    match &expr.kind {
+        ExprKindAst::Dollar | ExprKindAst::ParamRef(_) => true,
+        ExprKindAst::Var(name) => name == "self",
+        ExprKindAst::Call { args, .. } | ExprKindAst::Tuple(args) => {
+            args.iter().any(expr_uses_self)
+        }
+        ExprKindAst::MethodCall { receiver, args, .. } => {
+            expr_uses_self(receiver) || args.iter().any(expr_uses_self)
+        }
+        ExprKindAst::Field { receiver, .. } => expr_uses_self(receiver),
+        ExprKindAst::BinOp { lhs, rhs, .. } => expr_uses_self(lhs) || expr_uses_self(rhs),
+        ExprKindAst::Unary { value, .. } => expr_uses_self(value),
+        ExprKindAst::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            expr_uses_self(cond)
+                || expr_uses_self(then_branch)
+                || else_branch.as_ref().is_some_and(|b| expr_uses_self(b))
+        }
+        ExprKindAst::Lambda { .. } => false,
+        ExprKindAst::Index { receiver, index } => expr_uses_self(receiver) || expr_uses_self(index),
+        ExprKindAst::Range { start, end } => expr_uses_self(start) || expr_uses_self(end),
+        _ => false,
+    }
+}
+
 fn resolve_term_name(raw: &str, names: Option<&TermNames>) -> String {
     let Some(names) = names else {
         return raw.to_string();
     };
+    // Canonical spelling: `::` and `.` both qualify the same symbol, and the
+    // signature table is keyed with dots. Normalizing here keeps a call written
+    // `mod::f(x)` in one module identical to `f(x)` lowered in `mod`, so facts
+    // and goals agree on the term even when the two sides are written
+    // differently (loops over terms otherwise see two distinct constants).
+    let normalized = raw.replace("::", ".");
+    let raw = normalized.as_str();
     if raw.contains('.') {
         return raw.to_string();
     }
@@ -59,11 +132,179 @@ fn resolve_term_name(raw: &str, names: Option<&TermNames>) -> String {
     raw.to_string()
 }
 
+/// Infer the type of a term when it is a local variable or a resolved call.
+fn infer_term_type(term: &Term, names: &TermNames) -> Option<TypeId> {
+    match term {
+        Term::Var(name) => names.locals.and_then(|locals| locals.get(name).copied()),
+        Term::App { func, .. } => match func.as_ref() {
+            Term::Var(name) => names.sigs.get(name).map(|sig| sig.ret),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Type inference without a locals map: only calls carry enough information.
+fn infer_term_type_static(term: &Term, sigs: &BTreeMap<String, FunSig>) -> Option<TypeId> {
+    match term {
+        Term::App { func, .. } => match func.as_ref() {
+            Term::Var(name) => sigs.get(name).map(|sig| sig.ret),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// True for the `List[T]` union (used to pick `listMem` for `∈`).
+fn is_list_type(types: &TypeTable, ty: TypeId) -> bool {
+    match types.get(ty) {
+        Type::Named { def, .. } => types
+            .union_def(*def)
+            .map(|union| {
+                let name = union.name.to_ascii_lowercase();
+                name == "stdlib.list" || name.ends_with(".list")
+            })
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 fn resolve_struct_name(raw: &str, names: Option<&TermNames>) -> Option<String> {
     let names = names?;
     scoped_key(names.structs, names.module, raw)
 }
 
+/// Rewrite `f<args>` propositions that were lowered before the signature table
+/// was complete. `f<args>` is the shorthand for `f(args) = True` when `f` is a
+/// pre/post-less monomorphic `Bool` function; the early lowering pass cannot see
+/// that, so it emits `Custom { name, args }`. Every checker that consumes such a
+/// proposition normalises it through this function first.
+fn desugar_angle_prop(
+    sigs: &BTreeMap<String, FunSig>,
+    module: &str,
+    types: &TypeTable,
+    prop: &Prop,
+) -> Prop {
+    match &prop.kind {
+        PropKind::And(left, right) => Prop {
+            kind: PropKind::And(
+                Box::new(desugar_angle_prop(sigs, module, types, left)),
+                Box::new(desugar_angle_prop(sigs, module, types, right)),
+            ),
+            span: prop.span,
+        },
+        PropKind::Or(left, right) => Prop {
+            kind: PropKind::Or(
+                Box::new(desugar_angle_prop(sigs, module, types, left)),
+                Box::new(desugar_angle_prop(sigs, module, types, right)),
+            ),
+            span: prop.span,
+        },
+        PropKind::Implies(premise, conclusion) => Prop {
+            kind: PropKind::Implies(
+                Box::new(desugar_angle_prop(sigs, module, types, premise)),
+                Box::new(desugar_angle_prop(sigs, module, types, conclusion)),
+            ),
+            span: prop.span,
+        },
+        PropKind::Iff(left, right) => Prop {
+            kind: PropKind::Iff(
+                Box::new(desugar_angle_prop(sigs, module, types, left)),
+                Box::new(desugar_angle_prop(sigs, module, types, right)),
+            ),
+            span: prop.span,
+        },
+        PropKind::Not(inner) => Prop {
+            kind: PropKind::Not(Box::new(desugar_angle_prop(sigs, module, types, inner))),
+            span: prop.span,
+        },
+        PropKind::Forall { name, ty, body } => Prop {
+            kind: PropKind::Forall {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(desugar_angle_prop(sigs, module, types, body)),
+            },
+            span: prop.span,
+        },
+        PropKind::Exists { name, ty, body } => Prop {
+            kind: PropKind::Exists {
+                name: name.clone(),
+                ty: *ty,
+                body: Box::new(desugar_angle_prop(sigs, module, types, body)),
+            },
+            span: prop.span,
+        },
+        PropKind::Custom { name, args } => {
+            // Deferred `∈` markers: the membership function may live in a module
+            // that was not yet registered when the proposition was lowered.
+            if (name == "∈list" || name == "∈set" || name == "∈?") && args.len() == 2 {
+                let is_list = match name.as_str() {
+                    "∈list" => true,
+                    "∈set" => false,
+                    // Unknown at lowering time: infer from the container term now
+                    // that every signature is registered.
+                    _ => match infer_term_type_static(&args[1], sigs) {
+                        Some(ty) => is_list_type(types, ty),
+                        None => false,
+                    },
+                };
+                let wanted = if is_list { "listMem" } else { "myMem" };
+                let other = if is_list { "myMem" } else { "listMem" };
+                let find = |wanted: &str| {
+                    scoped_key(sigs, module, wanted).or_else(|| {
+                        sigs.keys()
+                            .find(|key| {
+                                key.as_str() == wanted || key.ends_with(&format!(".{wanted}"))
+                            })
+                            .cloned()
+                    })
+                };
+                let found = find(wanted).or_else(|| find(other));
+                if let Some(key) = found {
+                    return Prop {
+                        kind: PropKind::Rel {
+                            op: RelOp::Eq,
+                            lhs: Term::App {
+                                func: Box::new(Term::Var(key)),
+                                args: args.clone(),
+                            },
+                            rhs: Term::Bool(true),
+                        },
+                        span: prop.span,
+                    };
+                }
+                return prop.clone();
+            }
+            let lookup_name = name.replace("::", ".");
+            let Some(key) = scoped_key(sigs, module, &lookup_name) else {
+                return prop.clone();
+            };
+            let Some(sig) = sigs.get(&key) else {
+                return prop.clone();
+            };
+            if !(sig.pre.is_empty()
+                && sig.post.is_empty()
+                && sig.type_params.is_empty()
+                && matches!(types.get(sig.ret), Type::Prim(Prim::Bool))
+                && args.len() == sig.params.len())
+            {
+                return prop.clone();
+            }
+            Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: Term::App {
+                        func: Box::new(Term::Var(key)),
+                        args: args.clone(),
+                    },
+                    rhs: Term::Bool(true),
+                },
+                span: prop.span,
+            }
+        }
+        _ => prop.clone(),
+    }
+}
 fn verify_goal(
     types: &TypeTable,
     certificates: &mut Vec<FarkasCertificate>,
@@ -84,6 +325,14 @@ fn verify_goal_with_strategy(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
+    let trace_verify = std::env::var_os("SUBL_VERIFY_TRACE").is_some();
+    if trace_verify {
+        eprintln!(
+            "[verify] start kind={} facts={}",
+            prop_brief(goal),
+            facts.len()
+        );
+    }
     // Split conjunctions so each postcondition is checked independently. This
     // lets a directly asserted fact short-circuit the general proof search and,
     // importantly, avoids running linear-arithmetic certificate extraction over
@@ -124,11 +373,25 @@ fn verify_goal_with_strategy(
     {
         return true;
     }
+    if trace_verify {
+        eprintln!("[verify] no direct fact");
+    }
+    // Opaque `def` alias goals: apply the curried intro fact against the full
+    // fact list, bypassing the pruned local set used by search engines.
+    if matches!(fast_goal.kind, PropKind::Custom { .. })
+        && crate::prove2::custom_goal_prove(types, facts, fast_goal)
+    {
+        return true;
+    }
     // Cheap, sound normalization checks first: reflexive semiring identities and
     // closed-term simplification do not need the fact-based proof search.
     if ring_prove(fast_goal) || simp_prove(fast_goal) {
         return true;
     }
+    if trace_verify {
+        eprintln!("[verify] before prover");
+    }
+    crate::prove2::reset_proof_budget();
     let proved = match strategy {
         Some(strategy) => crate::prove2::prove_with_strategy(
             strategy,
@@ -140,6 +403,9 @@ fn verify_goal_with_strategy(
         ),
         None => prove_with_types(types, facts, goal, self_term, nat_ty),
     };
+    if trace_verify {
+        eprintln!("[verify] prover result={proved}");
+    }
     if !proved {
         return false;
     }
@@ -155,6 +421,27 @@ fn verify_goal_with_strategy(
         }
     }
     true
+}
+
+fn prop_brief(prop: &Prop) -> &'static str {
+    match &prop.kind {
+        PropKind::True => "true",
+        PropKind::False => "false",
+        PropKind::Rel { .. } => "rel",
+        PropKind::TypeOf { .. } => "typeof",
+        PropKind::And(_, _) => "and",
+        PropKind::Or(_, _) => "or",
+        PropKind::Implies(_, _) => "implies",
+        PropKind::Iff(_, _) => "iff",
+        PropKind::Not(_) => "not",
+        PropKind::Atom(_) => "atom",
+        PropKind::Companion { .. } => "companion",
+        PropKind::Custom { .. } => "custom",
+        PropKind::Forall { .. } => "forall",
+        PropKind::Exists { .. } => "exists",
+        PropKind::ForallProp { .. } => "forall-prop",
+        PropKind::ExistsProp { .. } => "exists-prop",
+    }
 }
 
 fn prop_mentions_self(prop: &Prop) -> bool {
@@ -178,8 +465,36 @@ fn prop_mentions_self(prop: &Prop) -> bool {
 }
 
 fn term_mentions_self(term: &Term) -> bool {
+    term_mentions_var(term, "self")
+}
+
+fn prop_mentions_var(prop: &Prop, var: &str) -> bool {
+    match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => false,
+        PropKind::Rel { lhs, rhs, .. } => {
+            term_mentions_var(lhs, var) || term_mentions_var(rhs, var)
+        }
+        PropKind::TypeOf { term, .. } => term_mentions_var(term, var),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            prop_mentions_var(left, var) || prop_mentions_var(right, var)
+        }
+        PropKind::Not(inner) => prop_mentions_var(inner, var),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            args.iter().any(|term| term_mentions_var(term, var))
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => prop_mentions_var(body, var),
+    }
+}
+
+fn term_mentions_var(term: &Term, var: &str) -> bool {
     match term {
-        Term::Var(name) => name == "self",
+        Term::Var(name) => name == var,
         Term::SelfValue => false,
         Term::Nat(_) | Term::Rat(_, _) | Term::Str(_) | Term::Bool(_) | Term::Null => false,
         Term::Add(left, right)
@@ -190,33 +505,46 @@ fn term_mentions_self(term: &Term) -> bool {
             lhs: left,
             rhs: right,
             ..
-        } => term_mentions_self(left) || term_mentions_self(right),
-        Term::App { func, args } => term_mentions_self(func) || args.iter().any(term_mentions_self),
-        Term::Field { receiver, .. } => term_mentions_self(receiver),
+        } => term_mentions_var(left, var) || term_mentions_var(right, var),
+        Term::App { func, args } => {
+            term_mentions_var(func, var) || args.iter().any(|arg| term_mentions_var(arg, var))
+        }
+        Term::Field { receiver, .. } => term_mentions_var(receiver, var),
         Term::If {
             cond,
             then_branch,
             else_branch,
         } => {
-            term_mentions_self(cond)
-                || term_mentions_self(then_branch)
-                || term_mentions_self(else_branch)
+            term_mentions_var(cond, var)
+                || term_mentions_var(then_branch, var)
+                || term_mentions_var(else_branch, var)
         }
-        Term::Lambda { body, .. } => term_mentions_self(body),
+        Term::Lambda { body, .. } => term_mentions_var(body, var),
         Term::Match { scrutinee, arms } => {
-            term_mentions_self(scrutinee)
+            term_mentions_var(scrutinee, var)
                 || arms.iter().any(|arm| {
-                    arm.guard.as_ref().is_some_and(term_mentions_self)
-                        || term_mentions_self(&arm.body)
+                    arm.guard
+                        .as_ref()
+                        .is_some_and(|guard| term_mentions_var(guard, var))
+                        || term_mentions_var(&arm.body, var)
                 })
         }
+    }
+}
+
+fn collect_conjuncts_prop(prop: &Prop, out: &mut Vec<Prop>) {
+    if let PropKind::And(left, right) = &prop.kind {
+        collect_conjuncts_prop(left, out);
+        collect_conjuncts_prop(right, out);
+    } else {
+        out.push(prop.clone());
     }
 }
 
 use crate::obligations::{ObligationGraph, ObligationId, ObligationKind};
 use crate::parser::{
     ArmAst, Ast, BindPatternAst, ExprAst, ExprKindAst, FunAst, IsTargetAst, ParamAst, PatternAst,
-    PropAst, StmtAst, TypeAst, TypeKindAst, VarDeclAst,
+    PropAst, StmtAst, TypeAst, TypeKindAst, UnOp, VarDeclAst,
 };
 use crate::prove::{
     farkas_certificates, linarith_prove, prop_eq_ignore_span, prove_with_types, ring_prove,
@@ -237,6 +565,10 @@ struct FunSig {
     dict_params: Vec<DictParamInfo>,
     pre: Vec<Prop>,
     post: Vec<Prop>,
+    /// Original AST of the contract, kept so calls written inside the contract
+    /// can install their own contract facts once the body's locals exist.
+    pre_ast: Option<PropAst>,
+    post_ast: Option<PropAst>,
     param_summary: ParamSummary,
 }
 
@@ -275,6 +607,7 @@ struct StructInfo {
     type_params: Vec<String>,
     fields: Vec<FieldDef>,
     pre: Vec<Prop>,
+    opaque: bool,
 }
 
 #[derive(Clone)]
@@ -282,6 +615,9 @@ struct ExtSig {
     def: DefId,
     module: String,
     receiver: TypeId,
+    /// All receivers of a multi-receiver extension, dispatch one first
+    /// (SINGLE-EXPR D-S12). Extra receivers appear in `params` after slot 0.
+    receivers: Vec<TypeId>,
     name: String,
     type_params: Vec<TypeParamDef>,
     /// Explicit parameters; the receiver is not included.
@@ -323,6 +659,7 @@ pub fn lower(
     ast: Ast,
     modules: Modules,
     trusted_modules: BTreeSet<String>,
+    kernel_modules: Vec<String>,
     diags: Vec<Diagnostic>,
 ) -> IrFile {
     // Lowering recurses over source structure (blocks, bind chains, proof
@@ -340,6 +677,7 @@ pub fn lower(
                     ast,
                     modules,
                     trusted_modules,
+                    kernel_modules,
                     diags,
                 )
             })
@@ -349,6 +687,88 @@ pub fn lower(
     })
 }
 
+/// Detect the `defset` idiom `∃ m, v. x = myOPair(m, v) ∧ R(m, v)` and
+/// return the binders plus `R` with the element replaced by `myOPair(m, v)`.
+/// The pair-specialized membership fact built from this is a logical
+/// consequence of the general comprehension fact, but it is the shape the
+/// kernel prover can actually use: no existential witness synthesis and no
+/// projection rewrite are needed when the element is already a pair.
+fn defset_pair_specialization(
+    body: &Prop,
+    elem: &str,
+) -> Option<(String, TypeId, String, TypeId, Term, Prop)> {
+    fn flatten(prop: &Prop, out: &mut Vec<Prop>) {
+        if let PropKind::And(left, right) = &prop.kind {
+            flatten(left, out);
+            flatten(right, out);
+        } else {
+            out.push(prop.clone());
+        }
+    }
+    let PropKind::Exists {
+        name: m_name,
+        ty: m_ty,
+        body: inner,
+    } = &body.kind
+    else {
+        return None;
+    };
+    let PropKind::Exists {
+        name: v_name,
+        ty: v_ty,
+        body: innermost,
+    } = &inner.kind
+    else {
+        return None;
+    };
+    let mut parts = Vec::new();
+    flatten(innermost, &mut parts);
+    let mut pair_term = None;
+    let mut rest = Vec::new();
+    for part in parts {
+        let is_pair_eq = matches!(
+            &part.kind,
+            PropKind::Rel {
+                op: RelOp::Eq,
+                lhs,
+                rhs,
+            } if matches!(
+                (&lhs, &rhs),
+                (Term::Var(x), Term::App { func, args })
+                    if x == elem
+                        && args == &vec![Term::Var(m_name.clone()), Term::Var(v_name.clone())]
+                        && matches!(func.as_ref(), Term::Var(name) if name.rsplit('.').next() == Some("myOPair"))
+            )
+        );
+        if is_pair_eq {
+            if let PropKind::Rel { rhs, .. } = &part.kind {
+                pair_term = Some(rhs.clone());
+            }
+        } else {
+            rest.push(part);
+        }
+    }
+    let pair_term = pair_term?;
+    let mut rest_prop = rest.pop()?;
+    while let Some(prev) = rest.pop() {
+        rest_prop = Prop {
+            kind: PropKind::And(Box::new(prev), Box::new(rest_prop)),
+            span: body.span,
+        };
+    }
+    let mut map = BTreeMap::new();
+    map.insert(elem.to_string(), pair_term.clone());
+    let rest_prop = crate::prove::subst_prop_with(&rest_prop, &map);
+    Some((
+        m_name.clone(),
+        *m_ty,
+        v_name.clone(),
+        *v_ty,
+        pair_term,
+        rest_prop,
+    ))
+}
+
 fn lower_inner(
     source_hash: [u8; 32],
     sources: Sources,
@@ -356,10 +776,24 @@ fn lower_inner(
     ast: Ast,
     modules: Modules,
     trusted_modules: BTreeSet<String>,
+    kernel_modules: Vec<String>,
     mut diags: Vec<Diagnostic>,
 ) -> IrFile {
     crate::prove2::clear_proof_cache();
+    crate::config::clear_nat_returning();
+
     crate::obligations::reset_obligation_stats();
+    // Namespace for the persistent proof cache: any source edit invalidates it.
+    let proof_cache_ns = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        PROOF_CACHE_VERSION.hash(&mut hasher);
+        for file in &sources.files {
+            file.path.hash(&mut hasher);
+            file.text.hash(&mut hasher);
+        }
+        hasher.finish()
+    };
     let timing = std::env::var_os("SUBL_TIMING").is_some();
     let lower_start = std::time::Instant::now();
     let mut types = TypeTable::new();
@@ -445,6 +879,10 @@ fn lower_inner(
                 .iter()
                 .map(|param| param.name.clone())
                 .collect();
+            def.opaque = decl.opaque;
+            if decl.opaque {
+                def.singleton = false;
+            }
         }
         type_names.insert(key.clone(), ty);
         struct_ids.insert(key, id);
@@ -710,7 +1148,7 @@ fn lower_inner(
                 member_map.insert(param.name.clone(), (index, param.kind));
                 member_type_params.push((index, param.kind));
             }
-            let params = member
+            let params: Vec<TypeId> = member
                 .params
                 .iter()
                 .map(|param| {
@@ -732,6 +1170,32 @@ fn lower_inner(
                 &member.ret,
                 &mut diags,
             );
+            // Member contracts may mention `∈` and calls: give the
+            // proposition lowerer a name-resolution context (signatures are
+            // not built yet, but module names and local parameters suffice).
+            let self_ty = types
+                .type_of_def(id)
+                .unwrap_or_else(|| types.prim(Prim::Null));
+            let member_locals: BTreeMap<String, TypeId> =
+                std::iter::once(("self".to_string(), self_ty))
+                    .chain(
+                        member
+                            .params
+                            .iter()
+                            .zip(params.iter())
+                            .map(|(param, ty)| (param.name.clone(), *ty)),
+                    )
+                    .collect();
+            // Pass 3 runs before the signature/struct tables are built, so
+            // the context carries only the module and the local parameters.
+            let no_sigs: BTreeMap<String, FunSig> = BTreeMap::new();
+            let no_structs: BTreeMap<String, StructInfo> = BTreeMap::new();
+            let term_names = TermNames {
+                module: &decl.module,
+                sigs: &no_sigs,
+                structs: &no_structs,
+                locals: Some(&member_locals),
+            };
             let pre = match &member.pre {
                 Some(ast) => prop_of_ast(
                     ast,
@@ -741,7 +1205,7 @@ fn lower_inner(
                     &decl.module,
                     &member_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -756,7 +1220,7 @@ fn lower_inner(
                     &decl.module,
                     &member_map,
                     &mut diags,
-                    None,
+                    Some(&term_names),
                 )
                 .into_iter()
                 .collect(),
@@ -837,19 +1301,14 @@ fn lower_inner(
     }
 
     let mut global_facts: Vec<Prop> = Vec::new();
-    for axiom in &ast.axioms {
-        if let Some(prop) = prop_of_ast(
-            &axiom.prop,
-            axiom.span,
-            &mut types,
-            &type_names,
-            &axiom.module,
-            &BTreeMap::new(),
-            &mut diags,
-            None,
-        ) {
-            global_facts.push(prop);
-        }
+    // Axioms from isolated modules are only visible inside that module subtree.
+    let mut isolated_facts: Vec<(Prop, String)> = Vec::new();
+
+    fn is_isolated_module(module: &str) -> bool {
+        module == "foundations.real"
+            || module.starts_with("foundations.real.")
+            || module == "foundations.parity"
+            || module.starts_with("foundations.parity.")
     }
 
     let structs: BTreeMap<String, StructInfo> = ast
@@ -867,6 +1326,7 @@ fn lower_inner(
                 .struct_def(def)
                 .map(|def| def.type_params.clone())
                 .unwrap_or_default();
+            let opaque = types.struct_def(def).map(|def| def.opaque).unwrap_or(false);
             let mut params_map: BTreeMap<String, (u32, Kind)> = BTreeMap::new();
             for (index, param) in decl.type_params.iter().enumerate() {
                 params_map.insert(param.name.clone(), (index as u32, param.kind));
@@ -896,6 +1356,7 @@ fn lower_inner(
                     type_params,
                     fields,
                     pre,
+                    opaque,
                 },
             ))
         })
@@ -938,17 +1399,30 @@ fn lower_inner(
             &mut diags,
         );
 
-        if let Some(receiver_ast) = &fun.receiver {
+        if !fun.receiver.is_empty() {
             let receiver = resolve_type_in(
                 &mut types,
                 &type_names,
                 &fun.module,
                 &params_map,
-                receiver_ast,
+                &fun.receiver[0],
                 &mut diags,
             );
             let mut ext_locals: BTreeMap<String, TypeId> = BTreeMap::new();
             ext_locals.insert("self".to_string(), receiver);
+            let mut receivers = vec![receiver];
+            for (offset, extra) in fun.receiver.iter().skip(1).enumerate() {
+                let ty = resolve_type_in(
+                    &mut types,
+                    &type_names,
+                    &fun.module,
+                    &params_map,
+                    extra,
+                    &mut diags,
+                );
+                receivers.push(ty);
+                ext_locals.insert(format!("self{}", offset + 2), ty);
+            }
             for (param, ty) in fun.params.iter().zip(params.iter()) {
                 ext_locals.insert(param.name.clone(), *ty);
             }
@@ -989,6 +1463,7 @@ fn lower_inner(
                 None => Vec::new(),
             };
             let ext_names: Vec<String> = std::iter::once("self".to_string())
+                .chain((0..fun.receiver.len() - 1).map(|offset| format!("self{}", offset + 2)))
                 .chain(fun.params.iter().map(|param| param.name.clone()))
                 .collect();
             normalize_param_refs(&mut pre, &ext_names, fun.span, &mut diags);
@@ -1015,6 +1490,7 @@ fn lower_inner(
                 def: id,
                 module: fun.module.clone(),
                 receiver,
+                receivers: receivers.clone(),
                 name: fun.name.clone(),
                 type_params: fun
                     .type_params
@@ -1025,9 +1501,18 @@ fn lower_inner(
                         constraint: None,
                     })
                     .collect(),
-                params,
+                params: receivers
+                    .iter()
+                    .skip(1)
+                    .copied()
+                    .chain(params.iter().copied())
+                    .collect(),
                 ret,
                 param_names: std::iter::once("self".to_string())
+                    .chain(
+                        (0..fun.receiver.len().saturating_sub(1))
+                            .map(|offset| format!("self{}", offset + 2)),
+                    )
                     .chain(fun.params.iter().map(|param| param.name.clone()))
                     .collect(),
                 pre,
@@ -1216,9 +1701,163 @@ fn lower_inner(
                     dict_params,
                     pre,
                     post,
+                    pre_ast: fun.pre.clone(),
+                    post_ast: fun.post.clone(),
                     param_summary: summarize_params(&fun.body, &fun.params),
                 },
             );
+        }
+    }
+
+    for (index, def) in ast.set_defs.iter().enumerate() {
+        let mut params = Vec::new();
+        let mut param_names = Vec::new();
+        for param in &def.params {
+            params.push(resolve_type_in(
+                &mut types,
+                &type_names,
+                &def.module,
+                &BTreeMap::new(),
+                &param.ty,
+                &mut diags,
+            ));
+            param_names.push(param.name.clone());
+        }
+        let set_type_ast = crate::parser::TypeAst {
+            kind: crate::parser::TypeKindAst::Named("Set".to_string(), Vec::new()),
+            span: def.span,
+        };
+        let ret = resolve_type_in(
+            &mut types,
+            &type_names,
+            &def.module,
+            &BTreeMap::new(),
+            &set_type_ast,
+            &mut diags,
+        );
+        let def_key = qualified(&def.module, &def.name);
+        if sigs.contains_key(&def_key) {
+            diags.push(
+                Diagnostic::error(
+                    "E-DEF-NAME-CLASH",
+                    format!("`defset {}` 与同模块的其它声明重名", def.name),
+                )
+                .with_span(def.span),
+            );
+        }
+        sigs.insert(
+            def_key,
+            FunSig {
+                id: DefId((ast.funs.len() + index) as u32),
+                module: def.module.clone(),
+                is_root: false,
+                is_theorem: false,
+                root_key: def.name.clone(),
+                params,
+                ret,
+                param_names,
+                type_params: Vec::new(),
+                dict_params: Vec::new(),
+                pre: Vec::new(),
+                post: Vec::new(),
+                pre_ast: None,
+                post_ast: None,
+                param_summary: ParamSummary::default(),
+            },
+        );
+    }
+
+    // Type facts derived from signatures:
+    //   ∀ p... . (p : T) → ... → (f(p, ...) : R)
+    // The prover cannot otherwise derive the type of a function application,
+    // which blocks call preconditions such as `(myPair(n, m) : Set)`.
+    for (key, sig) in &sigs {
+        // Functions whose declared return type is exactly `Nat` are registered
+        // so the arithmetic engine can add `0 ≤ f(args)` even when `f` is
+        // generic (generic functions get no ground return-type fact below).
+        if matches!(types.get(sig.ret), Type::Prim(Prim::Nat)) {
+            crate::config::register_nat_returning(key);
+        }
+        if !sig.type_params.is_empty() || sig.param_names.len() != sig.params.len() {
+            continue;
+        }
+        let span = subl_ir::Span::new(subl_ir::FileId(0), 0, 0);
+        let app = Term::App {
+            func: Box::new(Term::Var(key.clone())),
+            args: sig
+                .param_names
+                .iter()
+                .map(|name| Term::Var(name.clone()))
+                .collect(),
+        };
+        let mut prop = Prop {
+            kind: PropKind::TypeOf {
+                term: app,
+                ty: sig.ret,
+            },
+            span,
+        };
+        let pairs: Vec<(String, TypeId)> = sig
+            .param_names
+            .iter()
+            .cloned()
+            .zip(sig.params.iter().cloned())
+            .collect();
+        for (name, ty) in pairs.iter().rev() {
+            prop = Prop {
+                kind: PropKind::Implies(
+                    Box::new(Prop {
+                        kind: PropKind::TypeOf {
+                            term: Term::Var(name.clone()),
+                            ty: *ty,
+                        },
+                        span,
+                    }),
+                    Box::new(prop),
+                ),
+                span,
+            };
+        }
+        for (name, ty) in pairs.iter().rev() {
+            prop = Prop {
+                kind: PropKind::Forall {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(prop),
+                },
+                span,
+            };
+        }
+        global_facts.push(prop);
+    }
+
+    // Register δ-rules for non-opaque function definitions so the prover can
+    // unfold e.g. `mySuccSet(n) = myUnion(myPair(n, mySingleton(n)))` during
+    // quantified-goal and fact-premise matching.
+    crate::prove2::clear_defs();
+    for fun in &ast.funs {
+        if fun.is_opaque || fun.is_theorem || !fun.type_params.is_empty() {
+            continue;
+        }
+        let key = qualified(&fun.module, &fun.name);
+        let Some(sig) = sigs.get(&key) else {
+            continue;
+        };
+        if sig.param_names.len() != sig.params.len() {
+            continue;
+        }
+        let mut locals: BTreeMap<String, TypeId> = BTreeMap::new();
+        for (name, ty) in sig.param_names.iter().zip(sig.params.iter()) {
+            locals.insert(name.clone(), *ty);
+        }
+        let names = TermNames {
+            module: &fun.module,
+            sigs: &sigs,
+            structs: &structs,
+            locals: Some(&locals),
+        };
+        if let Some(body) = term_of_ast_with(&fun.body, Some(&names)) {
+            crate::prove2::register_def(key, sig.param_names.clone(), body);
         }
     }
 
@@ -1289,6 +1928,440 @@ fn lower_inner(
         })
         .collect();
 
+    // ── Nullary function types ──
+    // A ground type premise such as `r() : R` should be provable from the
+    // function signature. The prover sees terms, not signatures, so publish
+    // these ground TypeOf facts once.
+    let type_span = subl_ir::Span::new(subl_ir::FileId(0), 0, 0);
+    for sig in sigs.values() {
+        if sig.is_theorem || !sig.params.is_empty() {
+            continue;
+        }
+        let term = Term::App {
+            func: Box::new(Term::Var(qualified(&sig.module, &sig.root_key))),
+            args: Vec::new(),
+        };
+        global_facts.push(Prop {
+            kind: PropKind::TypeOf { term, ty: sig.ret },
+            span: type_span,
+        });
+    }
+
+    // ── Struct field projections ──
+    // `Ctor(a, b).fst = a` is definitional. Publishing these equations lets
+    // `#simp`, case analysis, and ordinary unfolding reduce field accesses on
+    // constructor values instead of leaving `Field(Ctor(...), name)` stuck.
+    let any_ty = types.prim(Prim::Any);
+    for (constructor, info) in &structs {
+        let fields = types
+            .struct_def(info.def)
+            .map(|def| def.fields.clone())
+            .unwrap_or_default();
+        if fields.is_empty() {
+            continue;
+        }
+        let params: Vec<String> = (0..fields.len())
+            .map(|index| format!("__field_{}_{}", info.def.0, index))
+            .collect();
+        for (field_index, field) in fields.iter().enumerate() {
+            let args: Vec<Term> = params.iter().map(|name| Term::Var(name.clone())).collect();
+            let lhs = Term::Field {
+                receiver: Box::new(Term::App {
+                    func: Box::new(Term::Var(constructor.clone())),
+                    args,
+                }),
+                name: field.name.clone(),
+            };
+            let mut prop = Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs,
+                    rhs: Term::Var(params[field_index].clone()),
+                },
+                span: type_span,
+            };
+            for param in params.iter().rev() {
+                prop = Prop {
+                    kind: PropKind::Forall {
+                        name: param.clone(),
+                        ty: any_ty,
+                        body: Box::new(prop),
+                    },
+                    span: type_span,
+                };
+            }
+            global_facts.push(prop);
+        }
+    }
+
+    // ── Axioms ──
+    // and constructor names inside them are resolved to qualified module keys.
+    // This matters across modules: an axiom `p(r()) = True` must share the
+    // same term names as the theorem that cites it.
+    for axiom in &ast.axioms {
+        let names = TermNames {
+            module: &axiom.module,
+            sigs: &sigs,
+            structs: &structs,
+            locals: None,
+        };
+        if let Some(prop) = prop_of_ast(
+            &axiom.prop,
+            axiom.span,
+            &mut types,
+            &type_names,
+            &axiom.module,
+            &BTreeMap::new(),
+            &mut diags,
+            Some(&names),
+        ) {
+            if is_isolated_module(&axiom.module) {
+                isolated_facts.push((prop, axiom.module.clone()));
+            } else {
+                global_facts.push(prop);
+            }
+        }
+    }
+
+    // ── Proposition abbreviations (`def name(a: T, ...) = prop`) ──
+    // The abbreviation stays an opaque predicate; two definitional facts
+    // relate it to its body.  They are conservative definitions, not
+    // mathematical axioms, and are not part of the `axioms` audit.
+    //
+    // Name hygiene: aliases are module-scoped and share the module's
+    // declaration namespace, so an alias can never silently shadow a function
+    // or a type with the same name.
+    let mut def_keys: BTreeSet<String> = BTreeSet::new();
+    for def in &ast.defs {
+        let key = qualified(&def.module, &def.name);
+        if !def_keys.insert(key.clone()) || sigs.contains_key(&key) || structs.contains_key(&key) {
+            diags.push(
+                Diagnostic::error(
+                    "E-DEF-NAME-CLASH",
+                    format!("命题别名 `{}` 与同模块的其它声明重名", def.name),
+                )
+                .with_span(def.span),
+            );
+        }
+    }
+    for def in &ast.defs {
+        let mut local_types: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut typed_params: Vec<(String, TypeId)> = Vec::new();
+        for param in &def.params {
+            let ty = resolve_type_in(
+                &mut types,
+                &type_names,
+                &def.module,
+                &BTreeMap::new(),
+                &param.ty,
+                &mut diags,
+            );
+            local_types.insert(param.name.clone(), ty);
+            typed_params.push((param.name.clone(), ty));
+        }
+        let names = TermNames {
+            module: &def.module,
+            sigs: &sigs,
+            structs: &structs,
+            locals: Some(&local_types),
+        };
+        let Some(body_ast) = &def.body else {
+            // Atomic proposition declaration: no definitional facts.
+            continue;
+        };
+        let Some(body) = prop_of_ast(
+            body_ast,
+            def.span,
+            &mut types,
+            &type_names,
+            &def.module,
+            &BTreeMap::new(),
+            &mut diags,
+            Some(&names),
+        ) else {
+            continue;
+        };
+        let args: Vec<Term> = def
+            .params
+            .iter()
+            .map(|param| Term::Var(param.name.clone()))
+            .collect();
+        let alias = Prop {
+            kind: PropKind::Custom {
+                name: def.name.clone(),
+                args,
+            },
+            span: def.span,
+        };
+        let mut conjuncts = Vec::new();
+        collect_conjuncts_prop(&body, &mut conjuncts);
+        let mut alias_facts: Vec<Prop> = Vec::new();
+        if conjuncts.len() > 1 {
+            // Elimination: one implication per top-level conjunct, so each
+            // component is available as a separate fact.
+            for conjunct in &conjuncts {
+                alias_facts.push(Prop {
+                    kind: PropKind::Implies(Box::new(alias.clone()), Box::new(conjunct.clone())),
+                    span: def.span,
+                });
+            }
+            // Introduction: curried premises, so the chain matcher can discharge
+            // each component from a separate fact.
+            let mut intro = alias.clone();
+            for conjunct in conjuncts.iter().rev() {
+                intro = Prop {
+                    kind: PropKind::Implies(Box::new(conjunct.clone()), Box::new(intro)),
+                    span: def.span,
+                };
+            }
+            alias_facts.push(intro);
+        } else {
+            alias_facts.push(Prop {
+                kind: PropKind::Implies(Box::new(alias.clone()), Box::new(body.clone())),
+                span: def.span,
+            });
+            alias_facts.push(Prop {
+                kind: PropKind::Implies(Box::new(body), Box::new(alias)),
+                span: def.span,
+            });
+        }
+        for prop in alias_facts {
+            let mut prop = prop;
+            for (name, ty) in typed_params.iter().rev() {
+                prop = Prop {
+                    kind: PropKind::Implies(
+                        Box::new(Prop {
+                            kind: PropKind::TypeOf {
+                                term: Term::Var(name.clone()),
+                                ty: *ty,
+                            },
+                            span: def.span,
+                        }),
+                        Box::new(prop),
+                    ),
+                    span: def.span,
+                };
+            }
+            for (name, ty) in typed_params.iter().rev() {
+                prop = Prop {
+                    kind: PropKind::Forall {
+                        name: name.clone(),
+                        ty: *ty,
+                        body: Box::new(prop),
+                    },
+                    span: def.span,
+                };
+            }
+            if is_isolated_module(&def.module) {
+                isolated_facts.push((prop, def.module.clone()));
+            } else {
+                global_facts.push(prop);
+            }
+        }
+    }
+
+    // ── Set definitions (`defset f(...) = { x ∈ a | P(x) }`) ──
+    // Bounded comprehension: the function symbol is Skolemized and its
+    // membership characterization is a definitional fact (Separation +
+    // extensionality), not a mathematical axiom, so it is not part of the
+    // `axioms` audit.
+    for def in &ast.set_defs {
+        let mut local_types: BTreeMap<String, TypeId> = BTreeMap::new();
+        let mut typed_params: Vec<(String, TypeId)> = Vec::new();
+        for param in &def.params {
+            let ty = resolve_type_in(
+                &mut types,
+                &type_names,
+                &def.module,
+                &BTreeMap::new(),
+                &param.ty,
+                &mut diags,
+            );
+            local_types.insert(param.name.clone(), ty);
+            typed_params.push((param.name.clone(), ty));
+        }
+        let set_type_ast = crate::parser::TypeAst {
+            kind: crate::parser::TypeKindAst::Named("Set".to_string(), Vec::new()),
+            span: def.span,
+        };
+        let set_ty = resolve_type_in(
+            &mut types,
+            &type_names,
+            &def.module,
+            &BTreeMap::new(),
+            &set_type_ast,
+            &mut diags,
+        );
+        local_types.insert(def.elem.clone(), set_ty);
+        let names = TermNames {
+            module: &def.module,
+            sigs: &sigs,
+            structs: &structs,
+            locals: Some(&local_types),
+        };
+        let Some(bound) = term_of_ast_with(&def.set, Some(&names)) else {
+            continue;
+        };
+        let Some(body) = prop_of_ast(
+            &def.body,
+            def.span,
+            &mut types,
+            &type_names,
+            &def.module,
+            &BTreeMap::new(),
+            &mut diags,
+            Some(&names),
+        ) else {
+            continue;
+        };
+        let pair_spec = defset_pair_specialization(&body, &def.elem);
+        if std::env::var_os("SUBL_DEFSET_TRACE").is_some() {
+            eprintln!("[defset] {} pair_spec={}", def.name, pair_spec.is_some());
+        }
+        let Some(mem_key) = scoped_key(&sigs, &def.module, "myMem")
+            .or_else(|| Some("foundations.myMem".to_string()))
+        else {
+            continue;
+        };
+        if !sigs.contains_key(&mem_key) {
+            diags.push(
+                Diagnostic::error(
+                    "E-DEFSET-NO-MEMBERSHIP",
+                    "`defset` 需要同模块（或 foundations）中存在 `myMem`",
+                )
+                .with_span(def.span),
+            );
+            continue;
+        }
+        let args: Vec<Term> = def
+            .params
+            .iter()
+            .map(|param| Term::Var(param.name.clone()))
+            .collect();
+        let set_term = Term::App {
+            func: Box::new(Term::Var(qualified(&def.module, &def.name))),
+            args,
+        };
+        let elem = Term::Var(def.elem.clone());
+        let mem = |left: &Term, right: &Term| Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: Term::App {
+                    func: Box::new(Term::Var(mem_key.clone())),
+                    args: vec![left.clone(), right.clone()],
+                },
+                rhs: Term::Bool(true),
+            },
+            span: def.span,
+        };
+        let lhs = mem(&elem, &set_term);
+        let in_bound = mem(&elem, &bound);
+        let rhs = Prop {
+            kind: PropKind::And(Box::new(in_bound), Box::new(body)),
+            span: def.span,
+        };
+        let mut prop = Prop {
+            kind: PropKind::Iff(Box::new(lhs), Box::new(rhs)),
+            span: def.span,
+        };
+        prop = Prop {
+            kind: PropKind::Implies(
+                Box::new(Prop {
+                    kind: PropKind::TypeOf {
+                        term: elem,
+                        ty: set_ty,
+                    },
+                    span: def.span,
+                }),
+                Box::new(prop),
+            ),
+            span: def.span,
+        };
+        for (name, ty) in typed_params.iter().rev() {
+            prop = Prop {
+                kind: PropKind::Implies(
+                    Box::new(Prop {
+                        kind: PropKind::TypeOf {
+                            term: Term::Var(name.clone()),
+                            ty: *ty,
+                        },
+                        span: def.span,
+                    }),
+                    Box::new(prop),
+                ),
+                span: def.span,
+            };
+        }
+        for (name, ty) in typed_params.iter().rev() {
+            prop = Prop {
+                kind: PropKind::Forall {
+                    name: name.clone(),
+                    ty: *ty,
+                    body: Box::new(prop),
+                },
+                span: def.span,
+            };
+        }
+        prop = Prop {
+            kind: PropKind::Forall {
+                name: def.elem.clone(),
+                ty: set_ty,
+                body: Box::new(prop),
+            },
+            span: def.span,
+        };
+        if is_isolated_module(&def.module) {
+            isolated_facts.push((prop, def.module.clone()));
+        } else {
+            global_facts.push(prop);
+        }
+        if let Some((m_name, m_ty, v_name, v_ty, pair_term, rest_prop)) = pair_spec {
+            let lhs2 = mem(&pair_term, &set_term);
+            let in_bound2 = mem(&pair_term, &bound);
+            let rhs2 = Prop {
+                kind: PropKind::And(Box::new(in_bound2), Box::new(rest_prop)),
+                span: def.span,
+            };
+            let mut prop2 = Prop {
+                kind: PropKind::Iff(Box::new(lhs2), Box::new(rhs2)),
+                span: def.span,
+            };
+            let mut binders: Vec<(String, TypeId)> = typed_params.clone();
+            binders.push((m_name.clone(), m_ty));
+            binders.push((v_name.clone(), v_ty));
+            for (name, ty) in binders.iter().rev() {
+                prop2 = Prop {
+                    kind: PropKind::Implies(
+                        Box::new(Prop {
+                            kind: PropKind::TypeOf {
+                                term: Term::Var(name.clone()),
+                                ty: *ty,
+                            },
+                            span: def.span,
+                        }),
+                        Box::new(prop2),
+                    ),
+                    span: def.span,
+                };
+            }
+            for (name, ty) in binders.iter().rev() {
+                prop2 = Prop {
+                    kind: PropKind::Forall {
+                        name: name.clone(),
+                        ty: *ty,
+                        body: Box::new(prop2),
+                    },
+                    span: def.span,
+                };
+            }
+            if is_isolated_module(&def.module) {
+                isolated_facts.push((prop2, def.module.clone()));
+            } else {
+                global_facts.push(prop2);
+            }
+        }
+    }
+
     // ── Natural companion propositions ──
     // `f<args>` means that the result of `f(args)` satisfies its contract.
     // Register the global bridge for declared functions so a companion fact
@@ -1358,11 +2431,16 @@ fn lower_inner(
                         span: companion.span,
                     };
                 }
-                global_facts.push(fact);
+                if is_isolated_module(&sig.module) {
+                    isolated_facts.push((fact, sig.module.clone()));
+                } else {
+                    global_facts.push(fact);
+                }
             }
         }
         for post in &sig.post {
             let post = subst_self(post, Some(&call));
+            let post = desugar_angle_prop(&sigs, &sig.module, &types, &post);
             let mut fact = Prop {
                 kind: PropKind::Implies(Box::new(companion.clone()), Box::new(post)),
                 span: companion.span,
@@ -1377,7 +2455,11 @@ fn lower_inner(
                     span: companion.span,
                 };
             }
-            global_facts.push(fact);
+            if is_isolated_module(&sig.module) {
+                isolated_facts.push((fact, sig.module.clone()));
+            } else {
+                global_facts.push(fact);
+            }
         }
     }
 
@@ -1389,7 +2471,8 @@ fn lower_inner(
     for fun in &ast.funs {
         if fun.is_root
             || fun.is_theorem
-            || fun.receiver.is_some()
+            || fun.is_opaque
+            || !fun.receiver.is_empty()
             || fun.params.iter().any(|param| param.name == "_")
         {
             continue;
@@ -1425,26 +2508,61 @@ fn lower_inner(
             func: Box::new(Term::Var(qualified(&fun.module, &fun.name))),
             args,
         };
-        let mut prop = Prop {
+        let mut props: Vec<Prop> = Vec::new();
+        props.push(Prop {
             kind: PropKind::Rel {
                 op: RelOp::Eq,
-                lhs: head,
-                rhs: body,
+                lhs: head.clone(),
+                rhs: body.clone(),
             },
             span: fun.span,
-        };
-        for (param, ty) in fun.params.iter().zip(sig.params.iter()).rev() {
-            prop = Prop {
-                kind: PropKind::Forall {
-                    name: param.name.clone(),
-                    ty: *ty,
-                    body: Box::new(prop),
-                },
-                span: fun.span,
-            };
+        });
+        // Bool-valued function: publish the compiler-generated companion
+        // equivalence `⟦body⟧ ↔ f(args) = True`. This is what makes a
+        // predicate's postcondition usable: from `nz(x) = True` the prover gets
+        // `x ≠ 0` without searching definitional facts at proof time.
+        if matches!(types.get(sig.ret), Type::Prim(Prim::Bool))
+            && !matches!(fun.body.kind, ExprKindAst::Var(_))
+        {
+            let body_prop = Lowerer::prop_of_bool_ast(&fun.body, Some(&names));
+            if !matches!(body_prop.kind, PropKind::Atom(_)) {
+                let head_true = Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Eq,
+                        lhs: head.clone(),
+                        rhs: Term::Bool(true),
+                    },
+                    span: fun.span,
+                };
+                props.push(Prop {
+                    kind: PropKind::Implies(
+                        Box::new(head_true.clone()),
+                        Box::new(body_prop.clone()),
+                    ),
+                    span: fun.span,
+                });
+                props.push(Prop {
+                    kind: PropKind::Implies(Box::new(body_prop), Box::new(head_true)),
+                    span: fun.span,
+                });
+            }
         }
-        if !global_facts.iter().any(|fact| fact.kind == prop.kind) {
-            global_facts.push(prop);
+        for mut prop in props {
+            for (param, ty) in fun.params.iter().zip(sig.params.iter()).rev() {
+                prop = Prop {
+                    kind: PropKind::Forall {
+                        name: param.name.clone(),
+                        ty: *ty,
+                        body: Box::new(prop),
+                    },
+                    span: fun.span,
+                };
+            }
+            if is_isolated_module(&fun.module) {
+                isolated_facts.push((prop, fun.module.clone()));
+            } else if !global_facts.iter().any(|fact| fact.kind == prop.kind) {
+                global_facts.push(prop);
+            }
         }
     }
 
@@ -1492,6 +2610,9 @@ fn lower_inner(
             props: &mut props,
             certificates: &mut certificates,
             facts: global_facts.clone(),
+            proven_facts: Vec::new(),
+            proven_fact_modules: Vec::new(),
+            strategy_facts: Vec::new(),
             last_facts: Vec::new(),
             assertion_facts: Vec::new(),
             last_assertions: Vec::new(),
@@ -1499,15 +2620,23 @@ fn lower_inner(
             obligations: ObligationGraph::default(),
             fact_obligations: BTreeMap::new(),
             global_facts: &global_facts,
+            isolated_facts: &isolated_facts,
             theorems: &theorem_forms,
             current_module: String::new(),
+            current_goal: None,
+            kernel_modules: &kernel_modules,
             module_names: &module_names,
+            proof_cache_ns,
+            proof_progress: ProofProgress {
+                total_functions: ast.funs.len() as u64,
+                ..ProofProgress::default()
+            },
         };
 
         if !unsupported {
             let fn_loop_start = std::time::Instant::now();
             for fun in &ast.funs {
-                if fun.receiver.is_some() || fun.is_root {
+                if !fun.receiver.is_empty() || fun.is_root {
                     continue;
                 }
                 let key = qualified(&fun.module, &fun.name);
@@ -1564,7 +2693,16 @@ fn lower_inner(
     if timing {
         eprintln!("lower bodies={:?}", lower_start.elapsed());
     }
-    crate::terminate::check(&hir, &types, &mut diags);
+    let diverges: BTreeSet<String> = ast
+        .funs
+        .iter()
+        .filter(|fun| fun.is_diverges)
+        .map(|fun| qualified(&fun.module, &fun.name))
+        .collect();
+    for name in &diverges {
+        crate::config::event("diverges", name);
+    }
+    crate::terminate::check(&hir, &types, &mut diags, &diverges);
     if timing {
         eprintln!("lower terminate={:?}", lower_start.elapsed());
     }
@@ -1575,6 +2713,8 @@ fn lower_inner(
 
     let mut modules = modules;
     modules.entry = entry;
+
+    proof_cache_flush();
 
     IrFile {
         header,
@@ -1616,6 +2756,13 @@ fn resolve_type_in(
                 .map(|item| resolve_type_in(types, type_names, module, params, item, diags))
                 .collect();
             types.intern(Type::Tuple(items))
+        }
+        TypeKindAst::Union(members) => {
+            let resolved: Vec<TypeId> = members
+                .iter()
+                .map(|member| resolve_type_in(types, type_names, module, params, member, diags))
+                .collect();
+            normalize_union(types, resolved)
         }
         TypeKindAst::Fun {
             params: fun_params,
@@ -1845,6 +2992,13 @@ struct Lowerer<'a> {
     props: &'a mut Vec<Prop>,
     certificates: &'a mut Vec<FarkasCertificate>,
     facts: Vec<Prop>,
+    /// Facts derived from proven `@theorem` postconditions. Unlike local `∴`
+    /// facts these survive function boundaries and are visible to later proofs.
+    proven_facts: Vec<Prop>,
+    /// Module that produced each `proven_facts` entry (parallel vector).
+    proven_fact_modules: Vec<String>,
+    /// Propositions proven by `#strategy[...]` in the current function body.
+    strategy_facts: Vec<Prop>,
     last_facts: Vec<Prop>,
     /// Conclusions of `∴` / `∵` statements proven directly in the current
     /// block. They are scoped like local facts but must survive the block's
@@ -1857,9 +3011,74 @@ struct Lowerer<'a> {
     obligations: ObligationGraph,
     fact_obligations: BTreeMap<String, ObligationId>,
     global_facts: &'a [Prop],
+    isolated_facts: &'a [(Prop, String)],
     theorems: &'a [TheoremInfo],
     current_module: String,
+    current_goal: Option<Prop>,
+    kernel_modules: &'a [String],
     module_names: &'a BTreeSet<String>,
+    proof_cache_ns: u64,
+    /// Live proof-progress counters (see `ProofProgress`).
+    proof_progress: ProofProgress,
+}
+
+/// Proof progress: the denominator is estimated dynamically from the average
+/// obligations per started function, since obligations are produced lazily.
+#[derive(Clone, Copy, Debug, Default)]
+struct ProofProgress {
+    produced: u64,
+    proved: u64,
+    failed: u64,
+    cached: u64,
+    functions_started: u64,
+    total_functions: u64,
+    /// Highest estimate seen; the bar never moves backwards.
+    peak_estimate: u64,
+}
+
+impl ProofProgress {
+    fn started(&mut self) {
+        self.functions_started += 1;
+    }
+
+    /// Record the completion of one obligation and return
+    /// `(proved, failed, cached, estimate)`.
+    fn record(&mut self, status: ObligationStatus) -> (u64, u64, u64, u64) {
+        self.produced += 1;
+        match status {
+            ObligationStatus::Proved => self.proved += 1,
+            ObligationStatus::Cached => {
+                self.proved += 1;
+                self.cached += 1;
+            }
+            ObligationStatus::Failed => self.failed += 1,
+        }
+        let avg = self.produced / self.functions_started.max(1);
+        let remaining = self.total_functions.saturating_sub(self.functions_started);
+        let estimate = (self.produced + remaining * avg).max(self.produced);
+        self.peak_estimate = self.peak_estimate.max(estimate);
+        (self.proved, self.failed, self.cached, self.peak_estimate)
+    }
+
+    fn done(&mut self) -> String {
+        format!(
+            "proved={} failed={} cached={} obligations={}/≈{} functions={}/{}",
+            self.proved,
+            self.failed,
+            self.cached,
+            self.produced,
+            self.peak_estimate,
+            self.functions_started,
+            self.total_functions
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObligationStatus {
+    Proved,
+    Failed,
+    Cached,
 }
 
 impl<'a> Lowerer<'a> {
@@ -1871,7 +3090,18 @@ impl<'a> Lowerer<'a> {
     }
 
     fn obligation_key(&self, kind: ObligationKind, goal: &Prop) -> String {
-        format!("{kind:?}|{:?}|{:?}", goal.kind, self.facts)
+        // Key on the goal plus the full fact context (the facts the goal
+        // depends on). Excluding the goal itself from the context is what
+        // makes a repeated assertion hit after it was pushed; including it
+        // would never hit. The persistent cache layers the source namespace
+        // on top, keeping cross-run soundness.
+        let others: Vec<String> = self
+            .facts
+            .iter()
+            .filter(|fact| !Self::prop_eq_ignore_span(fact, goal))
+            .map(|fact| Self::fact_key(fact))
+            .collect();
+        format!("{kind:?}|{:?}|{:?}", goal.kind, others)
     }
 
     fn obligation_dependencies(&self) -> BTreeSet<ObligationId> {
@@ -1901,8 +3131,47 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    fn fact_visible_to(current: &str, fact_module: &str) -> bool {
+        // Heavy layers can be isolated: facts from an isolated module are only
+        // visible inside that module's subtree. This keeps e.g. Dedekind-cut
+        // axioms from perturbing arithmetic proofs.
+        const ISOLATED: &[(&str, &[&str])] = &[
+            ("foundations.real", &["foundations.real"]),
+            (
+                "foundations.omega.parity",
+                &["foundations.omega.parity", "foundations.real"],
+            ),
+        ];
+        for (isolated, visible_to) in ISOLATED {
+            if fact_module == *isolated || fact_module.starts_with(&format!("{isolated}.")) {
+                return visible_to.iter().any(|prefix| {
+                    current == *prefix || current.starts_with(&format!("{prefix}."))
+                });
+            }
+        }
+        true
+    }
+
+    fn in_kernel_profile(&self) -> bool {
+        crate::project::module_has_kernel_profile(&self.current_module, self.kernel_modules)
+    }
+
+    /// `f(x) = True` may be written `f<x>`. When such a proposition is lowered
+    /// before the signature table is complete it stays a `Custom` atom; rewrite
+    /// it back to the definitional equality at check time so the prover sees the
+    /// primitive relation. Only pre/post-less, monomorphic `Bool` functions with
+    /// matching arity qualify, which is exactly the bridge the lowering pass
+    /// uses for fully-resolved occurrences.
+    fn desugar_angle_custom(&self, prop: &Prop) -> Prop {
+        desugar_angle_prop(self.sigs, &self.current_module, self.types, prop)
+    }
+
     fn check_obligation(&mut self, kind: ObligationKind, span: subl_ir::Span, goal: &Prop) -> bool {
+        let progress_start = std::time::Instant::now();
+        crate::config::event("obligation", format!("{:?} {}", kind, prop_brief(goal)));
+        let goal = &self.desugar_angle_custom(goal);
         let key = self.obligation_key(kind, goal);
+        crate::config::event("obligation-start", format!("{kind:?} {}", prop_brief(goal)));
         if let Some((result, source)) = self.obligations.lookup(&key) {
             let dependencies = self.obligation_dependencies();
             self.obligations.record(
@@ -1914,16 +3183,51 @@ impl<'a> Lowerer<'a> {
                 key,
                 Some(source),
             );
+            let status = if result {
+                ObligationStatus::Cached
+            } else {
+                ObligationStatus::Failed
+            };
+            self.proof_progress.record(status);
+            crate::config::event("obligation-done", self.proof_progress.done());
             return result;
         }
-        let result = verify_goal(
+        // Persistent cache: identical source + identical obligation key means
+        // the previous successful proof is still valid.
+        if proof_cache_lookup(self.proof_cache_ns, &key) == Some(true) {
+            let dependencies = self.obligation_dependencies();
+            self.obligations.record(
+                kind,
+                format!("{:?}", goal.kind),
+                Some(span),
+                dependencies,
+                true,
+                key,
+                None,
+            );
+            self.proof_progress.record(ObligationStatus::Cached);
+            crate::config::event("obligation-done", self.proof_progress.done());
+            return true;
+        }
+        let facts = self.facts.clone();
+        let via_verify = verify_goal(
             self.types,
             self.certificates,
-            &self.facts,
+            &facts,
             goal,
             None,
             self.nat_ty,
         );
+        let result = via_verify
+            || crate::prove2::decide_with_definitions(self.types, &facts, goal, self.nat_ty);
+        if std::env::var_os("SUBL_OBL_TRACE").is_some() {
+            eprintln!(
+                "[obligation] kind={kind:?} via_verify={via_verify} result={result} goal={goal:?}"
+            );
+        }
+        if result {
+            proof_cache_insert(self.proof_cache_ns, &key, true);
+        }
         let dependencies = self.obligation_dependencies();
         self.obligations.record(
             kind,
@@ -1934,6 +3238,25 @@ impl<'a> Lowerer<'a> {
             key,
             None,
         );
+        crate::config::event(
+            if result {
+                "obligation-ok"
+            } else {
+                "obligation-fail"
+            },
+            format!(
+                "{:?} {}ms {:?}",
+                kind,
+                crate::config::ms(progress_start),
+                prop_brief(goal)
+            ),
+        );
+        self.proof_progress.record(if result {
+            ObligationStatus::Proved
+        } else {
+            ObligationStatus::Failed
+        });
+        crate::config::event("obligation-done", self.proof_progress.done());
         result
     }
 
@@ -1954,9 +3277,17 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_function(&mut self, fun: &FunAst, sig: &FunSig) {
+        self.proof_progress.started();
+        // `--fast` budget is function-scoped (see `Budget::reset`).
+        crate::prove2::begin_function_budget();
+        let progress_start = std::time::Instant::now();
+        crate::config::event("fn", format!("{}.{}", sig.module, sig.root_key));
         let saved_locals = self.locals.clone();
         let saved_assertion_facts = std::mem::take(&mut self.assertion_facts);
         let saved_last_assertions = std::mem::take(&mut self.last_assertions);
+        let saved_strategy_facts = std::mem::take(&mut self.strategy_facts);
+        let saved_goal = self.current_goal.take();
+        self.current_goal = sig.post.first().cloned();
         let error_mark = self
             .diags
             .iter()
@@ -1973,6 +3304,20 @@ impl<'a> Lowerer<'a> {
         );
         let base_len = self.global_facts.len();
         self.facts.truncate(base_len);
+        for (fact, module) in self.isolated_facts {
+            if Self::fact_visible_to(&sig.module, module) {
+                self.facts.push(fact.clone());
+            }
+        }
+        for (fact, module) in self
+            .proven_facts
+            .iter()
+            .zip(self.proven_fact_modules.iter())
+        {
+            if Self::fact_visible_to(&sig.module, module) {
+                self.facts.push(fact.clone());
+            }
+        }
         if sig.pre.iter().any(prop_mentions_self) || sig.post.iter().any(prop_mentions_self) {
             self.diags.push(
                 Diagnostic::error(
@@ -1991,7 +3336,19 @@ impl<'a> Lowerer<'a> {
                 span: fun.span,
             });
         }
-        self.facts.extend(sig.pre.iter().cloned());
+        // Precondition conjunctions are flattened so each conjunct is a
+        // separate fact. This keeps exact-fact lookup working in large modules
+        // (e.g. `obtain` from one conjunct of a long precondition list) instead
+        // of hiding the conjunct inside a single And-tree.
+        for pre in &sig.pre {
+            let mut conjuncts = Vec::new();
+            collect_conjuncts_prop(pre, &mut conjuncts);
+            let conjuncts: Vec<Prop> = conjuncts
+                .into_iter()
+                .map(|conjunct| self.desugar_angle_custom(&conjunct))
+                .collect();
+            self.facts.extend(conjuncts);
+        }
         let saved_module = std::mem::replace(&mut self.current_module, sig.module.clone());
         let saved_do_depth = std::mem::replace(&mut self.do_depth, 0);
         let saved_contracts = std::mem::take(&mut self.local_contracts);
@@ -2014,6 +3371,17 @@ impl<'a> Lowerer<'a> {
             .map(|param| (param.name.clone(), param.ty))
             .collect();
 
+        // Contracts are lowered during signature collection, before any locals
+        // exist, so calls written inside a contract never installed their own
+        // postcondition facts. Re-scan the contract ASTs now that the
+        // parameters are in scope.
+        if let Some(ast) = sig.pre_ast.clone() {
+            self.install_prop_call_facts(&ast);
+        }
+        if let Some(ast) = sig.post_ast.clone() {
+            self.install_prop_call_facts(&ast);
+        }
+
         let mut params = regular;
         for dict in &sig.dict_params {
             let ty = self.types.intern(Type::Dict(dict.trait_id));
@@ -2031,19 +3399,28 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        let body = self.expr_expected(&fun.body, Some(sig.ret));
-        let body_ty = self.type_of(body);
-        let body = self.coerce(body, body_ty, sig.ret, fun.body.span);
-        if matches!(fun.body.kind, ExprKindAst::Block(_)) {
-            self.extend_body_assertions();
-            self.facts.extend(
-                self.last_facts
-                    .iter()
-                    .filter(|prop| prop_mentions_companion(prop))
-                    .cloned(),
-            );
+        let body = if fun.is_opaque {
+            self.hir.add_expr(ExprKind::Null, sig.ret, fun.span)
+        } else {
+            let body = self.expr_expected(&fun.body, Some(sig.ret));
+            let body_ty = self.type_of(body);
+            self.coerce(body, body_ty, sig.ret, fun.body.span)
+        };
+        if !fun.is_opaque {
+            if matches!(fun.body.kind, ExprKindAst::Block(_)) {
+                self.extend_body_assertions();
+                self.facts.extend(
+                    self.last_facts
+                        .iter()
+                        .filter(|prop| prop_mentions_companion(prop))
+                        .cloned(),
+                );
+            }
+            let strategy_mark = self.facts.len();
+            self.facts.extend(self.strategy_facts.iter().cloned());
+            self.check_post_body(&fun.body, &sig.post);
+            self.facts.truncate(strategy_mark);
         }
-        self.check_post_body(&fun.body, &sig.post);
         if fun.is_theorem {
             let errors = self
                 .diags
@@ -2053,6 +3430,81 @@ impl<'a> Lowerer<'a> {
             if errors == error_mark {
                 self.proven_theorems
                     .insert(qualified(&sig.module, &sig.root_key));
+                // Publish the theorem's quantified statement as a durable fact
+                // so later proofs can use it without repeating the proof.
+                if !sig.post.is_empty()
+                    && !sig.post.iter().any(prop_mentions_self)
+                    && !sig.pre.iter().any(prop_mentions_self)
+                {
+                    let any = self.types.prim(Prim::Any);
+                    let mut form = if sig.post.len() == 1 {
+                        sig.post[0].clone()
+                    } else {
+                        let mut iter = sig.post.iter().cloned();
+                        let first = iter.next().expect("non-empty post");
+                        iter.fold(first, |left, right| Prop {
+                            kind: PropKind::And(Box::new(left), Box::new(right)),
+                            span: fun.span,
+                        })
+                    };
+                    let mut pre_parts: Vec<Prop> = Vec::new();
+                    fn split_conj(prop: Prop, out: &mut Vec<Prop>) {
+                        match prop.kind {
+                            PropKind::And(left, right) => {
+                                split_conj(*left, out);
+                                split_conj(*right, out);
+                            }
+                            _ => out.push(prop),
+                        }
+                    }
+                    for pre in &sig.pre {
+                        split_conj(pre.clone(), &mut pre_parts);
+                    }
+                    let pre_parts: Vec<Prop> = pre_parts
+                        .into_iter()
+                        .map(|pre| self.desugar_angle_custom(&pre))
+                        .collect();
+                    for pre in pre_parts.iter().rev() {
+                        form = Prop {
+                            kind: PropKind::Implies(Box::new(pre.clone()), Box::new(form)),
+                            span: fun.span,
+                        };
+                    }
+                    for (name, ty) in sig.param_names.iter().zip(sig.params.iter()).rev() {
+                        form = Prop {
+                            kind: PropKind::Forall {
+                                name: name.clone(),
+                                ty: any,
+                                body: Box::new(Prop {
+                                    kind: PropKind::Implies(
+                                        Box::new(Prop {
+                                            kind: PropKind::TypeOf {
+                                                term: Term::Var(name.clone()),
+                                                ty: *ty,
+                                            },
+                                            span: fun.span,
+                                        }),
+                                        Box::new(form),
+                                    ),
+                                    span: fun.span,
+                                }),
+                            },
+                            span: fun.span,
+                        };
+                    }
+                    let form = self.desugar_angle_custom(&form);
+                    if !self
+                        .proven_facts
+                        .iter()
+                        .any(|fact| Self::prop_eq_ignore_span(fact, &form))
+                    {
+                        if std::env::var_os("SUBL_PUB_TRACE").is_some() {
+                            eprintln!("[publish] {} {:?}", sig.root_key, form);
+                        }
+                        self.proven_facts.push(form);
+                        self.proven_fact_modules.push(sig.module.clone());
+                    }
+                }
             }
         }
         if let Some(contract) = self.expr_contract(body) {
@@ -2072,7 +3524,9 @@ impl<'a> Lowerer<'a> {
             .map(|prop| self.intern_prop(prop))
             .collect();
 
-        let kind = if fun.is_theorem {
+        let kind = if fun.is_opaque {
+            FunKind::Opaque
+        } else if fun.is_theorem {
             FunKind::Theorem
         } else if fun.name == "main" {
             FunKind::Main
@@ -2098,11 +3552,29 @@ impl<'a> Lowerer<'a> {
         self.facts.truncate(base_len);
         self.assertion_facts = saved_assertion_facts;
         self.last_assertions = saved_last_assertions;
+        self.strategy_facts = saved_strategy_facts;
+        self.current_goal = saved_goal;
         self.current_module = saved_module;
         self.do_depth = saved_do_depth;
         self.local_contracts = saved_contracts;
         self.local_companions = saved_companions;
         self.local_field_contracts = saved_field_contracts;
+        let errors = self
+            .diags
+            .iter()
+            .filter(|diag| matches!(diag.severity, subl_ir::Severity::Error))
+            .count()
+            .saturating_sub(error_mark);
+        crate::config::event(
+            "fn-done",
+            format!(
+                "{}.{} {}ms errors={}",
+                sig.module,
+                sig.root_key,
+                crate::config::ms(progress_start),
+                errors
+            ),
+        );
     }
 
     fn lower_extension(&mut self, fun: &FunAst, ext: &ExtSig) {
@@ -2130,6 +3602,23 @@ impl<'a> Lowerer<'a> {
             self.facts.extend_from_slice(self.global_facts);
             Some(outer)
         };
+        self.facts.extend(
+            self.proven_facts
+                .iter()
+                .zip(self.proven_fact_modules.iter())
+                .filter(|(_, module)| Self::fact_visible_to(&ext.module, module))
+                .map(|(fact, _)| fact.clone()),
+        );
+        for (fact, module) in self.isolated_facts {
+            if Self::fact_visible_to(&ext.module, module)
+                && !self
+                    .facts
+                    .iter()
+                    .any(|existing| Self::prop_eq_ignore_span(existing, fact))
+            {
+                self.facts.push(fact.clone());
+            }
+        }
         self.facts.push(Prop {
             kind: PropKind::TypeOf {
                 term: Term::Var("self".to_string()),
@@ -2137,7 +3626,20 @@ impl<'a> Lowerer<'a> {
             },
             span: fun.span,
         });
-        for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
+        for (offset, ty) in ext.receivers.iter().skip(1).enumerate() {
+            self.facts.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var(format!("self{}", offset + 2)),
+                    ty: *ty,
+                },
+                span: fun.span,
+            });
+        }
+        for (param, ty) in fun.params.iter().zip(
+            ext.params
+                .iter()
+                .skip(ext.receivers.len().saturating_sub(1)),
+        ) {
             self.facts.push(Prop {
                 kind: PropKind::TypeOf {
                     term: Term::Var(param.name.clone()),
@@ -2155,7 +3657,14 @@ impl<'a> Lowerer<'a> {
         let saved_field_contracts = std::mem::take(&mut self.local_field_contracts);
         self.locals.clear();
         self.locals.insert("self".to_string(), ext.receiver);
-        for (param, ty) in fun.params.iter().zip(ext.params.iter()) {
+        for (offset, ty) in ext.receivers.iter().skip(1).enumerate() {
+            self.locals.insert(format!("self{}", offset + 2), *ty);
+        }
+        for (param, ty) in fun.params.iter().zip(
+            ext.params
+                .iter()
+                .skip(ext.receivers.len().saturating_sub(1)),
+        ) {
             self.locals.insert(param.name.clone(), *ty);
         }
 
@@ -2190,10 +3699,20 @@ impl<'a> Lowerer<'a> {
             name: "self".to_string(),
             ty: ext.receiver,
         }];
+        for (offset, ty) in ext.receivers.iter().skip(1).enumerate() {
+            params.push(Param {
+                name: format!("self{}", offset + 2),
+                ty: *ty,
+            });
+        }
         params.extend(
             fun.params
                 .iter()
-                .zip(ext.params.iter())
+                .zip(
+                    ext.params
+                        .iter()
+                        .skip(ext.receivers.len().saturating_sub(1)),
+                )
                 .map(|(param, ty)| Param {
                     name: param.name.clone(),
                     ty: *ty,
@@ -2235,33 +3754,33 @@ impl<'a> Lowerer<'a> {
     }
 
     fn register_extension(&mut self, fun: &FunAst) -> ExtSig {
-        let receiver_ast = fun.receiver.as_ref().expect("extension receiver");
         let mut params_map: TypeParams = BTreeMap::new();
         for (index, param) in fun.type_params.iter().enumerate() {
             params_map.insert(param.name.clone(), (index as u32, param.kind));
         }
-        let receiver = resolve_type_in(
-            self.types,
-            self.type_names,
-            &fun.module,
-            &params_map,
-            receiver_ast,
-            self.diags,
-        );
-        let params: Vec<TypeId> = fun
-            .params
-            .iter()
-            .map(|param| {
-                resolve_type_in(
-                    self.types,
-                    self.type_names,
-                    &fun.module,
-                    &params_map,
-                    &param.ty,
-                    self.diags,
-                )
-            })
-            .collect();
+        let mut receivers: Vec<TypeId> = Vec::new();
+        for receiver_ast in &fun.receiver {
+            receivers.push(resolve_type_in(
+                self.types,
+                self.type_names,
+                &fun.module,
+                &params_map,
+                receiver_ast,
+                self.diags,
+            ));
+        }
+        let receiver = *receivers.first().expect("extension receiver");
+        let mut params: Vec<TypeId> = receivers.iter().skip(1).copied().collect();
+        params.extend(fun.params.iter().map(|param| {
+            resolve_type_in(
+                self.types,
+                self.type_names,
+                &fun.module,
+                &params_map,
+                &param.ty,
+                self.diags,
+            )
+        }));
         let ret = resolve_type_in(
             self.types,
             self.type_names,
@@ -2324,6 +3843,7 @@ impl<'a> Lowerer<'a> {
             def: id,
             module: fun.module.clone(),
             receiver,
+            receivers: receivers.clone(),
             name: fun.name.clone(),
             type_params: fun
                 .type_params
@@ -2337,6 +3857,10 @@ impl<'a> Lowerer<'a> {
             params,
             ret,
             param_names: std::iter::once("self".to_string())
+                .chain(
+                    (0..fun.receiver.len().saturating_sub(1))
+                        .map(|offset| format!("self{}", offset + 2)),
+                )
                 .chain(fun.params.iter().map(|param| param.name.clone()))
                 .collect(),
             pre,
@@ -2497,6 +4021,57 @@ impl<'a> Lowerer<'a> {
         self.expr_expected(ast, None)
     }
 
+    /// M0a: if a numeric literal is expected at a user ADT with the
+    /// conventional constructors `Zero`/`Succ`, build the nested constructor
+    /// value instead of a primitive `Nat` literal.
+    fn nat_literal_for_type(
+        &mut self,
+        value: u64,
+        ty: TypeId,
+        span: subl_ir::Span,
+    ) -> Option<ExprId> {
+        let union_members = match self.types.get(ty) {
+            Type::Named { .. } => Vec::new(),
+            Type::Union(members) => members.clone(),
+            _ => return None,
+        };
+        let mut zero = None;
+        let mut succ = None;
+        for (name, info) in self.structs.iter() {
+            let short = name.rsplit('.').next().unwrap_or(name);
+            let matches_ty = info.ty == ty || union_members.contains(&info.ty);
+            if short == "Zero" && info.fields.is_empty() {
+                if matches_ty || zero.is_none() {
+                    zero = Some((info.def, info.ty));
+                }
+            } else if short == "Succ" && info.fields.len() == 1 {
+                if matches_ty || succ.is_none() {
+                    succ = Some((info.def, info.ty));
+                }
+            }
+        }
+        let (zero_def, zero_ty) = zero?;
+        let (succ_def, succ_ty) = succ?;
+        let mut expr = self.hir.add_expr(
+            ExprKind::Struct {
+                def: zero_def,
+                args: Vec::new(),
+            },
+            zero_ty,
+            span,
+        );
+        for _ in 0..value {
+            expr = self.hir.add_expr(
+                ExprKind::Struct {
+                    def: succ_def,
+                    args: vec![expr],
+                },
+                succ_ty,
+                span,
+            );
+        }
+        Some(expr)
+    }
     fn expr_expected(&mut self, ast: &ExprAst, expected: Option<TypeId>) -> ExprId {
         match &ast.kind {
             ExprKindAst::Str(value) => {
@@ -2504,6 +4079,11 @@ impl<'a> Lowerer<'a> {
                     .add_expr(ExprKind::Str(value.clone()), self.str_ty, ast.span)
             }
             ExprKindAst::Nat(value) => {
+                if let Some(expected) = expected {
+                    if let Some(expr) = self.nat_literal_for_type(*value, expected, ast.span) {
+                        return expr;
+                    }
+                }
                 self.hir
                     .add_expr(ExprKind::Nat(*value), self.nat_ty, ast.span)
             }
@@ -2574,6 +4154,8 @@ impl<'a> Lowerer<'a> {
             ExprKindAst::BinOp { op, lhs, rhs } => {
                 self.lower_binop(*op, lhs, rhs, ast.span, expected)
             }
+            ExprKindAst::Unary { op, value } => self.lower_unary(*op, value, ast.span, expected),
+            ExprKindAst::Index { receiver, index } => self.lower_index(receiver, index, ast.span),
             ExprKindAst::Range { start, end } => self.lower_range(start, end, ast.span),
             ExprKindAst::Block(stmts) => self.lower_block(stmts, ast.span, expected),
             ExprKindAst::When { scrutinee, arms } => {
@@ -2629,7 +4211,225 @@ impl<'a> Lowerer<'a> {
                 self.do_depth -= 1;
                 self.ensure_io(body, ast.span)
             }
+            ExprKindAst::BindBlock { bindings, body } => {
+                // Desugar `{ a = 1, b = 2 => body }` into a block of `var`
+                // statements followed by the body expression.
+                let mut stmts: Vec<StmtAst> = bindings.iter().cloned().map(StmtAst::Var).collect();
+                stmts.push(StmtAst::Expr((**body).clone()));
+                let block = ExprAst {
+                    kind: ExprKindAst::Block(stmts),
+                    span: ast.span,
+                };
+                self.expr_expected(&block, expected)
+            }
+            ExprKindAst::ByBlock { prop, proof, body } => {
+                // `{ p by { P } => body }`: lower P (which proves p in context),
+                // then lower body with the proved p available as a fact.
+                let prop = self.prop_from_ast(prop, ast.span);
+                let proof_id = self.expr_expected(proof, None);
+                let block_facts = std::mem::take(&mut self.last_facts);
+                let proven = block_facts
+                    .iter()
+                    .any(|fact| prop_eq_ignore_span(fact, &prop))
+                    || self
+                        .facts
+                        .iter()
+                        .any(|fact| prop_eq_ignore_span(fact, &prop))
+                    || verify_goal(
+                        self.types,
+                        self.certificates,
+                        &self.facts,
+                        &prop,
+                        None,
+                        self.nat_ty,
+                    );
+                if !proven {
+                    self.diags.push(
+                        Diagnostic::error("E-CANNOT-PROVE", "无法证明 `by` 块中的命题")
+                            .with_span(ast.span),
+                    );
+                }
+                let _ = proof_id;
+                let marker = self.facts.len();
+                if proven {
+                    self.facts.push(prop.clone());
+                }
+                let result = self.expr_expected(body, expected);
+                self.facts.truncate(marker);
+                result
+            }
+            ExprKindAst::ExistsElim {
+                names,
+                source,
+                target,
+            } => self.lower_exists_elim(names, source, target, ast.span),
         }
+    }
+
+    /// `{ ∃x, y . P => Q }`: introduce fresh witnesses for the existential
+    /// binders, assume their type conjuncts plus P, and prove Q. On success Q
+    /// is exported as a fact.
+    fn lower_exists_elim(
+        &mut self,
+        names: &[String],
+        source: &PropAst,
+        target: &PropAst,
+        span: subl_ir::Span,
+    ) -> ExprId {
+        let source_body = self.prop_from_ast(source, span);
+        let target_prop = self.prop_from_ast(target, span);
+        // Rebuild the full existential proposition for the source check:
+        // names were parsed separately, so wrap the body back up.
+        let mut source_prop = source_body.clone();
+        for name in names.iter().rev() {
+            source_prop = Prop {
+                kind: PropKind::Exists {
+                    name: name.clone(),
+                    ty: self.types.prim(Prim::Any),
+                    body: Box::new(source_prop),
+                },
+                span,
+            };
+        }
+        if !verify_goal(
+            self.types,
+            self.certificates,
+            &self.facts,
+            &source_prop,
+            None,
+            self.nat_ty,
+        ) {
+            self.diags.push(
+                Diagnostic::error("E-OBTAIN-UNPROVEN", "无法证明存在消去的来源存在命题")
+                    .with_span(span),
+            );
+        }
+        // Peel the existential binders (names must match, in order). A binder's
+        // body may be `(x : T) ∧ P(x)`: the type conjunct supplies the witness
+        // type, the rest is assumed below.
+        let mut assumptions: Vec<Prop> = Vec::new();
+        let mut cursor = source_body.clone();
+        let mut bound: Vec<(String, TypeId)> = Vec::new();
+        for name in names {
+            // `source` is the body P(x) (binders were parsed separately); descend
+            // through any nested Exists layers, recording each binder.
+            let mut cursor_ty = None;
+            if let PropKind::And(left, right) = &cursor.kind {
+                if let PropKind::TypeOf {
+                    term: Term::Var(v),
+                    ty,
+                } = &left.kind
+                {
+                    if v == name || bound.is_empty() {
+                        cursor_ty = Some(*ty);
+                        cursor = (**right).clone();
+                    }
+                }
+            }
+            match cursor.kind.clone() {
+                PropKind::Exists { ty, body, .. } => {
+                    bound.push((name.clone(), cursor_ty.unwrap_or(ty)));
+                    cursor = *body;
+                }
+                _ if bound.is_empty() && cursor_ty.is_some() => {
+                    // `(x : T) ∧ P` without an explicit ∃ layer: the outer
+                    // source was already the body, only the type was stripped.
+                    bound.push((name.clone(), cursor_ty.expect("type conjunct")));
+                }
+                _ if bound.len() + 1 == names.len()
+                    && cursor_ty.is_none()
+                    && matches!(
+                        cursor.kind,
+                        PropKind::TypeOf { .. } | PropKind::Rel { .. } | PropKind::And(..)
+                    ) =>
+                {
+                    // Last binder: body is P itself (binders parsed separately).
+                    bound.push((name.clone(), self.types.prim(Prim::Any)));
+                }
+                _ => {
+                    self.diags.push(
+                        Diagnostic::error("E-OBTAIN-NOT-EXISTS", "存在消去的来源必须是存在命题")
+                            .with_span(span),
+                    );
+                    return self.null_expr(span);
+                }
+            }
+        }
+        let mut conjuncts = Vec::new();
+        collect_conjuncts_prop(&cursor, &mut conjuncts);
+        let mut rest = Vec::new();
+        for conjunct in conjuncts {
+            if let PropKind::TypeOf {
+                term: Term::Var(v),
+                ty,
+            } = &conjunct.kind
+            {
+                if let Some((_name, slot)) = bound.iter_mut().find(|(n, _)| n == v) {
+                    *slot = *ty;
+                    continue;
+                }
+            }
+            rest.push(conjunct);
+        }
+        for (name, ty) in &bound {
+            assumptions.push(Prop {
+                kind: PropKind::TypeOf {
+                    term: Term::Var(name.clone()),
+                    ty: *ty,
+                },
+                span,
+            });
+        }
+        if let Some(rest_prop) = rest.into_iter().reduce(|a, b| Prop {
+            kind: PropKind::And(Box::new(a), Box::new(b)),
+            span,
+        }) {
+            let mut map = BTreeMap::new();
+            for (name, _) in &bound {
+                map.insert(name.clone(), Term::Var(name.clone()));
+            }
+            let _ = map;
+            assumptions.push(rest_prop);
+        }
+        let base = self.facts.len();
+        self.facts.extend(assumptions.iter().cloned());
+        let mut saved_locals = Vec::new();
+        for (name, ty) in &bound {
+            saved_locals.push((name.clone(), self.locals.insert(name.clone(), *ty)));
+        }
+        let target_proven = self
+            .facts
+            .iter()
+            .any(|fact| prop_eq_ignore_span(fact, &target_prop))
+            || verify_goal(
+                self.types,
+                self.certificates,
+                &self.facts,
+                &target_prop,
+                None,
+                self.nat_ty,
+            );
+        let target_id = self.null_expr(span);
+        self.facts.truncate(base);
+        for (name, previous) in saved_locals {
+            match previous {
+                Some(ty) => {
+                    self.locals.insert(name, ty);
+                }
+                None => {
+                    self.locals.remove(&name);
+                }
+            }
+        }
+        if target_proven {
+            self.facts.push(target_prop);
+        } else {
+            self.diags.push(
+                Diagnostic::error("E-OBTAIN-UNPROVEN-TARGET", "存在消去没有证明目标命题")
+                    .with_span(span),
+            );
+        }
+        target_id
     }
 
     fn lower_var_expr(
@@ -3362,7 +5162,7 @@ impl<'a> Lowerer<'a> {
                 }
                 for pre in &sig.pre {
                     let pre = self.substitute_prop_types(pre, &subst);
-                    let goal = subst_prop_with(&pre, &param_map);
+                    let goal = self.desugar_angle_custom(&subst_prop_with(&pre, &param_map));
                     if !verify_goal(
                         self.types,
                         self.certificates,
@@ -3400,7 +5200,7 @@ impl<'a> Lowerer<'a> {
                                     .unwrap_or_else(|| self.types.intern(Type::Param(index as u32)))
                             })
                             .collect(),
-                        args: companion_args,
+                        args: companion_args.clone(),
                     },
                     span,
                 };
@@ -3423,9 +5223,15 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                // The result term of this call: `$` in a postcondition denotes it.
+                let call_term = Term::App {
+                    func: Box::new(Term::Var(callee.to_string())),
+                    args: companion_args.clone(),
+                };
                 for post in &sig.post {
                     let mut post = self.substitute_prop_types(post, &subst);
                     post = subst_prop_with(&post, &param_map);
+                    post = subst_self(&post, Some(&call_term));
                     for (from, to) in &lambda_renames {
                         post = rename_prop_callee(&post, from, to);
                     }
@@ -3455,6 +5261,17 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(info) = self.resolve_struct(callee) {
+            if info.opaque {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-OPAQUE-NO-CONSTRUCTOR",
+                        format!("不透明类型 `{callee}` 没有构造子"),
+                    )
+                    .with_span(span)
+                    .note("`@opaque type` 只声明载体；请用 `@opaque fun` 或 `axiom` 引入它的常量与运算。"),
+                );
+                return self.hir.add_expr(ExprKind::Null, self.null_ty, span);
+            }
             let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
             if !type_args.is_empty() {
                 if type_args.len() != info.type_params.len() {
@@ -4427,6 +6244,12 @@ impl<'a> Lowerer<'a> {
     }
 
     fn prop_from_ast(&mut self, ast: &PropAst, span: subl_ir::Span) -> Prop {
+        // Calls written *inside* a proposition do not go through the expression
+        // lowering, so their contracts would never become facts. Lower them once
+        // here: that registers lambda companions and installs
+        // `companion → post[$ := call]`, which is what makes
+        // `∀c. c ∈ xs.filter { … } → …` reachable.
+        self.install_prop_call_facts(ast);
         let names = TermNames {
             module: &self.current_module,
             sigs: self.sigs,
@@ -4450,6 +6273,93 @@ impl<'a> Lowerer<'a> {
         Self::rename_prop_with(&prop, &self.local_names)
     }
 
+    /// Install contract facts (and lambda companions) for every call that
+    /// appears inside a proposition. Prop positions build terms directly, so
+    /// without this pass the call's postcondition never enters the context.
+    fn install_prop_call_facts(&mut self, ast: &PropAst) {
+        match ast {
+            PropAst::Rel { lhs, rhs, .. } => {
+                self.install_prop_expr_calls(lhs);
+                self.install_prop_expr_calls(rhs);
+            }
+            PropAst::In { elem, set } => {
+                self.install_prop_expr_calls(elem);
+                self.install_prop_expr_calls(set);
+            }
+            PropAst::Custom { args, .. } => {
+                for arg in args {
+                    self.install_prop_expr_calls(arg);
+                }
+            }
+            PropAst::And(lhs, rhs)
+            | PropAst::Or(lhs, rhs)
+            | PropAst::Implies(lhs, rhs)
+            | PropAst::Iff(lhs, rhs) => {
+                self.install_prop_call_facts(lhs);
+                self.install_prop_call_facts(rhs);
+            }
+            PropAst::Not(inner) => self.install_prop_call_facts(inner),
+            // Do not descend into quantifier bodies: the bound variable is not a
+            // local, so lowering a call there as an expression would report an
+            // unbound name (e.g. `axiom (∀ x. … f(x) …)` restatements).
+            PropAst::Forall { .. }
+            | PropAst::Exists { .. }
+            | PropAst::ExistsUnique { .. }
+            | PropAst::ForallProp { .. }
+            | PropAst::ExistsProp { .. } => {}
+            PropAst::TypeOf { expr, .. } | PropAst::HasCode { expr, .. } => {
+                self.install_prop_expr_calls(expr)
+            }
+            PropAst::Atom(_) | PropAst::True | PropAst::False => {}
+        }
+    }
+
+    fn install_prop_expr_calls(&mut self, expr: &ExprAst) {
+        // `$`/`self` only make sense in a contract; those props are restatements
+        // (e.g. `axiom (… $ …)` inside a method body) and must not be re-lowered
+        // as ordinary expressions.
+        if expr_uses_self(expr) {
+            return;
+        }
+        match &expr.kind {
+            ExprKindAst::Call { args, .. } => {
+                for arg in args {
+                    self.install_prop_expr_calls(arg);
+                }
+                // Lowering the call registers its contract facts.
+                let _ = self.expr(expr);
+            }
+            ExprKindAst::MethodCall { receiver, args, .. } => {
+                self.install_prop_expr_calls(receiver);
+                for arg in args {
+                    self.install_prop_expr_calls(arg);
+                }
+                let _ = self.expr(expr);
+            }
+            ExprKindAst::BinOp { lhs, rhs, .. } => {
+                self.install_prop_expr_calls(lhs);
+                self.install_prop_expr_calls(rhs);
+            }
+            ExprKindAst::Field { receiver, .. } => self.install_prop_expr_calls(receiver),
+            ExprKindAst::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                self.install_prop_expr_calls(cond);
+                self.install_prop_expr_calls(then_branch);
+                if let Some(branch) = else_branch {
+                    self.install_prop_expr_calls(branch);
+                }
+            }
+            ExprKindAst::Lambda { body, .. } => {
+                let body = lambda_body_ast(body);
+                self.install_prop_expr_calls(body);
+            }
+            _ => {}
+        }
+    }
+
     /// Lowers an existential witness statement. The body is checked after
     /// substituting the explicit witnesses, then the existential proposition
     /// is returned for the caller to add to the proof context.
@@ -4460,16 +6370,25 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
     ) -> Option<Prop> {
         let mut map = BTreeMap::new();
+        // Bind the witness names while parsing the body so calls like
+        // `p(x) = True` inside it resolve `x` as a local.
+        let mut saved: Vec<(String, Option<TypeId>)> = Vec::new();
         for (name, value) in bindings {
             let Some(term) = self.resolve_term(value) else {
                 self.diags.push(
                     Diagnostic::error("E-CANNOT-PROVE", "存在见证值不是可证明的项").with_span(span),
                 );
+                self.restore_witness_locals(saved);
                 return None;
             };
+            let value_id = self.expr(value);
+            let value_ty = self.type_of(value_id);
+            saved.push((name.clone(), self.locals.insert(name.clone(), value_ty)));
             map.insert(name.clone(), term);
         }
         let body_prop = self.prop_from_ast(body, span);
+        self.restore_witness_locals(saved);
+        let body_prop = self.desugar_angle_custom(&body_prop);
         let instance = subst_prop_with(&body_prop, &map);
         if !verify_goal(
             self.types,
@@ -4479,6 +6398,12 @@ impl<'a> Lowerer<'a> {
             None,
             self.nat_ty,
         ) {
+            if std::env::var_os("SUBL_WITNESS_TRACE").is_some() {
+                eprintln!("[witness] instance={instance:?}");
+                for fact in &self.facts {
+                    eprintln!("[witness] fact={fact:?}");
+                }
+            }
             self.diags
                 .push(Diagnostic::error("E-CANNOT-PROVE", "存在见证不满足命题").with_span(span));
             return None;
@@ -4496,6 +6421,19 @@ impl<'a> Lowerer<'a> {
             };
         }
         Some(prop)
+    }
+
+    fn restore_witness_locals(&mut self, saved: Vec<(String, Option<TypeId>)>) {
+        for (name, previous) in saved.into_iter().rev() {
+            match previous {
+                Some(ty) => {
+                    self.locals.insert(name, ty);
+                }
+                None => {
+                    self.locals.remove(&name);
+                }
+            }
+        }
     }
 
     fn find_theorem(&self, form: &Prop) -> Option<(TheoremInfo, BTreeMap<String, String>)> {
@@ -5213,6 +7151,11 @@ impl<'a> Lowerer<'a> {
                 for (index, stmt) in stmts.iter().enumerate() {
                     match stmt {
                         StmtAst::Axiom { prop, span } => {
+                            // The function's own postcondition may be
+                            // discharged from axioms in its body (historical
+                            // behavior). `∴` obligations are checked by the
+                            // block lowering with the real fact set, so a
+                            // quantified axiom cannot leak into them from here.
                             let prop = self.prop_from_ast(prop, *span);
                             self.facts.push(prop);
                         }
@@ -5246,16 +7189,41 @@ impl<'a> Lowerer<'a> {
                             checked_term = true;
                             self.check_post_body(expr, goals);
                         }
+                        StmtAst::Assert { conclusion, span } => {
+                            // A `∴` assertion is itself an obligation: its
+                            // conclusion may only join the local facts when
+                            // proved, otherwise the postcondition check below
+                            // would discharge the goal from an unproved claim.
+                            // The block lowering already checked it; consult
+                            // its recorded outcome instead of re-checking.
+                            let prop = self.prop_from_ast(conclusion, *span);
+                            // Only a proved assertion contributes; a failed
+                            // one must not leak its conclusion into the facts.
+                            // The obligation graph is authoritative, but a
+                            // cache hit in the block lowering records the node
+                            // too, so the span match is sufficient.
+                            let recorded = self.obligations.nodes().iter().rev().find(|node| {
+                                node.kind == ObligationKind::Assert && node.span == Some(*span)
+                            });
+                            if recorded.is_some_and(|node| node.result == Some(true)) {
+                                self.facts.push(prop);
+                            }
+                        }
                         _ => {}
                     }
                 }
                 if !checked_term {
                     for goal in goals {
                         if !self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
-                            self.diags.push(
+                            let mut diagnostic =
                                 Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
-                                    .with_span(goal.span),
-                            );
+                                    .with_span(goal.span);
+                            if crate::config::fast() {
+                                diagnostic = diagnostic.note(
+                                    "`--fast` 只给每个义务很小的预算；若认为该命题可证，请去掉 `--fast` 或使用 `--unlimited`。",
+                                );
+                            }
+                            self.diags.push(diagnostic);
                         }
                     }
                 }
@@ -5333,10 +7301,92 @@ impl<'a> Lowerer<'a> {
                 kind: PropKind::Atom(name.clone()),
                 span: ast.span,
             },
-            _ => Prop {
-                kind: PropKind::Atom(format!("cond{}", ast.span.start)),
+            ExprKindAst::Unary {
+                op: UnOp::Not,
+                value,
+            } => Prop {
+                kind: PropKind::Not(Box::new(Self::prop_of_bool_ast(value, names))),
                 span: ast.span,
             },
+            ExprKindAst::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                let cond_prop = Self::prop_of_bool_ast(cond, names);
+                let then_prop = Self::prop_of_bool_ast(then_branch, names);
+                let else_prop = match else_branch {
+                    Some(branch) => Self::prop_of_bool_ast(branch, names),
+                    None => Prop {
+                        kind: PropKind::True,
+                        span: ast.span,
+                    },
+                };
+                let literal = |prop: &Prop| match prop.kind {
+                    PropKind::True => Some(true),
+                    PropKind::False => Some(false),
+                    _ => None,
+                };
+                match (literal(&then_prop), literal(&else_prop)) {
+                    (Some(true), Some(false)) => cond_prop,
+                    (Some(false), Some(true)) => Prop {
+                        kind: PropKind::Not(Box::new(cond_prop)),
+                        span: ast.span,
+                    },
+                    (Some(true), Some(true)) => Prop {
+                        kind: PropKind::True,
+                        span: ast.span,
+                    },
+                    (Some(false), Some(false)) => Prop {
+                        kind: PropKind::False,
+                        span: ast.span,
+                    },
+                    _ => Prop {
+                        kind: PropKind::And(
+                            Box::new(Prop {
+                                kind: PropKind::Implies(
+                                    Box::new(cond_prop.clone()),
+                                    Box::new(then_prop),
+                                ),
+                                span: ast.span,
+                            }),
+                            Box::new(Prop {
+                                kind: PropKind::Implies(
+                                    Box::new(Prop {
+                                        kind: PropKind::Not(Box::new(cond_prop)),
+                                        span: ast.span,
+                                    }),
+                                    Box::new(else_prop),
+                                ),
+                                span: ast.span,
+                            }),
+                        ),
+                        span: ast.span,
+                    },
+                }
+            }
+            _ => {
+                // Any other Bool expression keeps its propositional meaning as
+                // `e = True`; the prover reflects that back to a relation for
+                // comparisons/conditionals (`prove2::reflect_bool_equality`).
+                // Unlike the old opaque `cond<pos>` atom this stays connected to
+                // the expression, so a lambda's companion proposition is
+                // meaningful.
+                if let Some(term) = term_of_ast_with(ast, names) {
+                    return Prop {
+                        kind: PropKind::Rel {
+                            op: RelOp::Eq,
+                            lhs: term,
+                            rhs: Term::Bool(true),
+                        },
+                        span: ast.span,
+                    };
+                }
+                Prop {
+                    kind: PropKind::Atom(format!("cond{}", ast.span.start)),
+                    span: ast.span,
+                }
+            }
         }
     }
 
@@ -5574,14 +7624,19 @@ impl<'a> Lowerer<'a> {
             kind: PropKind::Companion {
                 name: contract.to_string(),
                 type_args: Vec::new(),
-                args: companion_args,
+                args: companion_args.clone(),
             },
             span,
         };
         self.facts.push(companion.clone());
+        let call_term = Term::App {
+            func: Box::new(Term::Var(contract.to_string())),
+            args: companion_args.clone(),
+        };
         for conclusion in post {
             let mut conclusion = self.substitute_prop_types(conclusion, subst);
             conclusion = subst_prop_with(&conclusion, &param_map);
+            conclusion = subst_self(&conclusion, Some(&call_term));
             for (from, to) in &lambda_renames {
                 conclusion = rename_prop_callee(&conclusion, from, to);
             }
@@ -6005,8 +8060,10 @@ impl<'a> Lowerer<'a> {
         span: subl_ir::Span,
         expected: Option<TypeId>,
     ) -> ExprId {
-        let operand_expected = if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
-            && expected.is_some_and(|ty| is_numeric(self.types, ty))
+        let operand_expected = if matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+        ) && expected.is_some_and(|ty| is_numeric(self.types, ty))
         {
             expected
         } else {
@@ -6025,6 +8082,100 @@ impl<'a> Lowerer<'a> {
                 rhs: rhs_id,
             },
             result_ty,
+            span,
+        )
+    }
+
+    fn lower_unary(
+        &mut self,
+        op: crate::parser::UnOp,
+        value: &ExprAst,
+        span: subl_ir::Span,
+        expected: Option<TypeId>,
+    ) -> ExprId {
+        use crate::parser::UnOp;
+        let operand_expected = match op {
+            UnOp::Not => Some(self.bool_ty),
+            UnOp::Neg => expected.filter(|ty| is_numeric(self.types, *ty)),
+        };
+        let value_id = self.expr_expected(value, operand_expected);
+        let value_ty = self.type_of(value_id);
+        match op {
+            UnOp::Not => {
+                self.expect_ty(value_ty, self.bool_ty, value.span, "`!` 需要 `Bool` 操作数");
+                let false_id = self.hir.add_expr(ExprKind::Bool(false), self.bool_ty, span);
+                self.hir.add_expr(
+                    ExprKind::BinOp {
+                        op: BinOp::Eq,
+                        lhs: value_id,
+                        rhs: false_id,
+                    },
+                    self.bool_ty,
+                    span,
+                )
+            }
+            UnOp::Neg => {
+                if matches!(self.types.get(value_ty), Type::Prim(Prim::Rat)) {
+                    let zero = self
+                        .hir
+                        .add_expr(ExprKind::Rat("0".to_string()), self.rat_ty, span);
+                    return self.hir.add_expr(
+                        ExprKind::BinOp {
+                            op: BinOp::Sub,
+                            lhs: zero,
+                            rhs: value_id,
+                        },
+                        self.rat_ty,
+                        span,
+                    );
+                }
+                let int_ty = self.types.prim(Prim::Int);
+                let value_id = self.coerce(value_id, value_ty, int_ty, value.span);
+                let zero = self.hir.add_expr(ExprKind::Nat(0), int_ty, span);
+                self.hir.add_expr(
+                    ExprKind::BinOp {
+                        op: BinOp::Sub,
+                        lhs: zero,
+                        rhs: value_id,
+                    },
+                    int_ty,
+                    span,
+                )
+            }
+        }
+    }
+
+    fn lower_index(&mut self, receiver: &ExprAst, index: &ExprAst, span: subl_ir::Span) -> ExprId {
+        let receiver_id = self.expr(receiver);
+        let index_id = self.expr_expected(index, Some(self.nat_ty));
+        self.expect_ty(
+            self.type_of(index_id),
+            self.nat_ty,
+            index.span,
+            "字符串下标必须是 `Nat`",
+        );
+        let Some(sig) = self.resolve_sig("stdlib.strCharAt") else {
+            self.diags.push(
+                Diagnostic::error(
+                    "E-NAME-UNKNOWN",
+                    "字符串下标需要挂载 stdlib（`stdlib::strCharAt`）",
+                )
+                .with_span(span),
+            );
+            return self.error_expr(span);
+        };
+        let ret = sig.ret;
+        let callee = if sig.is_root {
+            Callee::Root(sig.root_key.clone())
+        } else {
+            Callee::Def(sig.id)
+        };
+        self.hir.add_expr(
+            ExprKind::Call {
+                callee,
+                args: vec![receiver_id, index_id],
+            },
+            ret,
             span,
         )
     }
@@ -6277,7 +8428,7 @@ impl<'a> Lowerer<'a> {
                         &subst,
                         ret,
                         span,
-                        &format!("{}::{}", trait_def.name, method),
+                        method,
                     );
                     self.coerce_args(&mut arg_ids, &params, span);
                     let mut call_args = vec![receiver_id];
@@ -6332,7 +8483,7 @@ impl<'a> Lowerer<'a> {
                 &trait_args,
                 ret,
                 span,
-                &format!("{}::{}", trait_def.name, method),
+                method,
             );
             self.coerce_args(&mut arg_ids, &params, span);
             let mut call_args = vec![receiver_id];
@@ -6382,7 +8533,7 @@ impl<'a> Lowerer<'a> {
                 &trait_subst,
                 ret,
                 span,
-                &format!("{}::{}", trait_def.name, method),
+                method,
             );
             self.coerce_args(&mut arg_ids, &params, span);
             return self.hir.add_expr(
@@ -6414,6 +8565,50 @@ impl<'a> Lowerer<'a> {
         let Some(ext) = self.find_extension(ext_def).cloned() else {
             return self.error_expr(span);
         };
+        // Context receivers (`fun A, B.f()`): every receiver after the
+        // dispatch one is resolved implicitly from the enclosing scope and
+        // passed as a leading argument (SINGLE-EXPR D-S12). Inside another
+        // extension body the name is `self2`/`self3`; at ordinary call sites
+        // any in-scope local of the matching type is used.
+        let mut context_args: Vec<ExprId> = Vec::new();
+        for (offset, expected) in ext.receivers.iter().skip(1).enumerate() {
+            let preferred = format!("self{}", offset + 2);
+            let found_name = if self.locals.contains_key(&preferred) {
+                Some(preferred.clone())
+            } else {
+                self.locals
+                    .iter()
+                    .find(|(_, ty)| is_subtype(self.types, **ty, *expected))
+                    .map(|(name, _)| name.clone())
+            };
+            let Some(name) = found_name else {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E-MISSING-CONTEXT-RECEIVER",
+                        format!(
+                            "调用 `{method}` 需要作用域中有类型为 `{}` 的接收者（或名为 `{preferred}` 的绑定）",
+                            type_label(self.types, self.symbols, *expected)
+                        ),
+                    )
+                    .with_span(span),
+                );
+                return self.error_expr(span);
+            };
+            let found = *self.locals.get(&name).expect("local present");
+            // Shadowed bindings get a unique HIR name; the backend emits that
+            // name, so the reference must use it too.
+            let hir_name = self
+                .local_names
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| name.clone());
+            let value = self.hir.add_expr(ExprKind::Var(hir_name), found, span);
+            let value = self.coerce(value, found, *expected, span);
+            context_args.push(value);
+        }
+        let arg_ids_explicit = arg_ids;
+        let mut arg_ids = context_args;
+        arg_ids.extend(arg_ids_explicit);
         let mut subst: BTreeMap<u32, TypeId> = BTreeMap::new();
         unify_pattern(self.types, ext.receiver, receiver_ty, &mut subst);
         for (param_ty, arg) in ext.params.iter().zip(arg_ids.iter()) {
@@ -6438,11 +8633,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let ret = self.substitute(ext.ret, &subst);
 
-        let contract = format!(
-            "{}.{}",
-            type_label(self.types, self.symbols, ext.receiver),
-            method
-        );
+        let contract = method.to_string();
         let ret = self.apply_contract(
             &ext.pre,
             &ext.post,
@@ -6764,7 +8955,7 @@ impl<'a> Lowerer<'a> {
         }
 
         let ext_name = self.symbols.get(ext.def).name.clone();
-        let contract = format!("{}::{}", trait_def.name, member.name);
+        let contract = member.name.clone();
 
         let mut pre_failed = false;
         for ext_pre in &ext.pre {
@@ -6795,12 +8986,20 @@ impl<'a> Lowerer<'a> {
         for ext_post in &ext.post {
             let ext_post = self.substitute_prop_types(ext_post, &ext_subst);
             let ext_post = subst_prop_with(&ext_post, &renaming);
+            let ext_post = self.desugar_angle_custom(&ext_post);
             post_facts.push(subst_self(&ext_post, Some(&result)));
         }
         let mut post_failed = false;
         for member_post in &member.post {
             let member_post = self.substitute_prop_types(member_post, trait_args);
+            let member_post = self.desugar_angle_custom(&member_post);
             let goal = subst_self(&member_post, Some(&result));
+            if std::env::var_os("SUBL_WITNESS_TRACE").is_some() {
+                eprintln!("[witness] contract={contract} goal={goal:?}");
+                for fact in &post_facts {
+                    eprintln!("[witness] fact={fact:?}");
+                }
+            }
             if !verify_goal(
                 self.types,
                 self.certificates,
@@ -7038,7 +9237,8 @@ impl<'a> Lowerer<'a> {
         }
         for (arg, expected) in args.iter_mut().zip(expected.iter()) {
             let actual = self.type_of(*arg);
-            *arg = self.coerce(*arg, actual, *expected, span);
+            let arg_span = self.hir.expr(*arg).span;
+            *arg = self.coerce(*arg, actual, *expected, arg_span);
         }
     }
 
@@ -7904,7 +10104,7 @@ impl<'a> Lowerer<'a> {
         for stmt in stmts {
             match stmt {
                 StmtAst::Var(decl) if decl.bind => break,
-                StmtAst::Fun(fun) if fun.receiver.is_none() => {
+                StmtAst::Fun(fun) if fun.receiver.is_empty() => {
                     self.hoist_local_function(fun);
                 }
                 _ => {}
@@ -7961,7 +10161,7 @@ impl<'a> Lowerer<'a> {
                     lowered.push(id);
                 }
                 StmtAst::Fun(fun) => {
-                    if fun.receiver.is_none() {
+                    if fun.receiver.is_empty() {
                         let decl = self.lower_local_function(fun);
                         lowered.push(decl);
                     } else {
@@ -8002,7 +10202,13 @@ impl<'a> Lowerer<'a> {
 
                     let mut proven = true;
                     if let Some(form_prop) = form_prop.clone() {
-                        if let Some((theorem, renaming)) = self.find_theorem(&form_prop) {
+                        let named = self.find_theorem(&form_prop);
+                        let matched_directly = named.as_ref().is_some_and(|(theorem, renaming)| {
+                            let expected = Self::rename_prop_with(&theorem.post, renaming);
+                            Self::prop_alpha_eq(&conclusion_prop, &expected)
+                        });
+                        if matched_directly {
+                            let (theorem, _) = named.expect("checked above");
                             for premise in &premise_props {
                                 if !verify_goal(
                                     self.types,
@@ -8019,17 +10225,7 @@ impl<'a> Lowerer<'a> {
                                     );
                                 }
                             }
-                            let expected = Self::rename_prop_with(&theorem.post, &renaming);
-                            if !Self::prop_alpha_eq(&conclusion_prop, &expected) {
-                                proven = false;
-                                self.diags.push(
-                                    Diagnostic::error(
-                                        "E-THEOREM-CONCLUSION",
-                                        format!("`{}` 的结论不匹配", theorem.name),
-                                    )
-                                    .with_span(*prove_span),
-                                );
-                            }
+                            let _ = theorem;
                         } else if let PropKind::Implies(required, result) = &form_prop.kind {
                             let facts_mark = self.facts.len();
                             self.facts.extend(premise_props.iter().cloned());
@@ -8058,11 +10254,117 @@ impl<'a> Lowerer<'a> {
                                     .with_span(*prove_span),
                                 );
                             }
+                        } else if matches!(form_prop.kind, PropKind::Forall { .. })
+                            && (named.is_some()
+                                || self
+                                    .global_facts
+                                    .iter()
+                                    .any(|fact| Self::prop_alpha_eq(fact, &form_prop)))
+                        {
+                            // `∵ F ∴ C` where `F` is a universal axiom or a proven
+                            // theorem used as a hypothesis: assume `F` (plus the
+                            // explicit premises) and prove `C`. This is ordinary
+                            // implication introduction and also covers the case
+                            // where the goal is an instance of `F`'s conclusion.
+                            if crate::prove2::prove_by_universal_instantiation(
+                                &form_prop,
+                                &premise_props,
+                                &conclusion_prop,
+                            ) {
+                                // The premises spell out the fact's
+                                // antecedents, so unification discharges the
+                                // step without searching the whole fact set.
+                            } else {
+                                let facts_mark = self.facts.len();
+                                self.facts.push(form_prop.clone());
+                                self.facts.extend(premise_props.iter().cloned());
+                                if !verify_goal(
+                                    self.types,
+                                    self.certificates,
+                                    &self.facts,
+                                    &conclusion_prop,
+                                    None,
+                                    self.nat_ty,
+                                ) {
+                                    proven = false;
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E-THEOREM-NOT-FOUND",
+                                            "找不到匹配的定理形式，且无法从该形式推出结论",
+                                        )
+                                        .with_span(*prove_span)
+                                        .note(
+                                            "`∵ F ∴ C` 会把 `F` 当作假设；若 `F` 是量化的公理，请同时给出足够的具体前提（如 `3 : Nat`）。",
+                                        ),
+                                    );
+                                }
+                                self.facts.truncate(facts_mark);
+                            }
+                        } else if named.is_some()
+                            || self
+                                .global_facts
+                                .iter()
+                                .any(|fact| Self::prop_alpha_eq(fact, &form_prop))
+                        {
+                            // Three-part chain (`∵ form | p1, p2 ∴ q`, SINGLE-EXPR
+                            // §6): the form is treated as an implication chain.
+                            // Every premise is an obligation, then the
+                            // conclusion is proved from the form plus the
+                            // premises as hypotheses. The theorem/axiom gate
+                            // (proven `@theorem` or a global axiom) still applies.
+                            let facts_mark = self.facts.len();
+                            self.facts.push(form_prop.clone());
+                            let mut premises_ok = true;
+                            for premise in &premise_props {
+                                if !verify_goal(
+                                    self.types,
+                                    self.certificates,
+                                    &self.facts,
+                                    premise,
+                                    None,
+                                    self.nat_ty,
+                                ) {
+                                    premises_ok = false;
+                                    self.diags.push(
+                                        Diagnostic::error("E-CANNOT-PROVE", "无法证明 `∵` 的前提")
+                                            .with_span(*prove_span),
+                                    );
+                                }
+                                self.facts.push(premise.clone());
+                            }
+                            if premises_ok
+                                && !verify_goal(
+                                    self.types,
+                                    self.certificates,
+                                    &self.facts,
+                                    &conclusion_prop,
+                                    None,
+                                    self.nat_ty,
+                                )
+                            {
+                                proven = false;
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-THEOREM-NOT-FOUND",
+                                        "找不到匹配的定理形式，且无法从该形式推出结论",
+                                    )
+                                    .with_span(*prove_span)
+                                    .note(
+                                        "`∵ F | p… ∴ C` 会把 `F` 与前提当作假设；请检查形式是否已证明、前提是否可证。",
+                                    ),
+                                );
+                            } else if !premises_ok {
+                                proven = false;
+                            }
+                            self.facts.truncate(facts_mark);
                         } else {
                             proven = false;
                             self.diags.push(
                                 Diagnostic::error("E-THEOREM-NOT-FOUND", "找不到匹配的定理形式")
-                                    .with_span(*prove_span),
+                                    .with_span(*prove_span)
+                                    .note(
+                                        "只有已证明的定理或具体公理实例可以作为 `∵` 的形式；未证明的 `@theorem` 不可引用。",
+                                    ),
                             );
                         }
                     } else {
@@ -8222,12 +10524,14 @@ impl<'a> Lowerer<'a> {
                     span: proof_span,
                 } => {
                     let condition_prop = self.prop_from_ast(scrutinee, *proof_span);
+                    let condition_prop = self.desugar_angle_custom(&condition_prop);
                     let condition_id = self.intern_prop(condition_prop.clone());
                     let base_mark = self.facts.len();
                     let mut lowered_arms = Vec::new();
                     let mut common: Option<Vec<Prop>> = None;
                     for arm in arms {
                         let arm_prop = self.prop_from_ast(&arm.condition, arm.span);
+                        let arm_prop = self.desugar_angle_custom(&arm_prop);
                         let arm_id = self.intern_prop(arm_prop.clone());
                         self.facts.truncate(base_mark);
                         self.facts.push(arm_prop);
@@ -8298,73 +10602,512 @@ impl<'a> Lowerer<'a> {
                         *witness_span,
                     ));
                 }
+                StmtAst::Obtain {
+                    name,
+                    from,
+                    target,
+                    body,
+                    span: obtain_span,
+                } => {
+                    let from_prop = self.prop_from_ast(from, *obtain_span);
+                    let target_prop = self.prop_from_ast(target, *obtain_span);
+                    let exists = match &from_prop.kind {
+                        PropKind::Exists {
+                            name: bound,
+                            ty,
+                            body,
+                        } => Some((bound.clone(), *ty, body.as_ref().clone())),
+                        _ => None,
+                    };
+                    let Some((bound, default_ty, exists_body)) = exists else {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OBTAIN-NOT-EXISTS",
+                                "`obtain` 的来源必须是存在命题",
+                            )
+                            .with_span(*obtain_span),
+                        );
+                        lowered.push(
+                            self.hir
+                                .add_expr(ExprKind::Null, self.null_ty, *obtain_span),
+                        );
+                        continue;
+                    };
+                    if !verify_goal(
+                        self.types,
+                        self.certificates,
+                        &self.facts,
+                        &from_prop,
+                        None,
+                        self.nat_ty,
+                    ) {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OBTAIN-UNPROVEN",
+                                "无法证明 `obtain` 的来源存在命题",
+                            )
+                            .with_span(*obtain_span),
+                        );
+                    }
+                    let mut conjuncts = Vec::new();
+                    collect_conjuncts_prop(&exists_body, &mut conjuncts);
+                    let mut witness_ty = default_ty;
+                    let mut rest = Vec::new();
+                    for conjunct in conjuncts {
+                        if let PropKind::TypeOf {
+                            term: Term::Var(v),
+                            ty,
+                        } = &conjunct.kind
+                        {
+                            if v == &bound {
+                                witness_ty = *ty;
+                                continue;
+                            }
+                        }
+                        rest.push(conjunct);
+                    }
+                    let Some(rest_prop) = rest.into_iter().reduce(|a, b| Prop {
+                        kind: PropKind::And(Box::new(a), Box::new(b)),
+                        span: *obtain_span,
+                    }) else {
+                        self.diags.push(
+                            Diagnostic::error("E-OBTAIN-NOT-EXISTS", "存在命题没有可用的主体")
+                                .with_span(*obtain_span),
+                        );
+                        lowered.push(
+                            self.hir
+                                .add_expr(ExprKind::Null, self.null_ty, *obtain_span),
+                        );
+                        continue;
+                    };
+                    if prop_mentions_var(&target_prop, name) {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OBTAIN-TARGET-WITNESS",
+                                "目标命题不能提及 `obtain` 的见证",
+                            )
+                            .with_span(*obtain_span),
+                        );
+                    }
+                    let mut map = BTreeMap::new();
+                    map.insert(bound.clone(), Term::Var(name.clone()));
+                    let assumed = subst_prop_with(&rest_prop, &map);
+                    let type_fact = Prop {
+                        kind: PropKind::TypeOf {
+                            term: Term::Var(name.clone()),
+                            ty: witness_ty,
+                        },
+                        span: *obtain_span,
+                    };
+                    let base = self.facts.len();
+                    self.facts.push(type_fact);
+                    self.facts.push(assumed.clone());
+                    // Expose the conjuncts of the eliminated body as separate
+                    // facts: nested `obtain` steps and later preconditions then
+                    // find them by exact match instead of needing And-elimination
+                    // inside the prover.
+                    let mut assumed_parts = Vec::new();
+                    collect_conjuncts_prop(&assumed, &mut assumed_parts);
+                    self.facts.extend(assumed_parts);
+                    let previous = self.locals.insert(name.clone(), witness_ty);
+                    let _ = self.lower_block(body, *obtain_span, None);
+                    let block_facts = std::mem::take(&mut self.last_facts);
+                    self.facts.truncate(base);
+                    match previous {
+                        Some(ty) => {
+                            self.locals.insert(name.clone(), ty);
+                        }
+                        None => {
+                            self.locals.remove(name);
+                        }
+                    }
+                    if block_facts
+                        .iter()
+                        .any(|fact| prop_eq_ignore_span(fact, &target_prop))
+                    {
+                        self.facts.push(target_prop.clone());
+                    } else {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OBTAIN-UNPROVEN-TARGET",
+                                "`obtain` 块没有证明目标命题",
+                            )
+                            .with_span(*obtain_span),
+                        );
+                    }
+                    lowered.push(
+                        self.hir
+                            .add_expr(ExprKind::Null, self.null_ty, *obtain_span),
+                    );
+                }
                 StmtAst::Strategy {
                     name,
                     prop,
+                    occurrence,
                     span: strategy_span,
                 } => {
                     let prop = self.prop_from_ast(prop, *strategy_span);
-                    let proven = match name.as_str() {
-                        "simp" => simp_prove(&prop),
-                        "ring" => ring_prove(&prop),
-                        "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
-                        "auto" | "peano" => verify_goal(
-                            self.types,
-                            self.certificates,
-                            &self.facts,
-                            &prop,
-                            None,
-                            self.nat_ty,
-                        ),
-                        "forward" => verify_goal_with_strategy(
-                            Some(crate::prove2::Strategy::Forward),
-                            self.types,
-                            self.certificates,
-                            &self.facts,
-                            &prop,
-                            None,
-                            self.nat_ty,
-                        ),
-                        "backward" => verify_goal_with_strategy(
-                            Some(crate::prove2::Strategy::Backward),
-                            self.types,
-                            self.certificates,
-                            &self.facts,
-                            &prop,
-                            None,
-                            self.nat_ty,
-                        ),
-                        "resolution" => verify_goal_with_strategy(
-                            Some(crate::prove2::Strategy::Resolution),
-                            self.types,
-                            self.certificates,
-                            &self.facts,
-                            &prop,
-                            None,
-                            self.nat_ty,
-                        ),
-                        _ => {
-                            self.diags.push(
-                                Diagnostic::error(
-                                    "E-STRATEGY-UNKNOWN",
-                                    format!("未知策略 `#{name}`"),
-                                )
-                                .with_span(*strategy_span),
-                            );
-                            false
-                        }
-                    };
-                    if !proven {
+                    let prop = self.desugar_angle_custom(&prop);
+                    // Every strategy statement gets a fresh proof budget.
+                    // Some strategies (`simp`, `inst`) do not go through
+                    // `verify_goal`, so without this reset they would inherit an
+                    // already-expired deadline from an earlier goal.
+                    crate::prove2::reset_proof_budget();
+                    let profile_violation = self.in_kernel_profile()
+                        && !crate::strategy::allowed_in_profile(name, true);
+                    // Persistent proof cache for strategy statements. The key
+                    // includes the strategy name, the proposition and the full
+                    // visible fact set.
+                    let strategy_cache_key =
+                        format!("strategy|{name}|{:?}|{:?}", prop.kind, self.facts);
+                    let cached =
+                        proof_cache_lookup(self.proof_cache_ns, &strategy_cache_key) == Some(true);
+                    let proven = if profile_violation {
                         self.diags.push(
                             Diagnostic::error(
-                                "E-STRATEGY-FAIL",
-                                format!("策略 `#{name}` 未能证明命题"),
+                                "E-STRATEGY-NOT-IN-PROFILE",
+                                format!("策略 `#{name}` 不允许在 kernel profile 中使用"),
                             )
                             .with_span(*strategy_span),
                         );
+                        false
+                    } else if cached {
+                        true
+                    } else {
+                        match name.as_str() {
+                            "simp" => crate::prove2::simp_prove_with_facts(&self.facts, &prop),
+                            "inst" => crate::prove2::instantiate_prove(
+                                self.types,
+                                &self.facts,
+                                &prop,
+                                self.nat_ty,
+                            ),
+                            "ring" => ring_prove(&prop),
+                            "linarith" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
+                            "auto" => verify_goal(
+                                self.types,
+                                self.certificates,
+                                &self.facts,
+                                &prop,
+                                None,
+                                self.nat_ty,
+                            ),
+                            // S1/S2 thin engines: `decide` favors ground computation, `omega`
+                            // uses linear arithmetic, `rw` uses definitional rewriting.
+                            "rw" => {
+                                let rule_ok =
+                                    crate::prove2::simp_prove_with_facts(&self.facts, &prop)
+                                        || verify_goal(
+                                            self.types,
+                                            self.certificates,
+                                            &self.facts,
+                                            &prop,
+                                            None,
+                                            self.nat_ty,
+                                        );
+                                let directed = if rule_ok {
+                                    if let (
+                                        PropKind::Rel {
+                                            op: RelOp::Eq,
+                                            lhs,
+                                            rhs,
+                                        },
+                                        Some(goal),
+                                    ) = (&prop.kind, self.current_goal.as_ref())
+                                    {
+                                        let rewritten = crate::prove2::rewrite_prop_occurrence(
+                                            goal,
+                                            lhs,
+                                            rhs,
+                                            *occurrence,
+                                        );
+                                        if occurrence.is_some() && rewritten == *goal {
+                                            false
+                                        } else {
+                                            verify_goal(
+                                                self.types,
+                                                self.certificates,
+                                                &self.facts,
+                                                &rewritten,
+                                                None,
+                                                self.nat_ty,
+                                            )
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                };
+                                if occurrence.is_some() {
+                                    directed
+                                } else {
+                                    directed
+                                        || crate::prove2::simp_prove_with_facts(&self.facts, &prop)
+                                }
+                            }
+                            "apply" => {
+                                // Explicit fact application only: an alpha-equal
+                                // visible fact, or a universal fact whose
+                                // conclusion matches the goal. No silent
+                                // upgrade to the general search prover.
+                                // Compare in desugared form on both sides: the
+                                // strategy proposition was already rewritten by
+                                // `desugar_angle_custom` (angle `p<a, b>` becomes
+                                // `p(a, b) = True`), while visible facts may
+                                // still carry the `Custom` angle form.
+                                let apply_hit = crate::prove2::prove_by_explicit_application(
+                                    &self.facts,
+                                    &prop,
+                                );
+                                // Tautological implication chains (`p → p`,
+                                // `p → q → p`) close by introduction only.
+                                let tautology = {
+                                    let mut tail = &prop;
+                                    let mut premises_ok = true;
+                                    while let PropKind::Implies(premise, rest) = &tail.kind {
+                                        if !Self::prop_eq_ignore_span(premise, rest) {
+                                            premises_ok = false;
+                                            break;
+                                        }
+                                        tail = rest;
+                                    }
+                                    premises_ok && matches!(tail.kind, PropKind::True)
+                                };
+                                apply_hit
+                                    || tautology
+                                    || crate::prove2::prove_by_universal_instantiation(
+                                        &prop,
+                                        &[],
+                                        &prop,
+                                    )
+                            }
+                            "decide" => {
+                                let simplified =
+                                    crate::prove2::simp_prove_with_facts(&self.facts, &prop);
+                                if simplified {
+                                    true
+                                } else if self.in_kernel_profile()
+                                    || std::env::var_os("SUBL_KERNEL_DECIDE_STRICT").is_some()
+                                {
+                                    // Kernel profile: engine isolation. `#decide`
+                                    // uses definitional simplification plus bounded
+                                    // instantiation only; it never falls back to the
+                                    // general search prover.
+                                    crate::prove2::point_exists_prove(
+                                        self.types,
+                                        &self.facts,
+                                        &prop,
+                                    ) || crate::prove2::point_rel_prove(
+                                        self.types,
+                                        &self.facts,
+                                        &prop,
+                                    ) || crate::prove2::instantiate_prove_budgeted(
+                                        self.types,
+                                        &self.facts,
+                                        &prop,
+                                        self.nat_ty,
+                                        96,
+                                    ) || crate::prove2::decide_with_definitions(
+                                        self.types,
+                                        &self.facts,
+                                        &prop,
+                                        self.nat_ty,
+                                    )
+                                } else {
+                                    verify_goal(
+                                        self.types,
+                                        self.certificates,
+                                        &self.facts,
+                                        &prop,
+                                        None,
+                                        self.nat_ty,
+                                    ) || crate::prove2::decide_with_definitions(
+                                        self.types,
+                                        &self.facts,
+                                        &prop,
+                                        self.nat_ty,
+                                    )
+                                }
+                            }
+                            "omega" => linarith_prove(&self.facts, &prop, None, self.nat_ty),
+                            "cases" => crate::prove2::cases_prove(
+                                self.types,
+                                &self.facts,
+                                &prop,
+                                self.nat_ty,
+                            ),
+                            "induction" => crate::prove2::induct_prove(
+                                self.types,
+                                &self.facts,
+                                &prop,
+                                self.nat_ty,
+                            ),
+                            "contradiction" => {
+                                // Prove the goal by explosion: the facts contain
+                                // both `p = True` and `p = False` for some term,
+                                // or `p` together with `¬p`.
+                                let mut atoms: Vec<(String, bool)> = Vec::new();
+                                let mut ok = false;
+                                for fact in &self.facts {
+                                    match &fact.kind {
+                                        PropKind::Rel {
+                                            op: RelOp::Eq,
+                                            lhs,
+                                            rhs,
+                                        } => {
+                                            if let Term::Bool(val) = rhs {
+                                                let key = format!("{lhs:?}");
+                                                if atoms
+                                                    .iter()
+                                                    .any(|(k, v)| k == &key && *v != *val)
+                                                {
+                                                    ok = true;
+                                                }
+                                                atoms.push((key, *val));
+                                            }
+                                        }
+                                        PropKind::Not(inner) => {
+                                            if self
+                                                .facts
+                                                .iter()
+                                                .any(|f| Self::prop_eq_ignore_span(f, inner))
+                                            {
+                                                ok = true;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                ok || verify_goal(
+                                    self.types,
+                                    self.certificates,
+                                    &self.facts,
+                                    &Prop {
+                                        kind: PropKind::False,
+                                        span: *strategy_span,
+                                    },
+                                    None,
+                                    self.nat_ty,
+                                )
+                            }
+                            "split" => {
+                                // `p ∧ q`: every conjunct must hold.
+                                fn split_conjuncts(p: &Prop, out: &mut Vec<Prop>) {
+                                    match &p.kind {
+                                        PropKind::And(l, r) => {
+                                            split_conjuncts(l, out);
+                                            split_conjuncts(r, out);
+                                        }
+                                        _ => out.push(p.clone()),
+                                    }
+                                }
+                                let mut parts = Vec::new();
+                                split_conjuncts(&prop, &mut parts);
+                                parts.iter().all(|part| {
+                                    self.facts
+                                        .iter()
+                                        .any(|f| Self::prop_eq_ignore_span(f, part))
+                                        || verify_goal(
+                                            self.types,
+                                            self.certificates,
+                                            &self.facts,
+                                            part,
+                                            None,
+                                            self.nat_ty,
+                                        )
+                                })
+                            }
+                            "intro" => match &prop.kind {
+                                // `p → q`: assume p, prove q.
+                                PropKind::Implies(premise, conclusion) => {
+                                    let mark = self.facts.len();
+                                    self.facts.push((**premise).clone());
+                                    let ok = verify_goal(
+                                        self.types,
+                                        self.certificates,
+                                        &self.facts,
+                                        conclusion,
+                                        None,
+                                        self.nat_ty,
+                                    );
+                                    self.facts.truncate(mark);
+                                    ok
+                                }
+                                _ => false,
+                            },
+                            "exact" => self
+                                .facts
+                                .iter()
+                                .any(|fact| Self::prop_alpha_eq(fact, &prop)),
+                            "blast" => {
+                                let strategies = [
+                                    crate::prove2::Strategy::Resolution,
+                                    crate::prove2::Strategy::Forward,
+                                    crate::prove2::Strategy::Backward,
+                                ];
+                                strategies.iter().any(|strategy| {
+                                    verify_goal_with_strategy(
+                                        Some(*strategy),
+                                        self.types,
+                                        self.certificates,
+                                        &self.facts,
+                                        &prop,
+                                        None,
+                                        self.nat_ty,
+                                    )
+                                })
+                            }
+                            _ => {
+                                self.diags.push(
+                                    Diagnostic::error(
+                                        "E-STRATEGY-UNKNOWN",
+                                        format!("未知策略 `#{name}`"),
+                                    )
+                                    .with_span(*strategy_span),
+                                );
+                                false
+                            }
+                        }
+                    };
+                    if proven {
+                        proof_cache_insert(self.proof_cache_ns, &strategy_cache_key, true);
+                    }
+                    if !proven && !profile_violation {
+                        let note = match name.as_str() {
+                            "simp" => Some(
+                                "`#simp` 只做字面计算与函数定义展开；涉及量词或假设时请改用 `#auto` / `#induction` / `#cases`。",
+                            ),
+                            "ring" => Some(
+                                "`#ring` 只证明多项式等式；不等式请用 `#linarith`。",
+                            ),
+                            "linarith" => Some(
+                                "`#linarith` 只处理线性算术；非线性或结构性质请用 `#auto` / `#induction`。",
+                            ),
+                            "cases" => Some(
+                                "`#cases` 需要目标形如 `∀ x. (x : T) → P`，且 `T` 是 ADT 或结构体。",
+                            ),
+                            "induction" => Some(
+                                "`#induction` 会尝试 Nat/ADT 归纳与 `∀@P` schema 归纳。",
+                            ),
+                            "auto" => Some(
+                                "自动证明失败时，可先 `#simp` / `#induction` 拆开定义；目标是 ADT/结构体上的 `∀` 时可试 `#cases`。",
+                            ),
+                            _ => None,
+                        };
+                        let mut diagnostic = Diagnostic::error(
+                            "E-STRATEGY-FAIL",
+                            format!("策略 `#{name}` 未能证明命题"),
+                        )
+                        .with_span(*strategy_span);
+                        if let Some(note) = note {
+                            diagnostic = diagnostic.note(note);
+                        }
+                        self.diags.push(diagnostic);
                     }
                     let prop_id = self.intern_prop(prop.clone());
                     if proven {
+                        self.strategy_facts.push(prop.clone());
                         self.facts.push(prop);
                     }
                     lowered.push(self.hir.add_expr(
@@ -8557,6 +11300,16 @@ impl<'a> Lowerer<'a> {
                 span,
             }),
             PatternAst::Name(name) => match self.resolve_struct(name) {
+                Some(info) if info.opaque => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-OPAQUE-NO-PATTERN",
+                            format!("不透明类型 `{name}` 不能作为模式"),
+                        )
+                        .with_span(span),
+                    );
+                    None
+                }
                 Some(info) => {
                     let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
                     Some(Prop {
@@ -8571,6 +11324,16 @@ impl<'a> Lowerer<'a> {
             },
             PatternAst::Is { name, .. } => {
                 if let Some(info) = self.resolve_struct(name) {
+                    if info.opaque {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OPAQUE-NO-PATTERN",
+                                format!("不透明类型 `{name}` 不能作为模式"),
+                            )
+                            .with_span(span),
+                        );
+                        return None;
+                    }
                     let ty = self.narrowed_member_type(scrutinee_ty, info.def)?;
                     Some(Prop {
                         kind: PropKind::TypeOf { term, ty },
@@ -8991,6 +11754,16 @@ impl<'a> Lowerer<'a> {
             }
             PatternAst::Name(name) => {
                 if let Some(info) = self.resolve_struct(name) {
+                    if info.opaque {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E-OPAQUE-NO-PATTERN",
+                                format!("不透明类型 `{name}` 不能作为模式"),
+                            )
+                            .with_span(span),
+                        );
+                        return Pattern::Wild;
+                    }
                     if !info.fields.is_empty() {
                         self.diags.push(
                             Diagnostic::error(
@@ -9038,6 +11811,17 @@ impl<'a> Lowerer<'a> {
                     );
                     return Pattern::Wild;
                 };
+
+                if info.opaque {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-OPAQUE-NO-PATTERN",
+                            format!("不透明类型 `{name}` 不能作为模式"),
+                        )
+                        .with_span(span),
+                    );
+                    return Pattern::Wild;
+                }
 
                 if bindings.len() != info.fields.len() {
                     self.diags.push(
@@ -9390,6 +12174,36 @@ impl<'a> Lowerer<'a> {
                     _ => self.rat_ty,
                 }
             }
+            BinOp::Mod => {
+                if !(is_numeric(self.types, lhs) && is_numeric(self.types, rhs)) {
+                    self.diags.push(
+                        Diagnostic::error("E-TYPE-MISMATCH", "取模需要 `Nat` 或 `Int` 操作数")
+                            .with_span(span),
+                    );
+                    return self.nat_ty;
+                }
+                let unified = match unify(self.types, lhs, rhs) {
+                    Some(ty) => ty,
+                    None => {
+                        self.diags.push(
+                            Diagnostic::error("E-TYPE-MISMATCH", "取模两侧类型不一致")
+                                .with_span(span),
+                        );
+                        lhs
+                    }
+                };
+                if matches!(self.types.get(unified), Type::Prim(Prim::Rat)) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E-TYPE-MISMATCH",
+                            "`%` 只支持 `Nat` / `Int`；有理数请显式取整",
+                        )
+                        .with_span(span),
+                    );
+                    return self.nat_ty;
+                }
+                unified
+            }
             BinOp::Eq | BinOp::Ne => {
                 if unify(self.types, lhs, rhs).is_none() {
                     self.diags.push(
@@ -9459,6 +12273,11 @@ fn collect_type_names(ast: &TypeAst, out: &mut BTreeSet<String>) {
         TypeKindAst::Tuple(items) => {
             for item in items {
                 collect_type_names(item, out);
+            }
+        }
+        TypeKindAst::Union(members) => {
+            for member in members {
+                collect_type_names(member, out);
             }
         }
         TypeKindAst::Forall { body, .. } => collect_type_names(body, out),
@@ -9641,7 +12460,8 @@ fn term_of_natural_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option
             | StmtAst::IfProof { .. }
             | StmtAst::WhenProof { .. }
             | StmtAst::Strategy { .. }
-            | StmtAst::Witness { .. } => {}
+            | StmtAst::Witness { .. }
+            | StmtAst::Obtain { .. } => {}
             _ => return None,
         }
     }
@@ -9673,7 +12493,8 @@ fn term_of_proof_block(stmts: &[StmtAst], names: Option<&TermNames>) -> Option<T
             | StmtAst::IfProof { .. }
             | StmtAst::WhenProof { .. }
             | StmtAst::Strategy { .. }
-            | StmtAst::Witness { .. } => {}
+            | StmtAst::Witness { .. }
+            | StmtAst::Obtain { .. } => {}
             _ => return None,
         }
     }
@@ -9730,6 +12551,11 @@ fn collect_param_calls(
         ExprKindAst::BinOp { lhs, rhs, .. } => {
             collect_param_calls(lhs, names, out);
             collect_param_calls(rhs, names, out);
+        }
+        ExprKindAst::Unary { value, .. } => collect_param_calls(value, names, out),
+        ExprKindAst::Index { receiver, index } => {
+            collect_param_calls(receiver, names, out);
+            collect_param_calls(index, names, out);
         }
         ExprKindAst::Block(stmts) => {
             for stmt in stmts {
@@ -9851,7 +12677,43 @@ fn term_of_ast_with(ast: &ExprAst, names: Option<&TermNames>) -> Option<Term> {
                 BinOp::Sub => Term::Sub(Box::new(lhs), Box::new(rhs)),
                 BinOp::Mul => Term::Mul(Box::new(lhs), Box::new(rhs)),
                 BinOp::Div => Term::Div(Box::new(lhs), Box::new(rhs)),
+                BinOp::Mod => Term::Sub(
+                    Box::new(lhs.clone()),
+                    Box::new(Term::Mul(
+                        Box::new(Term::Div(Box::new(lhs), Box::new(rhs.clone()))),
+                        Box::new(rhs),
+                    )),
+                ),
+                BinOp::And => Term::If {
+                    cond: Box::new(lhs),
+                    then_branch: Box::new(rhs),
+                    else_branch: Box::new(Term::Bool(false)),
+                },
+                BinOp::Or => Term::If {
+                    cond: Box::new(lhs),
+                    then_branch: Box::new(Term::Bool(true)),
+                    else_branch: Box::new(rhs),
+                },
                 _ => return None,
+            })
+        }
+        ExprKindAst::Unary { op, value } => {
+            let value = term_of_ast_with(value, names)?;
+            Some(match op {
+                crate::parser::UnOp::Neg => Term::Sub(Box::new(Term::Nat(0)), Box::new(value)),
+                crate::parser::UnOp::Not => Term::Cmp {
+                    op: RelOp::Eq,
+                    lhs: Box::new(value),
+                    rhs: Box::new(Term::Bool(false)),
+                },
+            })
+        }
+        ExprKindAst::Index { receiver, index } => {
+            let receiver = term_of_ast_with(receiver, names)?;
+            let index = term_of_ast_with(index, names)?;
+            Some(Term::App {
+                func: Box::new(Term::Var("stdlib.strCharAt".to_string())),
+                args: vec![receiver, index],
             })
         }
         ExprKindAst::When { scrutinee, arms } => {
@@ -9912,6 +12774,42 @@ fn prop_of_ast(
             })?;
             PropKind::Rel { op: *op, lhs, rhs }
         }
+        PropAst::HasCode { expr, ty } => {
+            let type_name = match &ty.kind {
+                TypeKindAst::Named(name, args) if args.is_empty() => name.clone(),
+                _ => {
+                    diags.push(
+                        Diagnostic::error("E-TYPE-CODE-COMPLEX", "`#T` 类型码目前只支持简单类型名")
+                            .with_span(ty.span),
+                    );
+                    return None;
+                }
+            };
+            let term = term_of_ast_with(expr, names).or_else(|| {
+                diags.push(
+                    Diagnostic::error("E-CANNOT-PROVE", "类型码归属的左侧不是项").with_span(span),
+                );
+                None
+            })?;
+            let code_callee = names
+                .and_then(|names| resolve_mounted_name(names.sigs, "myTypeCode"))
+                .unwrap_or_else(|| "myTypeCode".to_string());
+            let code = Term::App {
+                func: Box::new(Term::Var(code_callee)),
+                args: vec![Term::Str(type_name)],
+            };
+            let callee = names
+                .and_then(|names| resolve_mounted_name(names.sigs, "myHas"))
+                .unwrap_or_else(|| "myHas".to_string());
+            PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: Term::App {
+                    func: Box::new(Term::Var(callee)),
+                    args: vec![term, code],
+                },
+                rhs: Term::Bool(true),
+            }
+        }
         PropAst::TypeOf { expr, ty } => {
             let term = term_of_ast_with(expr, names).or_else(|| {
                 diags.push(
@@ -9921,6 +12819,73 @@ fn prop_of_ast(
             })?;
             let ty = resolve_type_in(types, type_names, module, params, ty, diags);
             PropKind::TypeOf { term, ty }
+        }
+        PropAst::In { elem, set } => {
+            let Some(elem_term) = term_of_ast_with(elem, names) else {
+                diags.push(Diagnostic::error("E-IN-UNSUPPORTED", "`∈` 左侧不是项").with_span(span));
+                return None;
+            };
+            let Some(set_term) = term_of_ast_with(set, names) else {
+                diags.push(Diagnostic::error("E-IN-UNSUPPORTED", "`∈` 右侧不是项").with_span(span));
+                return None;
+            };
+            let Some(names) = names else {
+                diags.push(
+                    Diagnostic::error("E-IN-UNSUPPORTED", "`∈` 缺少名字解析上下文").with_span(span),
+                );
+                return None;
+            };
+            // Pick the membership function: List containers use `listMem`,
+            // everything else (Set and friends) uses `myMem`. Falls back to
+            // whichever is in scope when the container's type is not inferrable
+            // (e.g. inside a method contract on `$`).
+            let list_key = scoped_key(names.sigs, names.module, "listMem").or_else(|| {
+                names
+                    .sigs
+                    .keys()
+                    .find(|key| key.as_str() == "listMem" || key.ends_with(".listMem"))
+                    .cloned()
+            });
+            let mem_key = scoped_key(names.sigs, names.module, "myMem").or_else(|| {
+                names
+                    .sigs
+                    .keys()
+                    .find(|key| key.as_str() == "myMem" || key.ends_with(".myMem"))
+                    .cloned()
+            });
+            let inferred = infer_term_type(&set_term, names);
+            let is_list = inferred.map(|ty| is_list_type(types, ty)).unwrap_or(false);
+            let key = if is_list {
+                list_key.clone().or(mem_key.clone())
+            } else {
+                mem_key.clone().or(list_key.clone())
+            };
+            let Some(key) = key else {
+                // The membership function may live in a module that has not been
+                // collected yet (signature lowering runs before every module is
+                // registered), and the container's type may not be inferrable
+                // yet either. Keep a marker and let the checker resolve both
+                // once the signature table is complete.
+                let marker = if is_list { "∈list" } else { "∈?" };
+                return Some(Prop {
+                    kind: PropKind::Custom {
+                        name: marker.to_string(),
+                        args: vec![elem_term, set_term],
+                    },
+                    span,
+                });
+            };
+            return Some(Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs: Term::App {
+                        func: Box::new(Term::Var(key)),
+                        args: vec![elem_term, set_term],
+                    },
+                    rhs: Term::Bool(true),
+                },
+                span,
+            });
         }
         PropAst::Custom { name, args } => {
             let mut terms = Vec::new();
@@ -9933,20 +12898,78 @@ fn prop_of_ast(
                 };
                 terms.push(term);
             }
+            let lookup_name = name.replace("::", ".");
             let is_companion = names.is_some_and(|names| {
                 names
                     .locals
                     .as_ref()
                     .is_some_and(|locals| locals.contains_key(name))
-                    || scoped_key(names.sigs, names.module, name).is_some()
+                    || scoped_key(names.sigs, names.module, &lookup_name).is_some()
             });
+            // A post-less, pre-less, monomorphic `Bool` function `f` satisfies
+            // `f<args> ↔ f(args) = True` (the same bridge the companion system
+            // registers). Lower the source form directly to the equality so the
+            // prover sees the primitive atom and does not have to search for the
+            // bridge fact.
+            if let Some(names) = names {
+                if let Some(key) = scoped_key(names.sigs, names.module, &lookup_name) {
+                    if let Some(sig) = names.sigs.get(&key) {
+                        if std::env::var_os("SUBL_ANGLE_TRACE").is_some() {
+                            eprintln!(
+                                "[angle] name={} key={} pre={} post={} typeparams={} ret_bool={} args={} params={}",
+                                name,
+                                key,
+                                sig.pre.len(),
+                                sig.post.len(),
+                                sig.type_params.len(),
+                                matches!(types.get(sig.ret), Type::Prim(Prim::Bool)),
+                                terms.len(),
+                                sig.params.len()
+                            );
+                        }
+                        if sig.pre.is_empty()
+                            && sig.post.is_empty()
+                            && sig.type_params.is_empty()
+                            && matches!(types.get(sig.ret), Type::Prim(Prim::Bool))
+                            && terms.len() == sig.params.len()
+                        {
+                            return Some(Prop {
+                                kind: PropKind::Rel {
+                                    op: RelOp::Eq,
+                                    lhs: Term::App {
+                                        // Use the same spelling as an ordinary
+                                        // call so the term matches facts
+                                        // lowered from `f(args)` in any module.
+                                        func: Box::new(Term::Var(resolve_term_name(
+                                            &name,
+                                            Some(names),
+                                        ))),
+                                        args: terms,
+                                    },
+                                    rhs: Term::Bool(true),
+                                },
+                                span,
+                            });
+                        }
+                    }
+                }
+            }
             if is_companion {
+                if std::env::var_os("SUBL_ANGLE_TRACE").is_some() {
+                    eprintln!(
+                        "[angle] companion fallback name={name} args={}",
+                        terms.len()
+                    );
+                }
                 PropKind::Companion {
                     name: name.clone(),
                     type_args: Vec::new(),
                     args: terms,
                 }
             } else {
+                if std::env::var_os("SUBL_ANGLE_TRACE").is_some() {
+                    eprintln!("[angle] custom fallback name={name} args={}", terms.len());
+                }
                 PropKind::Custom {
                     name: name.clone(),
                     args: terms,
@@ -10014,6 +13037,43 @@ fn prop_of_ast(
                 body, span, types, type_names, module, params, diags, names,
             )?),
         },
+        // `∃! x. P(x)` unfolds to `∃ x. P(x) ∧ ∀ y. P(y) → y = x`.
+        PropAst::ExistsUnique { name, body } => {
+            let body = prop_of_ast(body, span, types, type_names, module, params, diags, names)?;
+            let fresh = format!("__uniq{}", span.start);
+            let mut map = BTreeMap::new();
+            map.insert(name.clone(), Term::Var(fresh.clone()));
+            let renamed = crate::prove::subst_prop_with(&body, &map);
+            let uniqueness = Prop {
+                kind: PropKind::Forall {
+                    name: fresh.clone(),
+                    ty: types.prim(Prim::Any),
+                    body: Box::new(Prop {
+                        kind: PropKind::Implies(
+                            Box::new(renamed),
+                            Box::new(Prop {
+                                kind: PropKind::Rel {
+                                    op: RelOp::Eq,
+                                    lhs: Term::Var(fresh),
+                                    rhs: Term::Var(name.clone()),
+                                },
+                                span,
+                            }),
+                        ),
+                        span,
+                    }),
+                },
+                span,
+            };
+            PropKind::Exists {
+                name: name.clone(),
+                ty: types.prim(Prim::Any),
+                body: Box::new(Prop {
+                    kind: PropKind::And(Box::new(body), Box::new(uniqueness)),
+                    span,
+                }),
+            }
+        }
     };
     Some(Prop { kind, span })
 }
@@ -11914,6 +14974,7 @@ mod union_tests {
             }],
             singleton: false,
             type_params: vec!["T".to_string()],
+            opaque: false,
         });
         types.structs.push(StructDef {
             id: err,
@@ -11924,6 +14985,7 @@ mod union_tests {
             }],
             singleton: false,
             type_params: vec!["E".to_string()],
+            opaque: false,
         });
         types.unions.push(UnionDef {
             id: result,

@@ -1,0 +1,48 @@
+// The recursor graph existence statement is a single Separation instance: the
+// predicate is the full finite-approximation formula (closure, exact length,
+// functionality) with set quantifiers. This locks schema matching for that
+// shape before the graph is used to derive the recursor equations.
+@opaque type Set
+@opaque fun myMem(a: Set, b: Set): Bool
+@opaque fun myPair(a: Set, b: Set): Set
+@opaque fun myUnion(a: Set): Set
+@opaque fun myPower(a: Set): Set
+@opaque fun myOmega(): Set
+@opaque fun myZero(): Set
+@opaque fun mySuccSet(n: Set): Set
+@opaque fun myApply(f: Set, x: Set): Set
+@opaque fun myFunctional(f: Set): Bool
+@opaque fun myOPair(a: Set, b: Set): Set
+
+axiom ∀@P. ∀ a. (a : Set) →
+    ∃ s. (s : Set) ∧
+        ∀ x. (x : Set) →
+            (myMem(x, s) = True ↔ (myMem(x, a) = True ∧ P(x)))
+
+@theorem
+fun recGraphExists(a: Set, f: Set): Null<(∃ r. (r : Set) ∧
+    ∀ x. (x : Set) →
+        (myMem(x, r) = True ↔
+            (myMem(x, myPower(myPower(myUnion(myPair(myOmega(), myUnion(myUnion(f))))))) = True ∧
+                (∃ n, y. (n : Set) ∧ (y : Set) ∧ x = myOPair(n, y) ∧
+                    myMem(n, myOmega()) = True ∧
+                    (∀ h. (h : Set) →
+                        (myMem(myOPair(myZero(), a), h) = True ∧
+                            (∀ m, v. (m : Set) → (v : Set) →
+                                myMem(m, myOmega()) = True →
+                                m ≠ n →
+                                myMem(myOPair(m, v), h) = True →
+                                myMem(myOPair(mySuccSet(m), myApply(f, v)), h) = True) ∧
+                            (∀ v. (v : Set) →
+                                myMem(myOPair(mySuccSet(n), v), h) = False) ∧
+                            (∀ m, v1, v2. (m : Set) → (v1 : Set) → (v2 : Set) →
+                                myMem(myOPair(m, v1), h) = True →
+                                myMem(myOPair(m, v2), h) = True → v1 = v2)) →
+                        myMem(myOPair(n, y), h) = True)))))> {
+    axiom (myPower(myPower(myUnion(myPair(myOmega(), myUnion(myUnion(f)))))) : Set)
+    axiom True
+}
+
+fun main(): IO[Null] = do {
+    print("rec graph schema ok")
+}

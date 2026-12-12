@@ -157,9 +157,7 @@ fn source_strategy_names_include_engine_modes() {
         r#"
 fun main(): IO[Null] {
     axiom p
-    #forward[p]
-    #backward[p]
-    #resolution[p]
+    #blast[p]
     print("ok")
 }
 "#,

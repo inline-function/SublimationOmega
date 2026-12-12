@@ -1,0 +1,13 @@
+@opaque type Set
+
+@opaque fun mem(a: Set, b: Set): Bool
+
+@opaque type Box[T]
+
+fun identity(x: Set): Set = x
+
+fun boxIdentity[T](x: Box[T]): Box[T] = x
+
+fun main(): IO[Null] = do {
+    print("ok")
+}

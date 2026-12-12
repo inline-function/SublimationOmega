@@ -193,7 +193,7 @@
 - [x] 结构化伴生命题 `PropKind::Companion` 与蕴含事实上的 modus ponens 推导
 - [x] 定理后件自由变量实例化（形式绑定名 → 定理后件重命名）
 - [x] 结构体构造上文：`struct A(n: Nat)<n > 0>` 验证与上下文注入
-- [x] 策略语句 `#simp[命题]` / `#ring[命题]` / `#linarith[命题]` / `#auto[命题]` / `#peano[命题]`（薄封装，复用自动证明器与 Nat 归纳）
+- [x] 策略语句 `#simp[命题]` / `#ring[命题]` / `#linarith[命题]` / `#auto[命题]` / `#peano[命题]` / `#cases[命题]` / `#induct[命题]`（`#peano` 支持自定义 ADT 归纳，`#cases` 支持结构体分情况，`#induct` 支持 `∀@P` 谓词归纳）
 - [x] 策略失败 `E-STRATEGY-FAIL` 与未知策略 `E-STRATEGY-UNKNOWN`
 - [x] 逻辑项与线性算术证明器
 - [x] 有理数项与有理线性算术（分母归一化 / LCM 缩放）
@@ -321,3 +321,116 @@
 - [x] M8 一等多态：保留 prenex 泛型与显式单态实例化；`forall` / rank-N 源码层报 `E-RANK-N-UNSUPPORTED`
 - [x] M8 成员级类型参数与泛型扩展函数
 - [x] M9 嵌套模块与 `.subs` 脚本入口（脚本顶层语句按 `do` 串行）
+
+## M10 foundations（开发计划）
+
+- [x] `@opaque type T`：抽象载体；无构造子、无消去；`E-OPAQUE-NO-CONSTRUCTOR` / `E-OPAQUE-NO-PATTERN`
+- [x] 后端不为 `@opaque type` 生成运行时类
+- [x] 独立 `foundations/` 挂载点（不污染默认 `stdlib` 的事实集）
+- [x] 古典逻辑模块 `foundations/logic/classical.subl`：`axiom ∀@P. P ∨ ¬P`
+- [x] 证明器 LEM schema 规则：上下文含 `∀@P. P ∨ ¬P` 时，目标 `G ∨ ¬G` 直接成立
+- [x] ZFC 第一切片 `foundations/zfc.subl`：`Set`/`myMem` + 外延/空集/配对/并/幂/子集公理 + `myEmptyElim`
+- [x] 类型码层 `foundations/typecode.subl`：`Ty`/`Tm`/`mySub`/`myHas` + `myHasMono`
+- [x] 存在消去 `obtain x from (∃...) proving Q with { ... }`：新鲜见证、类型拆分、目标检查
+- [x] 受限 `∀@P` schema 实例化：`schema_instance_proves` 把 Separation 等 `ForallProp` 公理按目标形状实例化
+- [x] `induct_prove` 支持域谓词（`n ∈ ω → P(n)`）：剥离前导蕴含后再实例化 `P`
+- [x] 分离实例 `sepSchema`、`sepObtain`、`omegaCandidate`（最小归纳集候选）
+- [x] ω 上的 PA 基础律 `addZeroZero`；`addZeroRight`、`addSuccRight`（`foundations/omega/laws.subl`）
+- [x] `myInfinityInductive`（I∞ 是归纳集）、`omegaLeast`（最小候选是每个归纳集的子集）
+- [x] `#inst`：聚焦、类型化、带 fuel/depth 的 `∀` 实例化策略
+- [x] `omegaInductive`（最小候选本身是归纳集）、`addComm`、`addAssoc`（ω 上加法交换/结合）
+- [x] P2：`myZeroNeSucc`（zero ≠ succ n）；`pairLeft/pairRight/pairElim`、`unionWitnessMem/Elem`
+- [x] P3：`mySuccInjective`（succ 单射）；`noTwoCycle`/`selfMemFalse`/`succMember`/`succSelfMem`（Foundation/rank）
+- [x] 乘法 `myMul` + `myOne`；`mulZeroRight`、`mulOneRight`
+- [x] 乘法归纳步引理：`addSwapLast`、`mulSuccRightBase/Step/StepAll`
+- [x] `mulSuccRight`、`mulComm`、`mulAddFirst`、`mulDistrib`、`mulAssoc`（`induct_prove` 的 schema binder freshening 修复）
+- [x] P4 的 `succPredOr`（`#induct` 证明 ∀ 形式后，用 `#inst` 落到析取目标）
+- [x] 函数集/应用：`myOPair/fst/snd`、`myFunctional/myApply`、`myRecursor`（迭代）与 `myRecursor2`（原始递归）
+- [x] `myAdd`/`myMul`/`myPred` 改为递归子定义；旧加法/乘法/前驱方程公理删除
+- [x] 由定义导出 `addZero/addSucc/mulZero/mulSucc/predZero/predSucc`（均为定理）
+- [x] 由递归子导出 `add2Zero/add2Succ/mul2Zero/mul2Succ/pred2Zero/pred2Succ`
+- [x] def 别名路线：`myApproxZeroAlias`、`myApproxZeroValAlias`、`myApproxSuccAlias`、`myApproxStepAlias`、`myApproxExistsAlias`、`myApproxTotalAlias`、`myApproxValueUniqueAlias` 已证；release `zfc-foundations` ok（479.3s，failures=0）
+- [~] 递归子存在性：`myRecGraphExists`、`myApproxZeroExists`、`myApproxSuccExists`、`myApproxExistsVal`、序数引理、全域性 `myApproxTotal` 已证并整树验证（release 372.1s）；唯一性后续引理仍被证明器限制阻塞
+- [x] 证明器 V2（`SUBL_FACT_APPLY_V2`）：交错剥离 + 尾部 ∀ 实例化 + 合取前件消解 + 50ms 预算 + 旧路径优先；2 个单元测试通过（64 lib tests）；在 dev 工程开启后仍无法证出 `myApproxValueUnique` 的 `∃w` 步
+- [x] **范围决策（B2）**：按“已证存在命题的 Skolem 化”保留三条 `myRecursor` 行为公理；`myRecursor2` 保持同一接口；在 `FOUNDATIONS.md` 记录为已知限制，并保留失败复现（`target/recprobe`、dev 诊断）
+- [x] `#decide` 验收：kernel profile 引擎级隔离（`simp` || 有界 `inst`，无通用证明器回退）；非 kernel 仍为 `simp` || `verify_goal`；记录于 `STRATEGIES.md`
+- [x] **#decide 引擎隔离（实现并验证）**：kernel profile 下 `#decide` = `simp` || 有界 `inst(96)`，不回退通用证明器；全部策略语句前重置 8s 预算；`release check zfc-foundations` ok（359.4s，failures=0）
+- [x] 命题别名 `def`：`def name(a: T, ...)` 声明原子谓词，`def name(...) = body` 生成 intro/elim 定义性事实（不计入 axioms）；与同模块函数/类型重名报 `E-DEF-NAME-CLASH`；conformance `def-alias` / `def-atomic` / `def-clash`
+- [x] 命题别名不透明化解决了大公式匹配问题的第一步；唯一性仍受证明器限制（见下）
+- [x] 归纳步骤的存在消去机制：`obtain` + 显式见证项证明独立 base/step 定理，`#induction` 复用这些事实；conformance `induction-exists-step`
+- [x] 编译器：函数前件与 `obtain` 假设按顶层 `∧` 拆成独立事实，修复大模块中 `obtain` 的精确事实查找
+- [x] 性能：`--release` 构建下 `zfc-foundations` 全树验证 254.1s（debug 为 850s+），重型验证改用 release
+- [x] 集合编码分离 `mySep(a,p)` + `mySepElim`；完整 Separation schema 已声明
+- [x] ω 起点 `foundations/omega.subl`：`myOmega`、`myZero`、`mySuccSet`、零/后继/归纳 schema、`myAdd`/`myMul`/`myPred` 递归子定义
+- [x] conformance：`opaque-type`、`opaque-type-ctor`、`lem`、`zfc-foundations`、`typecode`、`obtain`、`obtain-not-exists`、`schema-separation`、`schema-separation-neg`
+- [x] `addComm`、`addAssoc`、乘法交换/分配/结合
+- [x] `f<args>` 对 Bool、无前置/后置、单态函数直接脱糖为 `f(args) = True`（conformance `companion-angle`）
+- [x] 策略目标面规范 `docs/spec/STRATEGIES.md`
+- [x] S0：`StrategySpec` 注册表（`crates/subl-frontend/src/strategy.rs`）与唯一性/目标面/profile/legacy 测试
+- [x] 完整 conformance 套件通过（1 passed, 0 failed, 424.05s）
+- [x] 最新改动回归：排除 5 个重型 foundations 用例后全套通过（30.73s）；lem/typecode/typecode-overload/zfc-foundations 单独通过
+- [x] M0b/S1/S2/S3/S4 后的一体化完整 conformance：1 passed, 0 failed, 724.84s
+- [x] S4 全库迁移后的一体化完整 conformance（含 foundations kernel profile）：1 passed, 0 failed, 696.21s
+- [x] 递归子近似开发与 V2 后的**一次性完整 conformance（release，flag 关闭）**：1 passed, 0 failed, 828.30s
+- [x] B2 收口记录：递归子三条行为公理保留为已证存在命题的 Skolem 化；`myRecursor2` 同接口；`#decide` 在 kernel profile 实现引擎级隔离（`simp || inst(96)`，不回退通用证明器）；V2 为实验性增强（默认关闭）
+- [x] def + strict-decide + 预算修复后的**一次性完整 conformance（release）**：1 passed, 0 failed, 785.55s
+- [~] S1/S2 部分：`induction`（auto + induct）、`blast`（resolution → forward → backward）；`rw` 定向等式重写（全部出现）、`apply`→auto、`decide`→simp+auto、`omega`→linarith；conformance `strategy-s1` / `strategy-s1-extra` / `strategy-s2-decision` / `strategy-rw-directed` / `strategy-rw-negative`
+- [x] `#rw` occurrence selection：`#rw[eq]@n` 只重写第 n 次出现；缺少出现时报 `E-STRATEGY-FAIL`；conformance `strategy-rw-occurrence` / `strategy-rw-occurrence-missing`
+- [x] S2 blast：`#blast` 依次尝试 resolution/forward/backward；conformance `strategy-blast-engines`
+- [x] S3：旧名 `peano/induct/forward/backward/resolution` 已从 `.subl` 与 dispatch/registry 移除；迁移到 `induction/blast`
+- [~] S4 部分：`.settings` 的 `profile kernel` 已启用；`#auto/#blast` 等非 kernel 策略报 `E-STRATEGY-NOT-IN-PROFILE`；conformance `kernel-profile-strategy` / `kernel-profile-allowed`
+- [x] S4 模块级 profile：`.settings` 按目录生效，`profile kernel` 覆盖声明模块及其子模块；conformance `kernel-profile-submodule-strategy` / `kernel-profile-submodule-allowed`
+- [x] S4 全库迁移：`foundations/.settings` 声明 `profile kernel`；162 处 `#auto` 迁移为 `#decide`；`subl-frontend profiles foundations` 报告 0 violations；`zfc-foundations` / `lem` / `typecode` / `typecode-overload` 全树验证通过
+- [x] `subl-frontend profiles <path>` 审计：按模块输出 kernel/default，逐条报告 out-of-profile 策略，违规时退出码非零
+- [x] `subl-frontend axioms <path>` 审计：按文件列出顶层 axiom 并计数（zfc-foundations = 76）
+- [ ] `#decide` 引擎隔离：当前 `decide` = `simp` + 通用证明器回退，kernel profile 仅按策略名/成员约束，尚未做到“无搜索”引擎隔离
+- [x] `when` 穷尽性检查（P0）：`E-NOT-EXHAUSTIVE` 正/负用例已验证（`bool-when-exhaustive`、`not-exhaustive`、`when-exhaustive-context`、`generic-union-nonexhaustive`）
+- [x] 字面量重载（M0a）：期望类型为带 `Zero`/`Succ` 构造子的 ADT 时，`0,1,2,...` 直接构造嵌套值；conformance `literal-overload`
+- [x] M0b：`e : #T` 按类型码重载为 `myHas(e, myTypeCode("T"))`；泛型 `#T[A]` 报 `E-TYPE-CODE-COMPLEX`；conformance `typecode-overload` / `typecode-overload-complex`
+- [x] 存在消去 `obtain`（ZFC schema 与 ω 的前置）
+- [x] ℤ 第一切片：差对表示 + `zAddComm/zAddAssoc/zAddZero/zMulComm/zMulOne`
+- [x] ℤ 等价关系 `myZRel(a,b,c,d) := add(a,d)=add(b,c)`：自反/对称/传递
+- [x] 运算相容性 `zAddCompat` / `zMulCompat`；`zAddNegRel`、`zMulDistribRel`、`zMulAssoc`
+- [x] 等价类存在性 `zClassExists`（对 `P(P(ω))` 用完整 Separation schema）
+- [x] 加法右消去 `addCancelRight`（`#induct` 支持“前件是蕴含”的谓词）
+- [x] ℤ 集合商：类函数 `myZClass`、商集 `myZQuot`、代表元 `myZRepA/B`
+- [x] 类项环律与商上环律：`zQAddQComm/Assoc/Zero/Neg`、`zQMulQComm/Assoc/One/Distrib`
+- [x] `zQClassMem`：每个代表类都属于 `myZQuot`
+- [x] ω 序第一切片：`myLt(a,b) := a ∈ b`、`ltSuccSelf`、`ltSuccRight`、`ltTrans`、`zeroLtSucc`、`zeroLe`、`succLeOfLt`
+- [x] trichotomy：`a ∈ b ∨ a = b ∨ b ∈ a`
+- [x] `addZeroElim`、`mulNoZeroDiv`（无零因子）、`mulCancelRight`（非零乘法消去）
+- [x] `zMulNoZeroDiv`、`zMulCancelRight`、`zOneNeZero`（ℤ 上的消去与无零因子）
+- [x] ℚ：`myQRel` 自反/对称/传递；`myQClass`、`myQQ`、代表元选择
+- [x] ℚ 域律：加法交换/结合/零/负元、乘法交换/结合/单位/逆元、分配律
+- [x] ℚ 序切片：`myQPos/myQLt/myQLe`、`qLtIrrefl`、`qLtZeroOne`、`qLtTrans`、`qLtAsymm`、`qLtAddMono`、`qLtMulPos`
+- [x] ℚ 全序 `qLtTrichotomy`；稠密性（显式中点 `qLtDensePoint`）
+- [x] `myQQTwo`、`qTwoPos`、`qLtInvPos`（正数逆元为正）
+- [x] 证明器：`foundations.real.*` 的全局公理与定理事实做模块级隔离（`fact_visible_to`），避免扰动 ℤ/ω/ℚ 证明
+- [x] ℝ 第一切片：Dedekind 割 `myIsCut`、非空/有界/下闭/无最大元、割序 `myRealLe`
+- [x] 割序自反/传递/反对称/加法单调；割加法 `myRealAdd` 及交换/结合/封闭性
+- [x] ℝ 零元 `myRealZero`、负元 `myRealNeg`、乘法 `myRealMul`、单位 `myRealOne`
+- [x] ℝ 加法零/负元律、乘法交换/结合/零/单位/分配律
+- [x] ℝ 乘法逆元：`myRealPos/myRealInv`、`realMulInvPos/Neg/MulInvAll`
+- [x] ℝ 完备性：`myRealSup`、`realSupIsCut`、`realSupUpper`、`realSupLeast`
+- [x] `realNonzeroPosOrNeg`：非零割为正或负
+- [x] ℝ 严格序 `myRealLt`：`realLtIrrefl`、`realLtTrans`
+- [x] 实数自然幂 `myRealPowNat`：零/后继/单位、`realPowNatAdd`、`realPowNatMul`
+- [x] 幂单调性 `realPowNatMono`；正性 `realOneIsPos`/`realMulPos`/`realPowNatPos`
+- [x] 根存在性 `myRealRootSet`/`myRealRoot`、`realRootPow`（由上确界证明）
+- [x] 非负有理指数幂 `myRealPowRatNat`、`realPowRatNatCompat`
+- [x] 负整数幂 `myRealPowIntSigned`、`realPowIntSignedNeg/Pos`
+- [x] 一般有理指数幂（符号 + 自然分子/分母）`myRealPowRatSigned`、`realPowRatSignedCompat`
+- [x] ℚ→ℝ 嵌入 `myRealOfRat`、`realOfRatIsCut`、`realOfRatLt/Le`
+- [x] 实指数幂 `myRealPow`（对有理指数上确界）：`realPowIsCut/Zero/One/Add/Mul`（x>1）
+- [x] 全正底实指数幂 `myRealPowGen`（0<x<1 与 x=1）：`realPowGenIsCut/Zero/ExpOne/Add/Mul`
+- [x] ℝ 的 2、√2 构造：`myRealTwo`、`myRealSqrt2`、`realSqrt2Sq`、`realSqrt2Pos`
+- [x] ω 奇偶层：`myEven/myOdd`、`evenOrOdd`、`oddSquareOdd`、`evenSquareEven`
+- [x] `sqrt2SolutionEven`：a²=2b², b≠0 → a,b 都是偶数
+- [x] `noSqrt2Prefix`（强归纳/前缀形式）与 `noSqrt2Nat`：a²=2b², b≠0 → False
+- [x] `foundations.parity` 作为隔离模块；`realOfRatAdd/Mul/Injective/One/Two`
+- [x] 正有理数→自然数分数 `qPosOfNatFrac`；`qSquareTwoNat` 把 q²=2 转成 a²=2b²
+- [x] `sqrt2RatSquare`、`realSqrt2NotRatAt`、`realSqrt2NeRat`、`realSqrt2Irrational`（逐点/全称形式）
+- [x] `myRealSqrt2PowSqrt2` 与 `(√2^√2)^√2 = 2`
+- [x] 目标定理的两个分支：`targetRatCase`（有理情形）与 `targetIrrCase`（无理情形）
+- [x] 目标定理 `irrationalPowRational`：存在无理数 x,y 使 x^y 有理
+- [ ] 实数幂的更多性质（连续/严格单调）

@@ -33,4 +33,13 @@ impl Diagnostic {
         self.span = Some(span);
         self
     }
+
+    /// Attach a human-readable hint shown below the main message.
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        let note = note.into();
+        if !note.is_empty() && !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+        self
+    }
 }

@@ -1,0 +1,1292 @@
+// Function sets and an iteration recursor over ω.
+// This is the infrastructure for deriving the add/mul equations from a
+// recursion principle instead of stating them as axioms.
+
+fun myOPair(a: foundations::Set, b: foundations::Set): foundations::Set =
+    foundations::myPair(foundations::mySingleton(a), foundations::myPair(a, b))
+
+@opaque fun myFst(p: foundations::Set): foundations::Set
+@opaque fun mySnd(p: foundations::Set): foundations::Set
+
+axiom ∀ a, b. (a : foundations::Set) → (b : foundations::Set) →
+    myFst(myOPair(a, b)) = a
+axiom ∀ a, b. (a : foundations::Set) → (b : foundations::Set) →
+    mySnd(myOPair(a, b)) = b
+
+@opaque fun myFunctional(f: foundations::Set): Bool
+
+axiom ∀ f. (f : foundations::Set) → (myFunctional(f) = True ↔
+    (∀ x, y1, y2. (x : foundations::Set) → (y1 : foundations::Set) → (y2 : foundations::Set) →
+        foundations::myMem(myOPair(x, y1), f) = True →
+        foundations::myMem(myOPair(x, y2), f) = True → y1 = y2))
+
+@opaque fun myApply(f: foundations::Set, x: foundations::Set): foundations::Set
+
+axiom ∀ f, x, y. (f : foundations::Set) → (x : foundations::Set) → (y : foundations::Set) →
+    myFunctional(f) = True →
+    foundations::myMem(myOPair(x, y), f) = True → myApply(f, x) = y
+
+@opaque fun myRecursor(a: foundations::Set, f: foundations::Set): foundations::Set
+
+// Opaque abbreviation for the length-`n` approximation predicate.
+def myApprox(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set) = (
+    foundations::myMem(myOPair(foundations::myZero(), a), h) = True
+    ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) →
+        foundations::myMem(myOPair(m, v1), h) = True →
+        foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)
+    ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+        foundations::myMem(m, n) = True →
+        foundations::myMem(myOPair(m, v), h) = True →
+        foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True)
+    ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+        foundations::myMem(myOPair(m, v), h) = True →
+        (foundations::myMem(m, n) = True ∨ m = n))
+    ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), h) = True)
+)
+
+// Recursion graph membership: the pair form used for reasoning.
+axiom ∀ a, f, n, v. (a : foundations::Set) → (f : foundations::Set) → (n : foundations::Set) → (v : foundations::Set) →
+    (foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True ↔
+        (foundations::myMem(n, foundations::myOmega()) = True ∧
+         (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True)))
+
+// Every member of the graph is an index/value pair over ω.
+axiom ∀ a, f, x. (a : foundations::Set) → (f : foundations::Set) → (x : foundations::Set) →
+    (foundations::myMem(x, myRecursor(a, f)) = True ↔
+        (∃ n, v. (n : foundations::Set) ∧ (v : foundations::Set) ∧ x = myOPair(n, v) ∧
+            foundations::myMem(n, foundations::myOmega()) = True ∧
+            (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True)))
+
+// ── Length-0 approximation (base case) ──────────────────────────────────────
+// With the von Neumann bound `m ∈ n ∨ m = n`, the length-0 approximation is
+// `h0 = {(0,a)}`: its only first coordinate is `0`, so closure over `m ∈ 0` is
+// vacuous and the domain bound holds via the right disjunct `m = 0`.
+
+@theorem
+fun mySingElim(p: foundations::Set, x: foundations::Set)
+    <foundations::myMem(x, foundations::mySingleton(p)) = True>:
+    Null<x = p> {
+    #simp[foundations::myMem(x, foundations::myPair(p, p)) = True]
+    #inst[(x = p ∨ x = p)]
+    #inst[x = p]
+}
+
+@theorem
+fun myOPairFstEq(a: foundations::Set, b: foundations::Set,
+                 c: foundations::Set, d: foundations::Set)
+    <myOPair(a, b) = myOPair(c, d)>:
+    Null<a = c> {
+    #inst[myFst(myOPair(a, b)) = a]
+    #inst[myFst(myOPair(c, d)) = c]
+    #inst[myFst(myOPair(a, b)) = myFst(myOPair(c, d))]
+    #decide[a = c]
+}
+
+@theorem
+fun myOPairSndEq(a: foundations::Set, b: foundations::Set,
+                 c: foundations::Set, d: foundations::Set)
+    <myOPair(a, b) = myOPair(c, d)>:
+    Null<b = d> {
+    #inst[mySnd(myOPair(a, b)) = b]
+    #inst[mySnd(myOPair(c, d)) = d]
+    #inst[mySnd(myOPair(a, b)) = mySnd(myOPair(c, d))]
+    #decide[b = d]
+}
+
+@theorem
+fun mySuccSelfMem(n: foundations::Set)<(n : foundations::Set)>:
+    Null<foundations::myMem(n, mySuccSet(n)) = True> {
+    #inst[foundations::myMem(n, foundations::myPair(n, n)) = True]
+    #inst[foundations::myMem(foundations::myPair(n, n), foundations::myPair(n, foundations::myPair(n, n))) = True]
+    #apply[foundations::myMem(n, foundations::myUnion(foundations::myPair(n, foundations::myPair(n, n)))) = True]
+    #decide[foundations::myMem(n, mySuccSet(n)) = True]
+}
+
+@theorem
+fun myNatTransStep(n: foundations::Set, k: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (k : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (∀ k2, m2. (k2 : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k2, n) = True → foundations::myMem(m2, k2) = True → foundations::myMem(m2, n) = True) ∧
+     foundations::myMem(k, mySuccSet(n)) = True ∧
+     foundations::myMem(m, k) = True>:
+    Null<foundations::myMem(m, n) = True> {
+    #decide[mySuccSet(n) = foundations::mySucc(n)]
+    #decide[foundations::myMem(k, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    foundations::set::succMember(k, n)
+    when[foundations::myMem(k, n) = True ∨ k = n] {
+        foundations::myMem(k, n) = True -> {
+            #apply[foundations::myMem(m, n) = True]
+        }
+        k = n -> {
+            #apply[foundations::myMem(m, n) = True]
+        }
+    }
+}
+// ── von Neumann ordinal transitivity ───────────────────────────────────────
+
+@theorem
+fun myNatTransStepAt(n: foundations::Set, k: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (k : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (foundations::myMem(n, foundations::myOmega()) = True → foundations::myMem(k, n) = True → foundations::myMem(m, k) = True → foundations::myMem(m, n) = True) ∧
+     foundations::myMem(k, mySuccSet(n)) = True ∧ foundations::myMem(m, k) = True>:
+    Null<foundations::myMem(m, n) = True> {
+    foundations::set::succMember(k, n)
+    when[foundations::myMem(k, n) = True ∨ k = n] {
+        foundations::myMem(k, n) = True -> {
+            #apply[foundations::myMem(m, n) = True]
+        }
+        k = n -> {
+            #apply[foundations::myMem(m, n) = True]
+        }
+    }
+}
+
+@theorem
+fun myNatTransAt(n: foundations::Set, k: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (k : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     foundations::myMem(k, n) = True ∧ foundations::myMem(m, k) = True>:
+    Null<foundations::myMem(m, n) = True> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myMem(k, n) = True → foundations::myMem(m, k) = True → foundations::myMem(m, n) = True]
+}
+@theorem
+fun myNatTrans(n: foundations::Set)<(n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(∀ k, m. (k : foundations::Set) → (m : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m, k) = True → foundations::myMem(m, n) = True)> {
+    #inst[(∀ k, m. (k : foundations::Set) → (m : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m, k) = True → foundations::myMem(m, n) = True)]
+}
+// ── Restriction of a successor approximation ───────────────────────────────
+@theorem
+fun myZeroMemSucc(n: foundations::Set)<(n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMem(foundations::myZero(), mySuccSet(n)) = True> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → foundations::myMem(foundations::myZero(), mySuccSet(n)) = True]
+}
+
+@theorem
+fun mySuccMemSuccBase(m: foundations::Set)
+    <(m : foundations::Set) ∧ foundations::myMem(m, foundations::myZero()) = True>:
+    Null<foundations::myMem(mySuccSet(m), mySuccSet(myZero())) = True> {
+    #simp[myZero() = foundations::myEmpty()]
+    #inst[foundations::myMem(m, foundations::myEmpty()) = False]
+    #inst[foundations::myMem(m, foundations::myEmpty()) = True]
+    #inst[False]
+    #decide[foundations::myMem(mySuccSet(m), mySuccSet(myZero())) = True]
+}
+
+@theorem
+fun mySuccMemSuccStep(n: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, n) = True →
+         foundations::myMem(mySuccSet(m2), mySuccSet(n)) = True) ∧
+     foundations::myMem(m, mySuccSet(n)) = True>:
+    Null<foundations::myMem(mySuccSet(m), mySuccSet(mySuccSet(n))) = True> {
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    foundations::set::succMember(m, n)
+    when[foundations::myMem(m, n) = True ∨ m = n] {
+        foundations::myMem(m, n) = True -> {
+            #inst[(∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(mySuccSet(m2), mySuccSet(n)) = True)]
+            #inst[foundations::myMem(mySuccSet(m), mySuccSet(n)) = True]
+            #inst[(mySuccSet(mySuccSet(n)) : foundations::Set)]
+            #inst[(∀ k. (k : foundations::Set) → foundations::myMem(k, foundations::myOmega()) = True → foundations::myMem(mySuccSet(k), foundations::myOmega()) = True)]
+            #inst[foundations::myMem(mySuccSet(n), foundations::myOmega()) = True]
+            #inst[foundations::myMem(mySuccSet(mySuccSet(n)), foundations::myOmega()) = True]
+            myNatTrans(mySuccSet(mySuccSet(n)))
+            #inst[(∀ k, m2. (k : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k, mySuccSet(mySuccSet(n))) = True → foundations::myMem(m2, k) = True → foundations::myMem(m2, mySuccSet(mySuccSet(n))) = True)]
+            #inst[(mySuccSet(n) : foundations::Set)]
+            mySuccSelfMem(mySuccSet(n))
+            #inst[foundations::myMem(mySuccSet(n), mySuccSet(mySuccSet(n))) = True]
+            #inst[foundations::myMem(mySuccSet(m), mySuccSet(mySuccSet(n))) = True]
+            #decide[foundations::myMem(mySuccSet(m), mySuccSet(mySuccSet(n))) = True]
+        }
+        m = n -> {
+            #inst[(mySuccSet(n) : foundations::Set)]
+            mySuccSelfMem(mySuccSet(n))
+            #inst[foundations::myMem(mySuccSet(n), mySuccSet(mySuccSet(n))) = True]
+            #decide[foundations::myMem(mySuccSet(m), mySuccSet(mySuccSet(n))) = True]
+        }
+    }
+}
+
+@theorem
+fun mySuccMemSucc(n: foundations::Set)<(n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(∀ m. (m : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(mySuccSet(m), mySuccSet(n)) = True)> {
+    #inst[(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(mySuccSet(m), mySuccSet(myZero())) = True)]
+    #inst[(∀ n, m. (n : foundations::Set) → (m : foundations::Set) →
+        foundations::myMem(n, foundations::myOmega()) = True →
+        (∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(mySuccSet(m2), mySuccSet(n)) = True) →
+        foundations::myMem(m, mySuccSet(n)) = True →
+        foundations::myMem(mySuccSet(m), mySuccSet(mySuccSet(n))) = True)]
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∀ m. (m : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(mySuccSet(m), mySuccSet(n)) = True)]
+}
+
+@theorem
+fun myApproxZeroMem(a: foundations::Set)<(a : foundations::Set)>:
+    Null<foundations::myMem(myOPair(foundations::myZero(), a), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True> {
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True]
+    #decide[foundations::myMem(myOPair(foundations::myZero(), a), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True]
+}
+
+@theorem
+fun myApproxZeroBound(a: foundations::Set, m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True>:
+    Null<(foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())> {
+    mySingElim(myOPair(foundations::myZero(), a), myOPair(m, v))
+    myOPairFstEq(m, v, foundations::myZero(), a)
+    #inst[(foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())]
+    #decide[(foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())]
+}
+
+@theorem
+fun myApproxZeroClosure(a: foundations::Set, f: foundations::Set,
+                        m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(m, foundations::myZero()) = True ∧
+     foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True>:
+    Null<foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)),
+        foundations::mySingleton(myOPair(foundations::myZero(), a))) = True> {
+    #simp[myZero() = foundations::myEmpty()]
+    #inst[foundations::myMem(m, foundations::myEmpty()) = True]
+    #inst[foundations::myMem(m, foundations::myEmpty()) = False]
+    #inst[False]
+    #decide[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True]
+}
+
+@theorem
+fun myApproxZeroFunctional(a: foundations::Set, m: foundations::Set,
+                           v1: foundations::Set, v2: foundations::Set)
+    <(a : foundations::Set) ∧ (m : foundations::Set) ∧ (v1 : foundations::Set) ∧ (v2 : foundations::Set) ∧
+     foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True ∧
+     foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True>:
+    Null<v1 = v2> {
+    mySingElim(myOPair(foundations::myZero(), a), myOPair(m, v1))
+    mySingElim(myOPair(foundations::myZero(), a), myOPair(m, v2))
+    myOPairSndEq(m, v1, foundations::myZero(), a)
+    myOPairSndEq(m, v2, foundations::myZero(), a)
+    #inst[v1 = v2]
+    #inst[foundations::myMem(myOPair(m, v1), h) = True]
+    #inst[foundations::myMem(myOPair(m, v2), h) = True]
+    #inst[(∀ m2, w1, w2. (m2 : foundations::Set) → (w1 : foundations::Set) → (w2 : foundations::Set) →
+        foundations::myMem(myOPair(m2, w1), h) = True →
+        foundations::myMem(myOPair(m2, w2), h) = True → w1 = w2)]
+    #decide[v1 = v2]
+}
+
+@theorem
+fun myApproxZeroExists(a: foundations::Set, f: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∃ h. (h : foundations::Set) ∧
+        foundations::myMem(myOPair(foundations::myZero(), a), h) = True ∧
+        (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) →
+            foundations::myMem(myOPair(m, v1), h) = True →
+            foundations::myMem(myOPair(m, v2), h) = True → v1 = v2) ∧
+        (∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+            foundations::myMem(m, foundations::myZero()) = True →
+            foundations::myMem(myOPair(m, v), h) = True →
+            foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True) ∧
+        (∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+            foundations::myMem(myOPair(m, v), h) = True →
+            (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧
+        (∃ y. (y : foundations::Set) ∧
+            foundations::myMem(myOPair(foundations::myZero(), y), h) = True))> {
+    #inst[(foundations::mySingleton(myOPair(foundations::myZero(), a)) : foundations::Set)]
+    myApproxZeroMem(a)
+    #inst[∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → v1 = v2]
+    #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True]
+    #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())]
+    ∃ z = a . (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True
+    ∃ h = foundations::mySingleton(myOPair(foundations::myZero(), a)) . (h : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), h) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧ (∃ y. (y : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), y), h) = True)
+}
+
+// Zero approximation, stated with the opaque alias.
+@theorem
+fun myApproxZeroAlias(a: foundations::Set, f: foundations::Set)<(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∃ h. (h : foundations::Set) ∧ myApprox<a, f, foundations::myZero(), h>)> {
+    #inst[(foundations::mySingleton(myOPair(foundations::myZero(), a)) : foundations::Set)]
+    myApproxZeroMem(a)
+    #inst[∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → v1 = v2]
+    #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True]
+    #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())]
+    ∃ z = a . (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True
+    ∃ h = foundations::mySingleton(myOPair(foundations::myZero(), a)) . (h : foundations::Set) ∧ myApprox<a, f, foundations::myZero(), h>
+}
+
+// ── Length-(n+1) approximation: structural helpers ──────────────────────────
+// `y` is the value at `n` (from the existence conjunct of the length-`n`
+// approximation) and the successor approximation appends `(succ n, f y)`.
+
+@theorem
+fun myUnionPairElim(h: foundations::Set, x: foundations::Set, y: foundations::Set)
+    <(h : foundations::Set) ∧ (x : foundations::Set) ∧ (y : foundations::Set) ∧
+     foundations::myMem(y, foundations::myUnion(foundations::myPair(h, foundations::mySingleton(x)))) = True>:
+    Null<(foundations::myMem(y, h) = True ∨ y = x)> {
+    foundations::set::unionWitnessMem(foundations::myPair(h, foundations::mySingleton(x)), y)
+    foundations::set::unionWitnessElem(foundations::myPair(h, foundations::mySingleton(x)), y)
+    foundations::set::pairElim(h, foundations::mySingleton(x), foundations::myUnionWitness(foundations::myPair(h, foundations::mySingleton(x)), y))
+    when[foundations::myUnionWitness(foundations::myPair(h, foundations::mySingleton(x)), y) = h ∨ foundations::myUnionWitness(foundations::myPair(h, foundations::mySingleton(x)), y) = foundations::mySingleton(x)] {
+        foundations::myUnionWitness(foundations::myPair(h, foundations::mySingleton(x)), y) = h -> {
+            #inst[foundations::myMem(y, h) = True]
+            ∴ (foundations::myMem(y, h) = True ∨ y = x)
+        }
+        foundations::myUnionWitness(foundations::myPair(h, foundations::mySingleton(x)), y) = foundations::mySingleton(x) -> {
+            #inst[foundations::myMem(y, foundations::mySingleton(x)) = True]
+            mySingElim(x, y)
+            ∴ (foundations::myMem(y, h) = True ∨ y = x)
+        }
+    }
+}
+
+@theorem
+fun myApproxSuccMem(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set) ∧
+     foundations::myMem(myOPair(foundations::myZero(), a), h) = True ∧
+     foundations::myMem(myOPair(n, y), h) = True>:
+    Null<foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True> {
+    #inst[foundations::myMem(myOPair(n, y), h) = True]
+    #inst[foundations::myMem(h, foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) = True]
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+    #decide[foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+}
+
+@theorem
+fun myApproxSuccNonempty(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set)>:
+    Null<(∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True)> {
+    #inst[(foundations::myApply(f, y) : foundations::Set)]
+    #inst[foundations::myMem(myOPair(mySuccSet(n), foundations::myApply(f, y)), foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))) = True]
+    #inst[foundations::myMem(foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))), foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) = True]
+    #inst[foundations::myMem(myOPair(mySuccSet(n), foundations::myApply(f, y)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+
+}
+
+@theorem
+fun myApproxSuccBound(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, y: foundations::Set, m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set) ∧ (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     (∀ m2, v2. (m2 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m2, v2), h) = True → (foundations::myMem(m2, n) = True ∨ m2 = n)) ∧
+     foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True>:
+    Null<(foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))> {
+    #inst[(myOPair(mySuccSet(n), foundations::myApply(f, y)) : foundations::Set)]
+    #inst[(myOPair(m, v) : foundations::Set)]
+    myUnionPairElim(h, myOPair(mySuccSet(n), foundations::myApply(f, y)), myOPair(m, v))
+    when[foundations::myMem(myOPair(m, v), h) = True ∨ myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+        foundations::myMem(myOPair(m, v), h) = True -> {
+            #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+            when[foundations::myMem(m, n) = True ∨ m = n] {
+                foundations::myMem(m, n) = True -> {
+                    #inst[foundations::myMem(m, mySuccSet(n)) = True]
+                    ∴ (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))
+                }
+                m = n -> {
+                    mySuccSelfMem(n)
+                    #inst[foundations::myMem(m, mySuccSet(n)) = True]
+                    ∴ (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))
+                }
+            }
+        }
+        myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+            myOPairFstEq(m, v, mySuccSet(n), foundations::myApply(f, y))
+            ∴ (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))
+        }
+    }
+}
+
+// ── Length-(n+1) approximation: functional and closure ──────────────────────
+
+@theorem
+fun mySuccNeSelf(n: foundations::Set)<(n : foundations::Set) ∧ mySuccSet(n) = n>:
+    Null<False> {
+    mySuccSelfMem(n)
+    #inst[foundations::myMem(n, n) = True]
+    foundations::set::selfMemFalse(n)
+}
+
+@theorem
+fun mySuccNotMem(n: foundations::Set)
+    <(n : foundations::Set) ∧ foundations::myMem(mySuccSet(n), n) = True>:
+    Null<False> {
+    mySuccSelfMem(n)
+    foundations::set::noTwoCycle(n, mySuccSet(n))
+}
+
+@theorem
+fun myApproxSuccFunctional(a: foundations::Set, f: foundations::Set, n: foundations::Set,
+                           h: foundations::Set, y: foundations::Set,
+                           m: foundations::Set, v1: foundations::Set, v2: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set) ∧ (m : foundations::Set) ∧ (v1 : foundations::Set) ∧ (v2 : foundations::Set) ∧
+     (∀ m2, v2b. (m2 : foundations::Set) → (v2b : foundations::Set) → foundations::myMem(myOPair(m2, v2b), h) = True → (foundations::myMem(m2, n) = True ∨ m2 = n)) ∧
+     (∀ m2, u1, u2. (m2 : foundations::Set) → (u1 : foundations::Set) → (u2 : foundations::Set) → foundations::myMem(myOPair(m2, u1), h) = True → foundations::myMem(myOPair(m2, u2), h) = True → u1 = u2) ∧
+     foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True ∧
+     foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True>:
+    Null<v1 = v2> {
+    #inst[(myOPair(m, v1) : foundations::Set)]
+    #inst[(myOPair(m, v2) : foundations::Set)]
+    #inst[(myOPair(mySuccSet(n), foundations::myApply(f, y)) : foundations::Set)]
+    myUnionPairElim(h, myOPair(mySuccSet(n), foundations::myApply(f, y)), myOPair(m, v1))
+    myUnionPairElim(h, myOPair(mySuccSet(n), foundations::myApply(f, y)), myOPair(m, v2))
+    when[foundations::myMem(myOPair(m, v1), h) = True ∨ myOPair(m, v1) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+        foundations::myMem(myOPair(m, v1), h) = True -> {
+            when[foundations::myMem(myOPair(m, v2), h) = True ∨ myOPair(m, v2) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+                foundations::myMem(myOPair(m, v2), h) = True -> {
+                    #inst[v1 = v2]
+                    #decide[v1 = v2]
+                }
+                myOPair(m, v2) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+                    myOPairFstEq(m, v2, mySuccSet(n), foundations::myApply(f, y))
+                    #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+                    when[foundations::myMem(m, n) = True ∨ m = n] {
+                        foundations::myMem(m, n) = True -> {
+                            #inst[foundations::myMem(mySuccSet(n), n) = True]
+                            mySuccNotMem(n)
+                            #inst[v1 = v2]
+                        }
+                        m = n -> {
+                            #inst[mySuccSet(n) = n]
+                            mySuccNeSelf(n)
+                            #inst[v1 = v2]
+                        }
+                    }
+                }
+            }
+        }
+        myOPair(m, v1) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+            when[foundations::myMem(myOPair(m, v2), h) = True ∨ myOPair(m, v2) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+                foundations::myMem(myOPair(m, v2), h) = True -> {
+                    myOPairFstEq(m, v1, mySuccSet(n), foundations::myApply(f, y))
+                    #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+                    when[foundations::myMem(m, n) = True ∨ m = n] {
+                        foundations::myMem(m, n) = True -> {
+                            #inst[foundations::myMem(mySuccSet(n), n) = True]
+                            mySuccNotMem(n)
+                            #inst[v1 = v2]
+                        }
+                        m = n -> {
+                            #inst[mySuccSet(n) = n]
+                            mySuccNeSelf(n)
+                            #inst[v1 = v2]
+                        }
+                    }
+                }
+                myOPair(m, v2) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+                    myOPairSndEq(m, v1, mySuccSet(n), foundations::myApply(f, y))
+                    myOPairSndEq(m, v2, mySuccSet(n), foundations::myApply(f, y))
+                    #inst[v1 = v2]
+                    #decide[v1 = v2]
+                }
+            }
+        }
+    }
+}
+
+@theorem
+fun myApproxSuccClosure(a: foundations::Set, f: foundations::Set, n: foundations::Set,
+                        h: foundations::Set, y: foundations::Set,
+                        m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set) ∧ (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     (∀ m2, u1, u2. (m2 : foundations::Set) → (u1 : foundations::Set) → (u2 : foundations::Set) → foundations::myMem(myOPair(m2, u1), h) = True → foundations::myMem(myOPair(m2, u2), h) = True → u1 = u2) ∧
+     (∀ m2, v2. (m2 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(myOPair(m2, v2), h) = True → foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, v2)), h) = True) ∧
+     (∀ m2, v2. (m2 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m2, v2), h) = True → (foundations::myMem(m2, n) = True ∨ m2 = n)) ∧
+     foundations::myMem(myOPair(n, y), h) = True ∧
+     foundations::myMem(m, mySuccSet(n)) = True ∧
+     foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True>:
+    Null<foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True> {
+    #inst[(myOPair(mySuccSet(m), foundations::myApply(f, v)) : foundations::Set)]
+    #inst[(myOPair(mySuccSet(n), foundations::myApply(f, y)) : foundations::Set)]
+    #inst[(myOPair(m, v) : foundations::Set)]
+    myUnionPairElim(h, myOPair(mySuccSet(n), foundations::myApply(f, y)), myOPair(m, v))
+    #decide[mySuccSet(n) = foundations::mySucc(n)]
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    foundations::set::succMember(m, n)
+    when[foundations::myMem(m, n) = True ∨ m = n] {
+        foundations::myMem(m, n) = True -> {
+            when[foundations::myMem(myOPair(m, v), h) = True ∨ myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+                foundations::myMem(myOPair(m, v), h) = True -> {
+                    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True]
+                    #inst[foundations::myMem(h, foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) = True]
+                    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                    #decide[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                }
+                myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+                    myOPairFstEq(m, v, mySuccSet(n), foundations::myApply(f, y))
+                    #inst[foundations::myMem(mySuccSet(n), n) = True]
+                    mySuccNotMem(n)
+                    #inst[False]
+                    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                }
+            }
+        }
+        m = n -> {
+            when[foundations::myMem(myOPair(m, v), h) = True ∨ myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y))] {
+                foundations::myMem(myOPair(m, v), h) = True -> {
+                    #inst[v = y]
+                    #inst[foundations::myMem(myOPair(mySuccSet(n), foundations::myApply(f, y)), foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))) = True]
+                    #inst[foundations::myMem(foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))), foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) = True]
+                    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                    #decide[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                }
+                myOPair(m, v) = myOPair(mySuccSet(n), foundations::myApply(f, y)) -> {
+                    myOPairFstEq(m, v, mySuccSet(n), foundations::myApply(f, y))
+                    #inst[foundations::myMem(mySuccSet(n), n) = True]
+                    mySuccNotMem(n)
+                    #inst[False]
+                    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+                }
+            }
+        }
+    }
+}
+
+// ── Length-(n+1) approximation exists ──────────────────────────────────────
+
+@theorem
+fun myApproxSuccExists(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     foundations::myMem(myOPair(foundations::myZero(), a), h) = True ∧
+     foundations::myMem(myOPair(n, y), h) = True ∧
+     (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2) ∧
+     (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True) ∧
+     (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧
+     (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), h) = True)>:
+    Null<(∃ h2. (h2 : foundations::Set) ∧
+        foundations::myMem(myOPair(foundations::myZero(), a), h2) = True ∧
+        (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h2) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2) ∧
+        (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), h2) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h2) = True) ∧
+        (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h2) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧
+        (∃ y2. (y2 : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), y2), h2) = True))> {
+        #inst[(foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) : foundations::Set)]
+        myApproxSuccMem(a, f, n, h, y)
+        #inst[∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → v1 = v2]
+        #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+        #inst[∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))]
+        myApproxSuccNonempty(a, f, n, h, y)
+
+        ∃ h2 = foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) . (h2 : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), h2) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h2) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), h2) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h2) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h2) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ y2. (y2 : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), y2), h2) = True)
+    ∴ (∃ h2. (h2 : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), h2) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h2) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), h2) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h2) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h2) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ y2. (y2 : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), y2), h2) = True))
+}
+
+// ── Recursor approximation: ω-induction assembly ────────────────────────────
+
+@theorem
+fun myApproxZeroVal(a: foundations::Set, f: foundations::Set)<(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), hr) = True) ∧ foundations::myMem(myOPair(foundations::myZero(), yr), hr) = True))> {
+    #inst[(foundations::mySingleton(myOPair(foundations::myZero(), a)) : foundations::Set)]
+    myApproxZeroMem(a)
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → v1 = v2)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero()))]
+    ∃ yr = a . (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True) ∧ foundations::myMem(myOPair(foundations::myZero(), yr), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True
+    ∃ hr = foundations::mySingleton(myOPair(foundations::myZero(), a)) . (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), hr) = True) ∧ foundations::myMem(myOPair(foundations::myZero(), yr), hr) = True)
+    ∴ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero())) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), hr) = True) ∧ foundations::myMem(myOPair(foundations::myZero(), yr), hr) = True))
+}
+
+@theorem
+fun myApproxStepVal(a: foundations::Set, f: foundations::Set, n: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True ∧ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), hr) = True) ∧ foundations::myMem(myOPair(n, yr), hr) = True))>:
+    Null<(∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))> {
+    obtain h from (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), hr) = True) ∧ foundations::myMem(myOPair(n, yr), hr) = True)) proving (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)) with {
+        obtain y from (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), h) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), h) = True) ∧ foundations::myMem(myOPair(n, yr), h) = True) proving (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)) with {
+            #inst[(foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) : foundations::Set)]
+            #inst[(foundations::myApply(f, y) : foundations::Set)]
+            myApproxSuccMem(a, f, n, h, y)
+            #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → v1 = v2)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n)))]
+            myApproxSuccNonempty(a, f, n, h, y)
+
+            ∃ yr = foundations::myApply(f, y) . (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True
+            ∃ hr = foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) . (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)
+            ∴ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))
+        }
+    }
+    ∴ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))
+}
+
+@theorem
+fun myApproxExistsVal(a: foundations::Set, f: foundations::Set)<(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), hr) = True) ∧ foundations::myMem(myOPair(n, yr), hr) = True)))> {
+    myApproxZeroVal(a, f)
+    #inst[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), hr) = True) ∧ foundations::myMem(myOPair(n, yr), hr) = True)) → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n))) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), z), hr) = True) ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))]
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), a), hr) = True ∧ (∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), hr) = True → foundations::myMem(myOPair(m, v2), hr) = True → v1 = v2) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), hr) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), hr) = True) ∧ (∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), hr) = True → (foundations::myMem(m, n) = True ∨ m = n)) ∧ (∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), hr) = True) ∧ foundations::myMem(myOPair(n, yr), hr) = True))]
+}
+
+// ── Alias-based approximation: step and induction ──────────────────────────
+
+@theorem
+fun myApproxZeroValAlias(a: foundations::Set, f: foundations::Set)<(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, foundations::myZero(), hr> ∧ foundations::myMem(myOPair(foundations::myZero(), yr), hr) = True))> {
+    #inst[(foundations::mySingleton(myOPair(foundations::myZero(), a)) : foundations::Set)]
+    myApproxZeroMem(a)
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(m, v2), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → v1 = v2)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, foundations::myZero()) = True → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True → (foundations::myMem(m, foundations::myZero()) = True ∨ m = foundations::myZero()))]
+    ∃ z = a . (z : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), z), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True
+    ∃ yr = a . (yr : foundations::Set) ∧ myApprox<a, f, foundations::myZero(), foundations::mySingleton(myOPair(foundations::myZero(), a))> ∧ foundations::myMem(myOPair(foundations::myZero(), yr), foundations::mySingleton(myOPair(foundations::myZero(), a))) = True
+    ∃ hr = foundations::mySingleton(myOPair(foundations::myZero(), a)) . (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, foundations::myZero(), hr> ∧ foundations::myMem(myOPair(foundations::myZero(), yr), hr) = True)
+}
+
+@theorem
+fun myApproxSuccAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (y : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(myOPair(n, y), h) = True>:
+    Null<(∃ h2. (h2 : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), h2>)> {
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), h) = True]
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h) = True → (foundations::myMem(m, n) = True ∨ m = n))]
+    #inst[(foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) : foundations::Set)]
+    #inst[(foundations::myApply(f, y) : foundations::Set)]
+    myApproxSuccMem(a, f, n, h, y)
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → v1 = v2)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n)))]
+    myApproxSuccNonempty(a, f, n, h, y)
+    ∃ h2 = foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) . (h2 : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), h2>
+}
+
+@theorem
+fun myApproxStepAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True ∧ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, hr> ∧ foundations::myMem(myOPair(n, yr), hr) = True))>:
+    Null<(∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), hr> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))> {
+    obtain h from (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, hr> ∧ foundations::myMem(myOPair(n, yr), hr) = True)) proving (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), hr> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)) with {
+        obtain y from (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(myOPair(n, yr), h) = True) proving (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), hr> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)) with {
+            myApproxSuccAlias(a, f, n, h, y)
+            #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), h) = True → (foundations::myMem(m, n) = True ∨ m = n))]
+            #inst[(foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) : foundations::Set)]
+            #inst[(foundations::myApply(f, y) : foundations::Set)]
+            #inst[foundations::myMem(myOPair(foundations::myZero(), a), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True]
+            #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(m, v2), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → v1 = v2)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True)]
+            #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(myOPair(m, v), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True → (foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n)))]
+            myApproxSuccNonempty(a, f, n, h, y)
+            ∃ yr = foundations::myApply(f, y) . (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y)))))) = True
+            ∃ hr = foundations::myUnion(foundations::myPair(h, foundations::mySingleton(myOPair(mySuccSet(n), foundations::myApply(f, y))))) . (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), hr> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True)
+        }
+    }
+    ∴ (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), hr> ∧ foundations::myMem(myOPair(mySuccSet(n), yr), hr) = True))
+}
+
+@theorem
+fun myApproxExistsAlias(a: foundations::Set, f: foundations::Set)<(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<(∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, hr> ∧ foundations::myMem(myOPair(n, yr), hr) = True)))> {
+    myApproxZeroValAlias(a, f)
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, hr> ∧ foundations::myMem(myOPair(n, yr), hr) = True))]
+}
+
+// ── Alias-based totality (dev) ─────────────────────────────────────────────
+
+@theorem
+fun myApproxTotalBaseAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ myApprox<a, f, n, h>>:
+    Null<((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), v), h) = True))> {
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), h) = True]
+    ∃ v = a . (v : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), v), h) = True
+    #inst[((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(foundations::myZero(), v), h) = True))]
+}
+
+@theorem
+fun myApproxTotalStepAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, m: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (m : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(m, foundations::myOmega()) = True ∧ ((foundations::myMem(m, n) = True ∨ m = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True)) ∧ (foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)>:
+    Null<((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(m), v), h) = True))> {
+    when[foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n] {
+        foundations::myMem(mySuccSet(m), n) = True -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[(∀ k, m2. (k : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m2, k) = True → foundations::myMem(m2, n) = True)]
+            #inst[foundations::myMem(m, n) = True]
+        }
+        mySuccSet(m) = n -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[foundations::myMem(m, n) = True]
+        }
+    }
+    #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+    #inst[(∀ m2, v. (m2 : foundations::Set) → (v : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(myOPair(m2, v), h) = True → foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, v)), h) = True)]
+    #decide[(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True)]
+    obtain w from (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True) proving ((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(m), v), h) = True)) with {
+        #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, w)), h) = True]
+        #inst[(foundations::myApply(f, w) : foundations::Set)]
+        ∃ v = foundations::myApply(f, w) . (v : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(m), v), h) = True
+        #inst[((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(m), v), h) = True))]
+    }
+}
+
+@theorem
+fun myApproxTotalAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ myApprox<a, f, n, h>>:
+    Null<(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True)))> {
+    myApproxTotalBaseAlias(a, f, n, h)
+    #induction[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True))]
+}
+
+// ── Alias-based value uniqueness (dev) ─────────────────────────────────────
+
+@theorem
+fun myApproxValueUniqueBaseAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ myApprox<a, f, n, h>>:
+    Null<((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(foundations::myZero(), v1), h) = True → foundations::myMem(myOPair(foundations::myZero(), v2), h) = True → v1 = v2))> {
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)]
+    #decide[((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(foundations::myZero(), v1), h) = True → foundations::myMem(myOPair(foundations::myZero(), v2), h) = True → v1 = v2))]
+}
+
+@theorem
+fun myApproxValueUniqueStepAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set, m: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ (m : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(m, foundations::myOmega()) = True ∧ ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)) ∧ (foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)>:
+    Null<((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h) = True → v1 = v2))> {
+    when[(foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)] {
+        foundations::myMem(mySuccSet(m), n) = True -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[(∀ k, m2. (k : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m2, k) = True → foundations::myMem(m2, n) = True)]
+            #inst[foundations::myMem(m, n) = True]
+        }
+        mySuccSet(m) = n -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[foundations::myMem(m, n) = True]
+        }
+    }
+    #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+    #inst[(∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, foundations::myOmega()) = True → ((foundations::myMem(m2, n) = True ∨ m2 = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m2, v), h) = True)))]
+    #decide[(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True)]
+    #inst[(∀ m2, v. (m2 : foundations::Set) → (v : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(myOPair(m2, v), h) = True → foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, v)), h) = True)]
+    obtain w from (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True) proving ((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h) = True → v1 = v2)) with {
+        #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, w)), h) = True]
+        #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)]
+        #decide[((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h) = True → v1 = v2))]
+    }
+}
+
+@theorem
+fun myApproxValueUniqueAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧ myApprox<a, f, n, h>>:
+    Null<(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)))> {
+    myApproxValueUniqueBaseAlias(a, f, n, h)
+    #induction[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2))]
+}
+
+// ── Alias-based agreement and point uniqueness (dev) ───────────────────────
+
+@theorem
+fun myApproxAgreeBaseAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h1: foundations::Set, h2: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h1 : foundations::Set) ∧ (h2 : foundations::Set) ∧ myApprox<a, f, n, h1> ∧ myApprox<a, f, n, h2>>:
+    Null<((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(foundations::myZero(), v1), h1) = True → foundations::myMem(myOPair(foundations::myZero(), v2), h2) = True → v1 = v2))> {
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), h1) = True]
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), h2) = True]
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h1) = True → foundations::myMem(myOPair(m, v2), h1) = True → v1 = v2)]
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h2) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2)]
+    #decide[((foundations::myMem(foundations::myZero(), n) = True ∨ foundations::myZero() = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(foundations::myZero(), v1), h1) = True → foundations::myMem(myOPair(foundations::myZero(), v2), h2) = True → v1 = v2))]
+}
+
+@theorem
+fun myApproxAgreeStepAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h1: foundations::Set, h2: foundations::Set, m: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h1 : foundations::Set) ∧ (h2 : foundations::Set) ∧ (m : foundations::Set) ∧ myApprox<a, f, n, h1> ∧ myApprox<a, f, n, h2> ∧ foundations::myMem(m, foundations::myOmega()) = True ∧ ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h1) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2)) ∧ (foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)>:
+    Null<((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h1) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h2) = True → v1 = v2))> {
+    when[(foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)] {
+        foundations::myMem(mySuccSet(m), n) = True -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[(∀ k, m2. (k : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m2, k) = True → foundations::myMem(m2, n) = True)]
+            #inst[foundations::myMem(m, n) = True]
+        }
+        mySuccSet(m) = n -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[foundations::myMem(m, n) = True]
+        }
+    }
+    #inst[(foundations::myMem(m, n) = True ∨ m = n)]
+    #inst[(∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, foundations::myOmega()) = True → ((foundations::myMem(m2, n) = True ∨ m2 = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m2, v), h1) = True)))]
+    #decide[(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h1) = True)]
+    obtain w1 from (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h1) = True) proving ((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h1) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h2) = True → v1 = v2)) with {
+        #inst[(∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, foundations::myOmega()) = True → ((foundations::myMem(m2, n) = True ∨ m2 = n) → (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m2, v), h2) = True)))]
+        #decide[(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h2) = True)]
+        obtain w2 from (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h2) = True) proving ((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h1) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h2) = True → v1 = v2)) with {
+            #decide[w1 = w2]
+            #inst[(∀ m2, v. (m2 : foundations::Set) → (v : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(myOPair(m2, v), h1) = True → foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, v)), h1) = True)]
+            #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, w1)), h1) = True]
+            #inst[(∀ m2, v. (m2 : foundations::Set) → (v : foundations::Set) → foundations::myMem(m2, n) = True → foundations::myMem(myOPair(m2, v), h2) = True → foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, v)), h2) = True)]
+            #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, w2)), h2) = True]
+            #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h1) = True → foundations::myMem(myOPair(m, v2), h1) = True → v1 = v2)]
+            #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h2) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2)]
+            #decide[((foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(mySuccSet(m), v1), h1) = True → foundations::myMem(myOPair(mySuccSet(m), v2), h2) = True → v1 = v2))]
+        }
+    }
+}
+
+@theorem
+fun myApproxAgreeAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h1: foundations::Set, h2: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h1 : foundations::Set) ∧ (h2 : foundations::Set) ∧ myApprox<a, f, n, h1> ∧ myApprox<a, f, n, h2>>:
+    Null<(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h1) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2)))> {
+    myApproxAgreeBaseAlias(a, f, n, h1, h2)
+    #induction[∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True → ((foundations::myMem(m, n) = True ∨ m = n) → (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h1) = True → foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2))]
+}
+
+@theorem
+fun myApproxUniqueAtAlias(a: foundations::Set, f: foundations::Set, n: foundations::Set, h1: foundations::Set, h2: foundations::Set, v1: foundations::Set, v2: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h1 : foundations::Set) ∧ (h2 : foundations::Set) ∧ (v1 : foundations::Set) ∧ (v2 : foundations::Set) ∧ myApprox<a, f, n, h1> ∧ myApprox<a, f, n, h2> ∧ foundations::myMem(n, foundations::myOmega()) = True ∧ foundations::myMem(myOPair(n, v1), h1) = True ∧ foundations::myMem(myOPair(n, v2), h2) = True>:
+    Null<v1 = v2> {
+    #inst[(foundations::myMem(n, n) = True ∨ n = n)]
+    #inst[foundations::myMem(myOPair(m, v1), h) = True]
+    #inst[foundations::myMem(myOPair(m, v2), h) = True]
+    #inst[(∀ m2, w1, w2. (m2 : foundations::Set) → (w1 : foundations::Set) → (w2 : foundations::Set) →
+        foundations::myMem(myOPair(m2, w1), h) = True →
+        foundations::myMem(myOPair(m2, w2), h) = True → w1 = w2)]
+    #decide[v1 = v2]
+}
+
+@opaque fun mySuccFun(): foundations::Set
+axiom myFunctional(mySuccFun()) = True
+axiom ∀ y. (y : foundations::Set) → myApply(mySuccFun(), y) = foundations::mySuccSet(y)
+
+fun myAdd2(a: foundations::Set, b: foundations::Set): foundations::Set =
+    myApply(myRecursor(b, mySuccFun()), a)
+
+fun myMul2(a: foundations::Set, b: foundations::Set): foundations::Set =
+    myApply(myRecursor(foundations::myZero(), myRecursor(b, mySuccFun())), a)
+
+
+
+
+
+// Primitive recursion (step sees the index) for the predecessor.
+@opaque fun myFunctional2(f: foundations::Set): Bool
+
+axiom ∀ f. (f : foundations::Set) → myFunctional2(f) = True →
+    ∀ x, y, z1, z2. (x : foundations::Set) → (y : foundations::Set) →
+        (z1 : foundations::Set) → (z2 : foundations::Set) →
+        foundations::myMem(myOPair(myOPair(x, y), z1), f) = True →
+        foundations::myMem(myOPair(myOPair(x, y), z2), f) = True → z1 = z2
+
+@opaque fun myApply2(f: foundations::Set, x: foundations::Set, y: foundations::Set): foundations::Set
+
+axiom ∀ f, x, y, z. (f : foundations::Set) → (x : foundations::Set) →
+    (y : foundations::Set) → (z : foundations::Set) →
+    myFunctional2(f) = True →
+    foundations::myMem(myOPair(myOPair(x, y), z), f) = True → myApply2(f, x, y) = z
+
+@opaque fun myRecursor2(a: foundations::Set, f: foundations::Set): foundations::Set
+
+axiom ∀ a, f. (a : foundations::Set) → (f : foundations::Set) →
+    myFunctional2(f) = True → myApply(myRecursor2(a, f), foundations::myZero()) = a
+
+axiom ∀ a, f, n. (a : foundations::Set) → (f : foundations::Set) → (n : foundations::Set) →
+    myFunctional2(f) = True →
+    foundations::myMem(n, foundations::myOmega()) = True →
+    myApply(myRecursor2(a, f), foundations::mySuccSet(n)) =
+        myApply2(f, n, myApply(myRecursor2(a, f), n))
+
+axiom ∀ a, f. (a : foundations::Set) → (f : foundations::Set) →
+    myFunctional2(f) = True → myFunctional(myRecursor2(a, f)) = True
+
+@opaque fun myPredFun(): foundations::Set
+axiom myFunctional2(myPredFun()) = True
+axiom ∀ n, y. (n : foundations::Set) → (y : foundations::Set) →
+    myApply2(myPredFun(), n, y) = n
+
+fun myPred2(n: foundations::Set): foundations::Set =
+    myApply(myRecursor2(foundations::myZero(), myPredFun()), n)
+
+@theorem
+fun pred2Zero(): Null<myPred2(foundations::myZero()) = foundations::myZero()> {
+    #inst[myPred2(foundations::myZero()) = foundations::myZero()]
+}
+
+@theorem
+fun pred2Succ(n: foundations::Set): Null<myPred2(foundations::mySuccSet(n)) = n> {
+    #inst[myPred2(foundations::mySuccSet(n)) = n]
+}
+
+
+// ── members of a natural are natural ───────────────────────────────────────
+@theorem
+fun myNatMemOmegaStep(n: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (∀ m. (m : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(m, foundations::myOmega()) = True) ∧
+     foundations::myMem(m, mySuccSet(n)) = True>:
+    Null<foundations::myMem(m, foundations::myOmega()) = True> {
+    #decide[mySuccSet(n) = foundations::mySucc(n)]
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    foundations::set::succMember(m, n)
+    when[foundations::myMem(m, n) = True ∨ m = n] {
+        foundations::myMem(m, n) = True -> {
+            #inst[foundations::myMem(m, foundations::myOmega()) = True]
+            #decide[foundations::myMem(m, foundations::myOmega()) = True]
+        }
+        m = n -> {
+            #inst[foundations::myMem(m, foundations::myOmega()) = True]
+            #decide[foundations::myMem(m, foundations::myOmega()) = True]
+        }
+    }
+}
+
+@theorem
+fun myNatMemOmega(n: foundations::Set)<(n : foundations::Set) ∧ foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(∀ m. (m : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(m, foundations::myOmega()) = True)> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → (∀ m. (m : foundations::Set) → foundations::myMem(m, n) = True → foundations::myMem(m, foundations::myOmega()) = True)]
+}
+
+// ── predecessor of a member ────────────────────────────────────────────────
+@theorem
+fun myPredMem(n: foundations::Set, m: foundations::Set)
+    <(n : foundations::Set) ∧ (m : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n)>:
+    Null<foundations::myMem(m, n) = True> {
+    when[foundations::myMem(mySuccSet(m), n) = True ∨ mySuccSet(m) = n] {
+        foundations::myMem(mySuccSet(m), n) = True -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[(∀ k, m2. (k : foundations::Set) → (m2 : foundations::Set) → foundations::myMem(k, n) = True → foundations::myMem(m2, k) = True → foundations::myMem(m2, n) = True)]
+            #inst[foundations::myMem(m, n) = True]
+            #decide[foundations::myMem(m, n) = True]
+        }
+        mySuccSet(m) = n -> {
+            #inst[foundations::myMem(m, mySuccSet(m)) = True]
+            #inst[foundations::myMem(m, n) = True]
+            #decide[foundations::myMem(m, n) = True]
+        }
+    }
+}
+
+
+defset myApproxRestrict(h: foundations::Set, n: foundations::Set) =
+    { x ∈ h | (∃ m, v. (m : foundations::Set) ∧ (v : foundations::Set) ∧
+        x = myOPair(m, v) ∧ foundations::myMem(m, mySuccSet(n)) = True) }
+
+@theorem
+fun myARBase(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h>>:
+    Null<foundations::myMem(myOPair(foundations::myZero(), a), myApproxRestrict(h, n)) = True> {
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), h) = True]
+    #inst[(foundations::myZero() : foundations::Set)]
+    myZeroMemSucc(n)
+    #decide[foundations::myMem(myOPair(foundations::myZero(), a), myApproxRestrict(h, n)) = True]
+}
+
+@theorem
+fun myARFunc(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set,
+             m: foundations::Set, v1: foundations::Set, v2: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     (m : foundations::Set) ∧ (v1 : foundations::Set) ∧ (v2 : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h> ∧
+     foundations::myMem(myOPair(m, v1), myApproxRestrict(h, n)) = True ∧
+     foundations::myMem(myOPair(m, v2), myApproxRestrict(h, n)) = True>:
+    Null<v1 = v2> {
+    #inst[foundations::myMem(myOPair(m, v1), h) = True]
+    #inst[foundations::myMem(myOPair(m, v2), h) = True]
+    #inst[(∀ m2, w1, w2. (m2 : foundations::Set) → (w1 : foundations::Set) → (w2 : foundations::Set) →
+        foundations::myMem(myOPair(m2, w1), h) = True →
+        foundations::myMem(myOPair(m2, w2), h) = True → w1 = w2)]
+    #decide[v1 = v2]
+}
+
+@theorem
+fun myARStep(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set,
+             m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h> ∧
+     foundations::myMem(m, n) = True ∧
+     foundations::myMem(myOPair(m, v), myApproxRestrict(h, n)) = True>:
+    Null<foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), myApproxRestrict(h, n)) = True> {
+    #inst[foundations::myMem(myOPair(m, v), h) = True]
+    #inst[foundations::myMem(m, mySuccSet(n)) = True]
+    #inst[(∀ m2, w. (m2 : foundations::Set) → (w : foundations::Set) →
+        foundations::myMem(m2, mySuccSet(n)) = True →
+        foundations::myMem(myOPair(m2, w), h) = True →
+        foundations::myMem(myOPair(mySuccSet(m2), foundations::myApply(f, w)), h) = True)]
+    #inst[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True]
+    mySuccMemSucc(n)
+    #inst[(∀ m2. (m2 : foundations::Set) → foundations::myMem(m2, n) = True →
+        foundations::myMem(mySuccSet(m2), mySuccSet(n)) = True)]
+    #inst[foundations::myMem(mySuccSet(m), mySuccSet(n)) = True]
+    #inst[(mySuccSet(m) : foundations::Set)]
+    #inst[(foundations::myApply(f, v) : foundations::Set)]
+    #decide[foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), myApproxRestrict(h, n)) = True]
+}
+
+@theorem
+fun myARBound(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set,
+              m: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     (m : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h> ∧
+     foundations::myMem(myOPair(m, v), myApproxRestrict(h, n)) = True>:
+    Null<(foundations::myMem(m, n) = True ∨ m = n)> {
+    #inst[foundations::myMem(m, mySuccSet(n)) = True]
+    #inst[foundations::myMem(m, foundations::myUnion(foundations::myPair(n, foundations::mySingleton(n)))) = True]
+    foundations::set::succMember(m, n)
+    #decide[(foundations::myMem(m, n) = True ∨ m = n)]
+}
+
+@theorem
+fun myARExists(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h>>:
+    Null<(∃ z. (z : foundations::Set) ∧
+        foundations::myMem(myOPair(n, z), myApproxRestrict(h, n)) = True)> {
+    mySuccSelfMem(n)
+    #inst[myApprox<a, f, mySuccSet(n), h>]
+    #inst[(mySuccSet(n) : foundations::Set)]
+    myApproxTotalAlias(a, f, mySuccSet(n), h)
+    #inst[(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True →
+        ((foundations::myMem(m, mySuccSet(n)) = True ∨ m = mySuccSet(n)) →
+         (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(m, v), h) = True)))]
+    #inst[(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), h) = True)]
+    obtain v from (∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), h) = True) proving ((∃ z. (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), myApproxRestrict(h, n)) = True)) with {
+        #inst[foundations::myMem(myOPair(n, v), myApproxRestrict(h, n)) = True]
+        ∃ z = v . (z : foundations::Set) ∧ foundations::myMem(myOPair(n, z), myApproxRestrict(h, n)) = True
+    }
+}
+
+@theorem
+fun myApproxRestrictKeepsApprox(a: foundations::Set, f: foundations::Set, n: foundations::Set, h: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (h : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, mySuccSet(n), h>>:
+    Null<myApprox<a, f, n, myApproxRestrict(h, n)>> {
+    myARBase(a, f, n, h)
+    myARExists(a, f, n, h)
+    #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) →
+        foundations::myMem(myOPair(m, v1), myApproxRestrict(h, n)) = True →
+        foundations::myMem(myOPair(m, v2), myApproxRestrict(h, n)) = True → v1 = v2)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+        foundations::myMem(m, n) = True →
+        foundations::myMem(myOPair(m, v), myApproxRestrict(h, n)) = True →
+        foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), myApproxRestrict(h, n)) = True)]
+    #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) →
+        foundations::myMem(myOPair(m, v), myApproxRestrict(h, n)) = True →
+        (foundations::myMem(m, n) = True ∨ m = n))]
+    #decide[myApprox<a, f, n, myApproxRestrict(h, n)>]
+}
+
+// ── Recursor graph: bound machinery (dev) ──────────────────────────────────
+fun myRecTail(f: foundations::Set): foundations::Set =
+    foundations::myUnion(foundations::myPair(foundations::myUnion(f), foundations::myUnion(foundations::myUnion(f))))
+
+fun myRecMid(f: foundations::Set): foundations::Set =
+    foundations::myUnion(foundations::myPair(foundations::myOmega(), myRecTail(f)))
+
+fun myRecBound(a: foundations::Set, f: foundations::Set): foundations::Set =
+    foundations::myUnion(foundations::myPair(a, myRecMid(f)))
+
+@theorem
+fun mySubsetSingletonOfMem(x: foundations::Set, X: foundations::Set)
+    <(x : foundations::Set) ∧ (X : foundations::Set) ∧ foundations::myMem(x, X) = True>:
+    Null<foundations::mySubset(foundations::mySingleton(x), X) = True> {
+    #inst[(∀ y. (y : foundations::Set) → foundations::myMem(y, foundations::mySingleton(x)) = True → foundations::myMem(y, X) = True)]
+    #inst[foundations::mySubset(foundations::mySingleton(x), X) = True]
+}
+
+@theorem
+fun mySubsetPairOfMem(x: foundations::Set, y: foundations::Set, X: foundations::Set)
+    <(x : foundations::Set) ∧ (y : foundations::Set) ∧ (X : foundations::Set) ∧
+     foundations::myMem(x, X) = True ∧ foundations::myMem(y, X) = True>:
+    Null<foundations::mySubset(foundations::myPair(x, y), X) = True> {
+    #inst[(∀ z. (z : foundations::Set) → foundations::myMem(z, foundations::myPair(x, y)) = True → foundations::myMem(z, X) = True)]
+    #inst[foundations::mySubset(foundations::myPair(x, y), X) = True]
+}
+
+@theorem
+fun myOpairMemPowerPower(x: foundations::Set, y: foundations::Set, X: foundations::Set)
+    <(x : foundations::Set) ∧ (y : foundations::Set) ∧ (X : foundations::Set) ∧
+     foundations::myMem(x, X) = True ∧ foundations::myMem(y, X) = True>:
+    Null<foundations::myMem(myOPair(x, y), foundations::myPower(foundations::myPower(X))) = True> {
+    mySubsetSingletonOfMem(x, X)
+    mySubsetPairOfMem(x, y, X)
+    #inst[foundations::myMem(foundations::mySingleton(x), foundations::myPower(X)) = True]
+    #inst[foundations::myMem(foundations::myPair(x, y), foundations::myPower(X)) = True]
+    #inst[(∀ z. (z : foundations::Set) → foundations::myMem(z, myOPair(x, y)) = True → foundations::myMem(z, foundations::myPower(X)) = True)]
+    #inst[foundations::mySubset(myOPair(x, y), foundations::myPower(X)) = True]
+    #inst[foundations::myMem(myOPair(x, y), foundations::myPower(foundations::myPower(X))) = True]
+}
+
+@theorem
+fun myMemRecBoundA(a: foundations::Set, f: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<foundations::myMem(a, myRecBound(a, f)) = True> {
+    #inst[foundations::myMem(a, foundations::myPair(a, myRecMid(f))) = True]
+    #decide[foundations::myMem(a, myRecBound(a, f)) = True]
+}
+
+@theorem
+fun myMemRecBoundOmega(a: foundations::Set, f: foundations::Set, n: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMem(n, myRecBound(a, f)) = True> {
+    #inst[foundations::myMem(foundations::myOmega(), foundations::myPair(foundations::myOmega(), myRecTail(f))) = True]
+    #inst[foundations::myMem(foundations::myOmega(), myRecMid(f)) = True]
+    #inst[foundations::myMem(foundations::myOmega(), foundations::myPair(a, myRecMid(f))) = True]
+    #decide[foundations::myMem(n, myRecBound(a, f)) = True]
+}
+
+@theorem
+fun myMemRecBoundZero(a: foundations::Set, f: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<foundations::myMem(foundations::myZero(), myRecBound(a, f)) = True> {
+    #inst[foundations::myMem(foundations::myZero(), foundations::myOmega()) = True]
+    myMemRecBoundOmega(a, f, foundations::myZero())
+}
+
+@theorem
+fun myMemRecBoundUnionUnion(a: foundations::Set, f: foundations::Set, w: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (w : foundations::Set) ∧
+     foundations::myMem(w, foundations::myUnion(foundations::myUnion(f))) = True>:
+    Null<foundations::myMem(w, myRecBound(a, f)) = True> {
+    #inst[foundations::myMem(foundations::myUnion(foundations::myUnion(f)), myRecTail(f)) = True]
+    #inst[foundations::myMem(foundations::myUnion(foundations::myUnion(f)), myRecMid(f)) = True]
+    #inst[foundations::myMem(foundations::myUnion(foundations::myUnion(f)), foundations::myPair(a, myRecMid(f))) = True]
+    #inst[foundations::myMem(w, myRecBound(a, f)) = True]
+    #decide[foundations::myMem(w, myRecBound(a, f)) = True]
+}
+
+@theorem
+fun myMemRecBoundApply(a: foundations::Set, f: foundations::Set, u: foundations::Set, w: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (u : foundations::Set) ∧ (w : foundations::Set) ∧
+     foundations::myMem(myOPair(u, w), f) = True>:
+    Null<foundations::myMem(w, myRecBound(a, f)) = True> {
+    #inst[foundations::myMem(foundations::myPair(u, w), myOPair(u, w)) = True]
+    #inst[foundations::myMem(foundations::myPair(u, w), foundations::myUnion(f)) = True]
+    #inst[foundations::myMem(w, foundations::myPair(u, w)) = True]
+    #inst[foundations::myMem(w, foundations::myUnion(foundations::myUnion(f))) = True]
+    myMemRecBoundUnionUnion(a, f, w)
+}
+@theorem
+fun myRecursorFunctional(a: foundations::Set, f: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set)>:
+    Null<myFunctional(myRecursor(a, f)) = True> {
+    #inst[(∀ x, y1, y2. (x : foundations::Set) → (y1 : foundations::Set) → (y2 : foundations::Set) →
+        foundations::myMem(myOPair(x, y1), myRecursor(a, f)) = True →
+        foundations::myMem(myOPair(x, y2), myRecursor(a, f)) = True → y1 = y2)]
+    #inst[myFunctional(myRecursor(a, f)) = True]
+}
+
+@theorem
+fun myRecursorZero(a: foundations::Set, f: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ myFunctional(f) = True>:
+    Null<myApply(myRecursor(a, f), foundations::myZero()) = a> {
+    myRecursorFunctional(a, f)
+    #inst[myFunctional(myRecursor(a, f)) = True]
+    #inst[(∀ h. (h : foundations::Set) → myApprox<a, f, foundations::myZero(), h> → foundations::myMem(myOPair(foundations::myZero(), a), h) = True)]
+    #inst[foundations::myMem(myOPair(foundations::myZero(), a), myRecursor(a, f)) = True]
+    #inst[myApply(myRecursor(a, f), foundations::myZero()) = a]
+}
+
+@theorem
+fun myRecursorPairElim(a: foundations::Set, f: foundations::Set, n: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True>:
+    Null<(foundations::myMem(n, foundations::myOmega()) = True ∧
+        (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True))> {
+    #inst[(foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True ↔
+        (foundations::myMem(n, foundations::myOmega()) = True ∧
+         (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True)))]
+    #decide[(foundations::myMem(n, foundations::myOmega()) = True ∧
+        (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True))]
+}
+
+@theorem
+fun myRecursorPairIntro(a: foundations::Set, f: foundations::Set, n: foundations::Set, v: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧ (v : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True)>:
+    Null<foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True> {
+    #inst[(foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True ↔
+        (foundations::myMem(n, foundations::myOmega()) = True ∧
+         (∀ h. (h : foundations::Set) → myApprox<a, f, n, h> → foundations::myMem(myOPair(n, v), h) = True)))]
+    #decide[foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True]
+}
+
+@theorem
+fun myRecursorAgreeAt(a: foundations::Set, f: foundations::Set, n: foundations::Set,
+                      h: foundations::Set, h2: foundations::Set, y: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧
+     (h : foundations::Set) ∧ (h2 : foundations::Set) ∧ (y : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True ∧
+     myApprox<a, f, n, h> ∧ myApprox<a, f, n, h2> ∧
+     foundations::myMem(myOPair(n, y), h) = True>:
+    Null<foundations::myMem(myOPair(n, y), h2) = True> {
+    myApproxAgreeAlias(a, f, n, h, h2)
+    #inst[(∀ m. (m : foundations::Set) → foundations::myMem(m, foundations::myOmega()) = True →
+        ((foundations::myMem(m, n) = True ∨ m = n) →
+         (∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) →
+            foundations::myMem(myOPair(m, v1), h) = True →
+            foundations::myMem(myOPair(m, v2), h2) = True → v1 = v2)))]
+    #inst[(∀ v1, v2. (v1 : foundations::Set) → (v2 : foundations::Set) →
+        foundations::myMem(myOPair(n, v1), h) = True →
+        foundations::myMem(myOPair(n, v2), h2) = True → v1 = v2)]
+    myApproxTotalAlias(a, f, n, h2)
+    #inst[(∃ v2. (v2 : foundations::Set) ∧ foundations::myMem(myOPair(n, v2), h2) = True)]
+    obtain v2 from (∃ v2. (v2 : foundations::Set) ∧ foundations::myMem(myOPair(n, v2), h2) = True) proving (foundations::myMem(myOPair(n, y), h2) = True) with {
+        #inst[y = v2]
+        #inst[foundations::myMem(myOPair(n, y), h2) = True]
+    }
+}
+
+@theorem
+fun myRecursorTotalAt(a: foundations::Set, f: foundations::Set, n: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<(∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True)> {
+    myApproxExistsAlias(a, f)
+    #inst[(∃ hr. (hr : foundations::Set) ∧ (∃ yr. (yr : foundations::Set) ∧ myApprox<a, f, n, hr> ∧ foundations::myMem(myOPair(n, yr), hr) = True))]
+    obtain h from (∃ h. (h : foundations::Set) ∧ (∃ y. (y : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(myOPair(n, y), h) = True)) proving ((∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True)) with {
+        obtain y from (∃ y. (y : foundations::Set) ∧ myApprox<a, f, n, h> ∧ foundations::myMem(myOPair(n, y), h) = True) proving ((∃ v. (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True)) with {
+            #inst[myApprox<a, f, n, h>]
+            #inst[foundations::myMem(myOPair(n, y), h) = True]
+            #inst[(∀ h2. (h2 : foundations::Set) → myApprox<a, f, n, h2> → foundations::myMem(myOPair(n, y), h2) = True)]
+            myRecursorPairIntro(a, f, n, y)
+            ∃ v = y . (v : foundations::Set) ∧ foundations::myMem(myOPair(n, v), myRecursor(a, f)) = True
+        }
+    }
+}
+
+@theorem
+fun myRecursorSucc(a: foundations::Set, f: foundations::Set, n: foundations::Set)
+    <(a : foundations::Set) ∧ (f : foundations::Set) ∧ (n : foundations::Set) ∧
+     myFunctional(f) = True ∧ foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myApply(myRecursor(a, f), mySuccSet(n)) = myApply(f, myApply(myRecursor(a, f), n))> {
+    myRecursorFunctional(a, f)
+    #inst[myFunctional(myRecursor(a, f)) = True]
+    #inst[(∀ k. (k : foundations::Set) → foundations::myMem(k, foundations::myOmega()) = True → foundations::myMem(mySuccSet(k), foundations::myOmega()) = True)]
+    #inst[foundations::myMem(mySuccSet(n), foundations::myOmega()) = True]
+    myRecursorTotalAt(a, f, n)
+    #inst[(∃ u. (u : foundations::Set) ∧ foundations::myMem(myOPair(n, u), myRecursor(a, f)) = True)]
+    obtain u from (∃ u. (u : foundations::Set) ∧ foundations::myMem(myOPair(n, u), myRecursor(a, f)) = True) proving (myApply(myRecursor(a, f), mySuccSet(n)) = myApply(f, myApply(myRecursor(a, f), n))) with {
+        #inst[myApply(myRecursor(a, f), n) = u]
+        #inst[(mySuccSet(n) : foundations::Set)]
+        myRecursorTotalAt(a, f, mySuccSet(n))
+        #inst[(∃ w. (w : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), w), myRecursor(a, f)) = True)]
+        obtain w from (∃ w. (w : foundations::Set) ∧ foundations::myMem(myOPair(mySuccSet(n), w), myRecursor(a, f)) = True) proving (myApply(myRecursor(a, f), mySuccSet(n)) = myApply(f, myApply(myRecursor(a, f), n))) with {
+            #inst[myApply(myRecursor(a, f), mySuccSet(n)) = w]
+            myApproxExistsAlias(a, f)
+            #inst[(∃ h. (h : foundations::Set) ∧ (∃ y. (y : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), h> ∧ foundations::myMem(myOPair(mySuccSet(n), y), h) = True))]
+            obtain h from (∃ h. (h : foundations::Set) ∧ (∃ y. (y : foundations::Set) ∧ myApprox<a, f, mySuccSet(n), h> ∧ foundations::myMem(myOPair(mySuccSet(n), y), h) = True)) proving (myApply(myRecursor(a, f), mySuccSet(n)) = myApply(f, myApply(myRecursor(a, f), n))) with {
+                #inst[myApprox<a, f, mySuccSet(n), h>]
+                myApproxRestrictKeepsApprox(a, f, n, h)
+                #inst[myApprox<a, f, n, myApproxRestrict(h, n)>]
+                myRecursorPairElim(a, f, n, u)
+                #inst[(∀ h2. (h2 : foundations::Set) → myApprox<a, f, n, h2> → foundations::myMem(myOPair(n, u), h2) = True)]
+                #inst[foundations::myMem(myOPair(n, u), myApproxRestrict(h, n)) = True]
+                #decide[foundations::myMem(myOPair(n, u), h) = True]
+                mySuccSelfMem(n)
+                #inst[foundations::myMem(n, mySuccSet(n)) = True]
+                #inst[(∀ m, v. (m : foundations::Set) → (v : foundations::Set) → foundations::myMem(m, mySuccSet(n)) = True → foundations::myMem(myOPair(m, v), h) = True → foundations::myMem(myOPair(mySuccSet(m), foundations::myApply(f, v)), h) = True)]
+                #inst[foundations::myMem(myOPair(mySuccSet(n), foundations::myApply(f, u)), h) = True]
+                #inst[(mySuccSet(n) : foundations::Set)]
+                myRecursorPairElim(a, f, mySuccSet(n), w)
+                #inst[(∀ h2. (h2 : foundations::Set) → myApprox<a, f, mySuccSet(n), h2> → foundations::myMem(myOPair(mySuccSet(n), w), h2) = True)]
+                #inst[foundations::myMem(myOPair(mySuccSet(n), w), h) = True]
+                #inst[(∀ m, v1, v2. (m : foundations::Set) → (v1 : foundations::Set) → (v2 : foundations::Set) → foundations::myMem(myOPair(m, v1), h) = True → foundations::myMem(myOPair(m, v2), h) = True → v1 = v2)]
+                #inst[w = foundations::myApply(f, u)]
+                #inst[myApply(myRecursor(a, f), mySuccSet(n)) = foundations::myApply(f, myApply(myRecursor(a, f), n))]
+                #decide[myApply(myRecursor(a, f), mySuccSet(n)) = foundations::myApply(f, myApply(myRecursor(a, f), n))]
+            }
+        }
+    }
+}

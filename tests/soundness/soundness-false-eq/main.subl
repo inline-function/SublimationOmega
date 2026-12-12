@@ -1,0 +1,13 @@
+@opaque type Set
+@opaque fun myEmpty(): Set
+@opaque fun mySingleton(a: Set): Set
+
+@theorem
+fun badInst(): Null<myEmpty() = mySingleton(myEmpty())> {
+    #inst[myEmpty() = mySingleton(myEmpty())]
+}
+
+@theorem
+fun badDecide(): Null<myEmpty() = mySingleton(myEmpty())> {
+    #decide[myEmpty() = mySingleton(myEmpty())]
+}

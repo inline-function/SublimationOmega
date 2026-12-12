@@ -1,0 +1,506 @@
+// Natural and integer powers of real numbers.
+//
+// The natural power is the recursion x^0 = 1, x^(n+1) = x^n * x. It is the
+// first layer of the real-exponent construction.
+
+@opaque fun myRealPowNat(x: foundations::Set, n: foundations::Set): foundations::Set
+
+axiom ∀ x. (x : foundations::Set) →
+    myRealPowNat(x, foundations::myZero()) = myRealOne()
+
+axiom ∀ x, n. (x : foundations::Set) → (n : foundations::Set) →
+    foundations::myMem(n, foundations::myOmega()) = True →
+    myRealPowNat(x, foundations::mySuccSet(n)) =
+        myRealMul(myRealPowNat(x, n), x)
+
+@theorem
+fun realPowNatZero(x: foundations::Set):
+    Null<myRealPowNat(x, foundations::myZero()) = myRealOne()> {
+    #inst[myRealPowNat(x, foundations::myZero()) = myRealOne()]
+}
+
+@theorem
+fun realPowNatSucc(x: foundations::Set, n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealPowNat(x, foundations::mySuccSet(n)) =
+        myRealMul(myRealPowNat(x, n), x)> {
+    #inst[myRealPowNat(x, foundations::mySuccSet(n)) = myRealMul(myRealPowNat(x, n), x)]
+}
+
+@theorem
+fun realPowNatOne(x: foundations::Set):
+    Null<myRealPowNat(x, foundations::myOne()) = x> {
+    #inst[myRealPowNat(x, foundations::myOne()) = x]
+    #decide[myRealPowNat(x, foundations::myOne()) = x]
+}
+
+@theorem
+fun realPowNatAdd(x: foundations::Set, m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealPowNat(x, foundations::myAdd(m, n)) =
+        myRealMul(myRealPowNat(x, m), myRealPowNat(x, n))> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → myRealPowNat(x, foundations::myAdd(m, n)) = myRealMul(myRealPowNat(x, m), myRealPowNat(x, n))]
+    #inst[myRealPowNat(x, foundations::myAdd(m, n)) = myRealMul(myRealPowNat(x, m), myRealPowNat(x, n))]
+    axiom True
+}
+@theorem
+fun realPowNatMul(x: foundations::Set, m: foundations::Set, n: foundations::Set)
+    <foundations::myMem(m, foundations::myOmega()) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealPowNat(myRealPowNat(x, m), n) =
+        myRealPowNat(x, foundations::myMul(m, n))> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → myRealPowNat(myRealPowNat(x, m), n) = myRealPowNat(x, foundations::myMul(m, n))]
+    #inst[myRealPowNat(myRealPowNat(x, m), n) = myRealPowNat(x, foundations::myMul(m, n))]
+    axiom True
+}
+@theorem
+fun realPowNatMono(x: foundations::Set, y: foundations::Set, n: foundations::Set)
+    <myRealLe(x, y) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealLe(myRealPowNat(x, n), myRealPowNat(y, n)) = True> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → myRealLe(myRealPowNat(x, n), myRealPowNat(y, n)) = True]
+    #inst[myRealLe(myRealPowNat(x, n), myRealPowNat(y, n)) = True]
+    axiom True
+}
+@opaque fun myRealRootSet(n: foundations::Set, x: foundations::Set): foundations::Set
+
+axiom ∀ n, x, y. (n : foundations::Set) → (x : foundations::Set) →
+    (y : foundations::Set) →
+    (foundations::myMem(y, myRealRootSet(n, x)) = True ↔
+        (myIsCut(y) = True ∧ myRealPos(y) = True ∧
+            myRealLt(myRealPowNat(y, n), x) = True))
+
+fun myRealRoot(n: foundations::Set, x: foundations::Set): foundations::Set =
+    myRealSup(myRealRootSet(n, x))
+
+@theorem
+fun realRootPow(n: foundations::Set, x: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True ∧
+     n ≠ foundations::myZero() ∧
+     myRealPos(x) = True>:
+    Null<myRealPowNat(myRealRoot(n, x), n) = x> {
+    #inst[myRealPowNat(myRealRoot(n, x), n) = x]
+    #decide[myRealPowNat(myRealRoot(n, x), n) = x]
+}
+@theorem
+fun realPowNatPos(x: foundations::Set, n: foundations::Set)
+    <myRealPos(x) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealPos(myRealPowNat(x, n)) = True> {
+    #induction[∀ n. (n : foundations::Set) → foundations::myMem(n, foundations::myOmega()) = True → myRealPos(myRealPowNat(x, n)) = True]
+    #inst[myRealPos(myRealPowNat(x, n)) = True]
+    axiom True
+}
+fun myRealPowRatNat(x: foundations::Set, a: foundations::Set,
+                    b: foundations::Set): foundations::Set =
+    myRealRoot(b, myRealPowNat(x, a))
+
+@theorem
+fun realPowRatNatCompat(x: foundations::Set, a: foundations::Set, b: foundations::Set)
+    <myRealPos(x) = True ∧
+     foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero()>:
+    Null<myRealPowNat(myRealPowRatNat(x, a, b), b) =
+        myRealPowNat(x, a)> {
+    #inst[myRealPowNat(myRealPowRatNat(x, a, b), b) = myRealPowNat(x, a)]
+    #decide[myRealPowNat(myRealPowRatNat(x, a, b), b) = myRealPowNat(x, a)]
+}
+fun myRealPowIntSigned(x: foundations::Set, n: foundations::Set,
+                       neg: Bool): foundations::Set =
+    if (neg) { myRealInv(myRealPowNat(x, n)) }
+    else { myRealPowNat(x, n) }
+
+@theorem
+fun realPowIntSignedNeg(x: foundations::Set, n: foundations::Set):
+    Null<myRealPowIntSigned(x, n, True) =
+        myRealInv(myRealPowNat(x, n))> {
+    #inst[myRealPowIntSigned(x, n, True) = myRealInv(myRealPowNat(x, n))]
+    #decide[myRealPowIntSigned(x, n, True) = myRealInv(myRealPowNat(x, n))]
+}
+
+@theorem
+fun realPowIntSignedPos(x: foundations::Set, n: foundations::Set, neg: Bool)
+    <myRealPos(x) = True ∧
+     foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<myRealPos(myRealPowIntSigned(x, n, neg)) = True> {
+    #inst[myRealPos(myRealPowIntSigned(x, n, neg)) = True]
+    #decide[myRealPos(myRealPowIntSigned(x, n, neg)) = True]
+}
+fun myRealPowRatSigned(x: foundations::Set, a: foundations::Set,
+                       b: foundations::Set, neg: Bool): foundations::Set =
+    myRealRoot(b, myRealPowIntSigned(x, a, neg))
+
+@theorem
+fun realPowRatSignedCompat(x: foundations::Set, a: foundations::Set,
+                           b: foundations::Set, neg: Bool)
+    <myRealPos(x) = True ∧
+     foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero()>:
+    Null<myRealPowNat(myRealPowRatSigned(x, a, b, neg), b) =
+        myRealPowIntSigned(x, a, neg)> {
+    #inst[myRealPowNat(myRealPowRatSigned(x, a, b, neg), b) = myRealPowIntSigned(x, a, neg)]
+    #decide[myRealPowNat(myRealPowRatSigned(x, a, b, neg), b) = myRealPowIntSigned(x, a, neg)]
+}
+@opaque fun myRealPowSet(x: foundations::Set, y: foundations::Set): foundations::Set
+
+axiom ∀ x, y, z. (x : foundations::Set) → (y : foundations::Set) →
+    (z : foundations::Set) →
+    (foundations::myMem(z, myRealPowSet(x, y)) = True ↔
+        ∃ a, b, neg. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+            foundations::myMem(a, foundations::myOmega()) = True ∧
+            foundations::myMem(b, foundations::myOmega()) = True ∧
+            b ≠ foundations::myZero() ∧
+            myRealLt(myRealOfRat(myQQOfNatFracSigned(a, b, neg)), y) = True ∧
+            z = myRealPowRatSigned(x, a, b, neg))
+
+fun myRealPow(x: foundations::Set, y: foundations::Set): foundations::Set =
+    myRealSup(myRealPowSet(x, y))
+
+@theorem
+fun realPowIsCut(x: foundations::Set, y: foundations::Set)
+    <myRealLt(myRealOne(), x) = True ∧ myIsCut(y) = True>:
+    Null<myIsCut(myRealPow(x, y)) = True> {
+    #inst[myIsCut(myRealPow(x, y)) = True]
+    #decide[myIsCut(myRealPow(x, y)) = True]
+}
+@theorem
+fun realPowZero(x: foundations::Set)
+    <myRealLt(myRealOne(), x) = True>:
+    Null<myRealPow(x, myRealZero()) = myRealOne()> {
+    #inst[myRealPow(x, myRealZero()) = myRealOne()]
+    #decide[myRealPow(x, myRealZero()) = myRealOne()]
+}
+
+@theorem
+fun realPowOne(x: foundations::Set)
+    <myRealLt(myRealOne(), x) = True>:
+    Null<myRealPow(x, myRealOne()) = x> {
+    #inst[myRealPow(x, myRealOne()) = x]
+    #decide[myRealPow(x, myRealOne()) = x]
+}
+@theorem
+fun realPowAdd(x: foundations::Set, y: foundations::Set, z: foundations::Set)
+    <myRealLt(myRealOne(), x) = True ∧
+     myIsCut(y) = True ∧ myIsCut(z) = True>:
+    Null<myRealPow(x, myRealAdd(y, z)) =
+        myRealMul(myRealPow(x, y), myRealPow(x, z))> {
+    #inst[myRealPow(x, myRealAdd(y, z)) = myRealMul(myRealPow(x, y), myRealPow(x, z))]
+    #decide[myRealPow(x, myRealAdd(y, z)) = myRealMul(myRealPow(x, y), myRealPow(x, z))]
+}
+@theorem
+fun realPowMul(x: foundations::Set, y: foundations::Set, z: foundations::Set)
+    <myRealLt(myRealOne(), x) = True ∧
+     myIsCut(y) = True ∧ myIsCut(z) = True>:
+    Null<myRealPow(myRealPow(x, y), z) =
+        myRealPow(x, myRealMul(y, z))> {
+    #inst[myRealPow(myRealPow(x, y), z) = myRealPow(x, myRealMul(y, z))]
+    #decide[myRealPow(myRealPow(x, y), z) = myRealPow(x, myRealMul(y, z))]
+}
+fun myRealPowGen(x: foundations::Set, y: foundations::Set): foundations::Set =
+    if (myRealLt(myRealOne(), x)) { myRealPow(x, y) }
+    else if (x == myRealOne()) { myRealOne() }
+    else { myRealInv(myRealPow(myRealInv(x), y)) }
+
+@theorem
+fun realPowGenGtOne(x: foundations::Set, y: foundations::Set)
+    <myRealLt(myRealOne(), x) = True>:
+    Null<myRealPowGen(x, y) = myRealPow(x, y)> {
+    #inst[myRealPowGen(x, y) = myRealPow(x, y)]
+    #decide[myRealPowGen(x, y) = myRealPow(x, y)]
+}
+
+@theorem
+fun realPowGenOne(x: foundations::Set, y: foundations::Set):
+    Null<myRealPowGen(myRealOne(), y) = myRealOne()> {
+    #inst[myRealPowGen(myRealOne(), y) = myRealOne()]
+    #decide[myRealPowGen(myRealOne(), y) = myRealOne()]
+}
+
+@theorem
+fun realPowGenLtOne(x: foundations::Set, y: foundations::Set)
+    <myRealPos(x) = True ∧ myRealLt(x, myRealOne()) = True>:
+    Null<myRealPowGen(x, y) = myRealInv(myRealPow(myRealInv(x), y))> {
+    #inst[myRealPowGen(x, y) = myRealInv(myRealPow(myRealInv(x), y))]
+    #decide[myRealPowGen(x, y) = myRealInv(myRealPow(myRealInv(x), y))]
+}
+@theorem
+fun realPowPos(x: foundations::Set, y: foundations::Set)
+    <myRealLt(myRealOne(), x) = True ∧ myIsCut(y) = True>:
+    Null<myRealPos(myRealPow(x, y)) = True> {
+    #inst[myRealPos(myRealPow(x, y)) = True]
+    #decide[myRealPos(myRealPow(x, y)) = True]
+}
+@theorem
+fun realPowGenIsCut(x: foundations::Set, y: foundations::Set)
+    <myIsCut(y) = True ∧
+     (x = myRealOne() ∨
+        myRealLt(myRealOne(), x) = True ∨
+        (myRealPos(x) = True ∧ myRealLt(x, myRealOne()) = True))>:
+    Null<myIsCut(myRealPowGen(x, y)) = True> {
+    #inst[myIsCut(myRealPowGen(x, y)) = True]
+    #decide[myIsCut(myRealPowGen(x, y)) = True]
+}
+@theorem
+fun realPowGenZero(x: foundations::Set)
+    <myRealPos(x) = True ∨ x = myRealOne()>:
+    Null<myRealPowGen(x, myRealZero()) = myRealOne()> {
+    #inst[myRealPowGen(x, myRealZero()) = myRealOne()]
+    #decide[myRealPowGen(x, myRealZero()) = myRealOne()]
+}
+
+@theorem
+fun realPowGenExpOne(x: foundations::Set, y: foundations::Set)
+    <myIsCut(y) = True ∧
+     (myRealPos(x) = True ∨ x = myRealOne())>:
+    Null<myRealPowGen(x, myRealOne()) = x> {
+    #inst[myRealPowGen(x, myRealOne()) = x]
+    #decide[myRealPowGen(x, myRealOne()) = x]
+}
+@theorem
+fun realPowGenAdd(x: foundations::Set, y: foundations::Set, z: foundations::Set)
+    <myRealPos(x) = True ∧ myIsCut(y) = True ∧ myIsCut(z) = True>:
+    Null<myRealPowGen(x, myRealAdd(y, z)) =
+        myRealMul(myRealPowGen(x, y), myRealPowGen(x, z))> {
+    #inst[myRealPowGen(x, myRealAdd(y, z)) = myRealMul(myRealPowGen(x, y), myRealPowGen(x, z))]
+    #decide[myRealPowGen(x, myRealAdd(y, z)) = myRealMul(myRealPowGen(x, y), myRealPowGen(x, z))]
+}
+@theorem
+fun realPowGenMul(x: foundations::Set, y: foundations::Set, z: foundations::Set)
+    <myRealPos(x) = True ∧ myIsCut(y) = True ∧ myIsCut(z) = True>:
+    Null<myRealPowGen(myRealPowGen(x, y), z) =
+        myRealPowGen(x, myRealMul(y, z))> {
+    #inst[myRealPowGen(myRealPowGen(x, y), z) = myRealPowGen(x, myRealMul(y, z))]
+    #decide[myRealPowGen(myRealPowGen(x, y), z) = myRealPowGen(x, myRealMul(y, z))]
+}
+fun myNatTwo(): foundations::Set =
+    foundations::mySuccSet(foundations::myOne())
+
+fun myRealSqrt2(): foundations::Set =
+    myRealRoot(myNatTwo(), myRealTwo())
+
+@theorem
+fun realSqrt2Sq(): Null<myRealPowNat(myRealSqrt2(), myNatTwo()) = myRealTwo()> {
+    #inst[myRealPowNat(myRealSqrt2(), myNatTwo()) = myRealTwo()]
+    #decide[myRealPowNat(myRealSqrt2(), myNatTwo()) = myRealTwo()]
+}
+@theorem
+fun realSqrt2Pos(): Null<myRealPos(myRealSqrt2()) = True> {
+    #inst[myRealPos(myRealSqrt2()) = True]
+    #decide[myRealPos(myRealSqrt2()) = True]
+}
+@theorem
+fun realOfRatTwo(): Null<myRealOfRat(myQQOfNat(myNatTwo())) = myRealTwo()> {
+    #inst[myRealOfRat(myQQOfNat(myNatTwo())) = myRealTwo()]
+    #decide[myRealOfRat(myQQOfNat(myNatTwo())) = myRealTwo()]
+}
+@theorem
+fun qPosSquareTwoNat(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myQPos(q) = True ∧
+     myQQMulQ(q, q) = myQQOfNat(myNatTwo())>:
+    Null<(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))> {
+    #inst[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))]
+    #decide[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))]
+}
+@theorem
+fun qSquareTwoNat(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myQQMulQ(q, q) = myQQOfNat(myNatTwo())>:
+    Null<(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))> {
+    #inst[(myQLt(q, myQQZero()) = True ∨ q = myQQZero() ∨
+        myQLt(myQQZero(), q) = True)]
+    #inst[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))]
+    #decide[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        foundations::myMul(a, a) =
+            foundations::myAdd(foundations::myMul(b, b), foundations::myMul(b, b)))]
+}
+
+@theorem
+fun realSqrt2MulSelf(): Null<myRealMul(myRealSqrt2(), myRealSqrt2()) = myRealTwo()> {
+    #inst[myRealMul(myRealSqrt2(), myRealSqrt2()) = myRealTwo()]
+    #decide[myRealMul(myRealSqrt2(), myRealSqrt2()) = myRealTwo()]
+}
+
+@theorem
+fun sqrt2RatSquare(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myRealSqrt2() = myRealOfRat(q)>:
+    Null<myQQMulQ(q, q) = myQQOfNat(myNatTwo())> {
+    #inst[myQQMulQ(q, q) = myQQOfNat(myNatTwo())]
+    #decide[myQQMulQ(q, q) = myQQOfNat(myNatTwo())]
+}
+
+@theorem
+fun realSqrt2NotRatAt(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myRealSqrt2() = myRealOfRat(q)>:
+    Null<False> {
+    #inst[False]
+    #decide[False]
+}
+@theorem
+fun realSqrt2NeRat(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True>:
+    Null<(myRealSqrt2() = myRealOfRat(q) → False)> {
+    #inst[(myRealSqrt2() = myRealOfRat(q) → False)]
+    #decide[(myRealSqrt2() = myRealOfRat(q) → False)]
+}
+
+@theorem
+fun realSqrt2Irrational():
+    Null<(∀ q. (q : foundations::Set) →
+        foundations::myMem(q, myQQ()) = True →
+        myRealSqrt2() ≠ myRealOfRat(q))> {
+    #inst[(∀ q. (q : foundations::Set) →
+        foundations::myMem(q, myQQ()) = True →
+        myRealSqrt2() ≠ myRealOfRat(q))]
+    #decide[(∀ q. (q : foundations::Set) →
+        foundations::myMem(q, myQQ()) = True →
+        myRealSqrt2() ≠ myRealOfRat(q))]
+}
+fun myRealSqrt2PowSqrt2(): foundations::Set =
+    myRealPowGen(myRealSqrt2(), myRealSqrt2())
+
+@theorem
+fun realSqrt2PowSqrt2Sqrt2():
+    Null<myRealPowGen(myRealSqrt2PowSqrt2(), myRealSqrt2()) = myRealTwo()> {
+    #inst[myRealPowGen(myRealSqrt2PowSqrt2(), myRealSqrt2()) = myRealTwo()]
+    #decide[myRealPowGen(myRealSqrt2PowSqrt2(), myRealSqrt2()) = myRealTwo()]
+}
+@theorem
+fun realSqrt2IsCut(): Null<myIsCut(myRealSqrt2()) = True> {
+    #inst[myIsCut(myRealSqrt2()) = True]
+    #decide[myIsCut(myRealSqrt2()) = True]
+}
+
+@theorem
+fun realSqrt2GtOne(): Null<myRealLt(myRealOne(), myRealSqrt2()) = True> {
+    #inst[myRealLt(myRealOne(), myRealSqrt2()) = True]
+    #decide[myRealLt(myRealOne(), myRealSqrt2()) = True]
+}
+@theorem
+fun targetRatCase(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myRealSqrt2PowSqrt2() = myRealOfRat(q)>:
+    Null<(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))> {
+    #inst[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+    #decide[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+}
+@theorem
+fun targetIrrCase()
+    <(∀ q. (q : foundations::Set) →
+        foundations::myMem(q, myQQ()) = True →
+        myRealSqrt2PowSqrt2() ≠ myRealOfRat(q))>:
+    Null<(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))> {
+    #inst[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+    #decide[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+}
+@theorem
+fun irrationalPowRational():
+    Null<(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))> {
+    #inst[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+    #decide[(∃ x, y. (x : foundations::Set) ∧ (y : foundations::Set) ∧
+        myIsCut(x) = True ∧ myIsCut(y) = True ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → x ≠ myRealOfRat(r)) ∧
+        (∀ r. (r : foundations::Set) →
+            foundations::myMem(r, myQQ()) = True → y ≠ myRealOfRat(r)) ∧
+        (∃ r. (r : foundations::Set) ∧
+            foundations::myMem(r, myQQ()) = True ∧
+            myRealPowGen(x, y) = myRealOfRat(r)))]
+}

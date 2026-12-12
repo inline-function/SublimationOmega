@@ -31,6 +31,7 @@ pub enum FunKind {
     Normal,
     Root,
     Theorem,
+    Opaque,
     Main,
 }
 
@@ -259,6 +260,7 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    Mod,
     Eq,
     Ne,
     Lt,

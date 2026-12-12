@@ -1,0 +1,588 @@
+// Dedekind cuts over the rationals.
+//
+// A cut is a lower set of rationals that is nonempty, bounded above, downward
+// closed, and has no greatest element. The cut predicates are opaque with
+// defining axioms; the cut laws below are theorems.
+
+@opaque fun myCutNonempty(S: foundations::Set): Bool
+@opaque fun myCutBounded(S: foundations::Set): Bool
+@opaque fun myCutDownward(S: foundations::Set): Bool
+@opaque fun myCutNoGreatest(S: foundations::Set): Bool
+
+axiom ∀ S. (S : foundations::Set) →
+    (myCutNonempty(S) = True ↔
+        ∃ l. (l : foundations::Set) ∧
+            foundations::myMem(l, myQQ()) = True ∧
+            foundations::myMem(l, S) = True)
+
+axiom ∀ S. (S : foundations::Set) →
+    (myCutBounded(S) = True ↔
+        ∃ u. (u : foundations::Set) ∧
+            foundations::myMem(u, myQQ()) = True ∧
+            ∀ x. (x : foundations::Set) →
+                foundations::myMem(x, S) = True →
+                foundations::myMem(x, myQQ()) = True →
+                myQLt(x, u) = True)
+
+axiom ∀ S. (S : foundations::Set) →
+    (myCutDownward(S) = True ↔
+        ∀ x, y. (x : foundations::Set) → (y : foundations::Set) →
+            foundations::myMem(x, S) = True →
+            foundations::myMem(y, myQQ()) = True →
+            myQLt(y, x) = True →
+            foundations::myMem(y, S) = True)
+
+axiom ∀ S. (S : foundations::Set) →
+    (myCutNoGreatest(S) = True ↔
+        ∀ x. (x : foundations::Set) →
+            foundations::myMem(x, S) = True →
+            ∃ y. (y : foundations::Set) ∧
+                foundations::myMem(y, S) = True ∧
+                myQLt(x, y) = True)
+
+@opaque fun myIsCut(S: foundations::Set): Bool
+
+axiom ∀ S. (S : foundations::Set) →
+    (myIsCut(S) = True ↔
+        (myCutNonempty(S) = True ∧
+            myCutBounded(S) = True ∧
+            myCutDownward(S) = True ∧
+            myCutNoGreatest(S) = True))
+
+@theorem
+fun cutNonempty(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<(∃ l. (l : foundations::Set) ∧
+        foundations::myMem(l, myQQ()) = True ∧
+        foundations::myMem(l, S) = True)> {
+    #inst[(∃ l. (l : foundations::Set) ∧
+        foundations::myMem(l, myQQ()) = True ∧
+        foundations::myMem(l, S) = True)]
+    #decide[(∃ l. (l : foundations::Set) ∧
+        foundations::myMem(l, myQQ()) = True ∧
+        foundations::myMem(l, S) = True)]
+}
+@theorem
+fun cutBounded(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<(∃ u. (u : foundations::Set) ∧
+        foundations::myMem(u, myQQ()) = True ∧
+        ∀ x. (x : foundations::Set) →
+            foundations::myMem(x, S) = True →
+            foundations::myMem(x, myQQ()) = True →
+            myQLt(x, u) = True)> {
+    #inst[(∃ u. (u : foundations::Set) ∧
+        foundations::myMem(u, myQQ()) = True ∧
+        ∀ x. (x : foundations::Set) →
+            foundations::myMem(x, S) = True →
+            foundations::myMem(x, myQQ()) = True →
+            myQLt(x, u) = True)]
+    #decide[(∃ u. (u : foundations::Set) ∧
+        foundations::myMem(u, myQQ()) = True ∧
+        ∀ x. (x : foundations::Set) →
+            foundations::myMem(x, S) = True →
+            foundations::myMem(x, myQQ()) = True →
+            myQLt(x, u) = True)]
+}
+
+@theorem
+fun cutDownward(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<(∀ x, y. (x : foundations::Set) → (y : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        foundations::myMem(y, myQQ()) = True →
+        myQLt(y, x) = True →
+        foundations::myMem(y, S) = True)> {
+    #inst[(∀ x, y. (x : foundations::Set) → (y : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        foundations::myMem(y, myQQ()) = True →
+        myQLt(y, x) = True →
+        foundations::myMem(y, S) = True)]
+    #decide[(∀ x, y. (x : foundations::Set) → (y : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        foundations::myMem(y, myQQ()) = True →
+        myQLt(y, x) = True →
+        foundations::myMem(y, S) = True)]
+}
+
+@theorem
+fun cutNoGreatest(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<(∀ x. (x : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        ∃ y. (y : foundations::Set) ∧
+            foundations::myMem(y, S) = True ∧
+            myQLt(x, y) = True)> {
+    #inst[(∀ x. (x : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        ∃ y. (y : foundations::Set) ∧
+            foundations::myMem(y, S) = True ∧
+            myQLt(x, y) = True)]
+    #decide[(∀ x. (x : foundations::Set) →
+        foundations::myMem(x, S) = True →
+        ∃ y. (y : foundations::Set) ∧
+            foundations::myMem(y, S) = True ∧
+            myQLt(x, y) = True)]
+}
+
+fun myRealLe(S: foundations::Set, T: foundations::Set): Bool =
+    foundations::mySubset(S, T)
+
+@theorem
+fun realLeRefl(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealLe(S, S) = True> {
+    #inst[myRealLe(S, S) = True]
+    #decide[myRealLe(S, S) = True]
+}
+
+@theorem
+fun realLeTrans(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<(myRealLe(S, T) = True → myRealLe(T, U) = True → myRealLe(S, U) = True)> {
+    #inst[(myRealLe(S, T) = True → myRealLe(T, U) = True → myRealLe(S, U) = True)]
+    #decide[(myRealLe(S, T) = True → myRealLe(T, U) = True → myRealLe(S, U) = True)]
+}
+@opaque fun myRealAdd(S: foundations::Set, T: foundations::Set): foundations::Set
+
+axiom ∀ S, T, x. (S : foundations::Set) → (T : foundations::Set) →
+    (x : foundations::Set) →
+    (foundations::myMem(x, myRealAdd(S, T)) = True ↔
+        ∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+            foundations::myMem(a, myQQ()) = True ∧
+            foundations::myMem(b, myQQ()) = True ∧
+            foundations::myMem(a, S) = True ∧
+            foundations::myMem(b, T) = True ∧
+            x = myQQAddQ(a, b))
+
+@theorem
+fun realAddIntro(a: foundations::Set, b: foundations::Set,
+                 S: foundations::Set, T: foundations::Set)
+    <foundations::myMem(a, myQQ()) = True ∧
+     foundations::myMem(b, myQQ()) = True ∧
+     foundations::myMem(a, S) = True ∧
+     foundations::myMem(b, T) = True>:
+    Null<foundations::myMem(myQQAddQ(a, b), myRealAdd(S, T)) = True> {
+    #inst[foundations::myMem(myQQAddQ(a, b), myRealAdd(S, T)) = True]
+    #decide[foundations::myMem(myQQAddQ(a, b), myRealAdd(S, T)) = True]
+}
+
+@theorem
+fun realAddElim(x: foundations::Set, S: foundations::Set, T: foundations::Set)
+    <foundations::myMem(x, myRealAdd(S, T)) = True>:
+    Null<(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, myQQ()) = True ∧
+        foundations::myMem(b, myQQ()) = True ∧
+        foundations::myMem(a, S) = True ∧
+        foundations::myMem(b, T) = True ∧
+        x = myQQAddQ(a, b))> {
+    #inst[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, myQQ()) = True ∧
+        foundations::myMem(b, myQQ()) = True ∧
+        foundations::myMem(a, S) = True ∧
+        foundations::myMem(b, T) = True ∧
+        x = myQQAddQ(a, b))]
+    #decide[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, myQQ()) = True ∧
+        foundations::myMem(b, myQQ()) = True ∧
+        foundations::myMem(a, S) = True ∧
+        foundations::myMem(b, T) = True ∧
+        x = myQQAddQ(a, b))]
+}
+@theorem
+fun realAddIsCut(S: foundations::Set, T: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True>:
+    Null<myIsCut(myRealAdd(S, T)) = True> {
+    #inst[myIsCut(myRealAdd(S, T)) = True]
+    #decide[myIsCut(myRealAdd(S, T)) = True]
+}
+@theorem
+fun realAddComm(S: foundations::Set, T: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True>:
+    Null<myRealAdd(S, T) = myRealAdd(T, S)> {
+    #inst[myRealAdd(S, T) = myRealAdd(T, S)]
+    #decide[myRealAdd(S, T) = myRealAdd(T, S)]
+}
+
+@theorem
+fun realAddAssoc(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<myRealAdd(myRealAdd(S, T), U) = myRealAdd(S, myRealAdd(T, U))> {
+    #inst[myRealAdd(myRealAdd(S, T), U) = myRealAdd(S, myRealAdd(T, U))]
+    #decide[myRealAdd(myRealAdd(S, T), U) = myRealAdd(S, myRealAdd(T, U))]
+}
+@theorem
+fun realLeAntisymm(S: foundations::Set, T: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True>:
+    Null<(myRealLe(S, T) = True → myRealLe(T, S) = True → S = T)> {
+    #inst[(myRealLe(S, T) = True → myRealLe(T, S) = True → S = T)]
+    #decide[(myRealLe(S, T) = True → myRealLe(T, S) = True → S = T)]
+}
+
+@theorem
+fun realAddMono(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<(myRealLe(S, T) = True →
+        myRealLe(myRealAdd(S, U), myRealAdd(T, U)) = True)> {
+    #inst[(myRealLe(S, T) = True →
+        myRealLe(myRealAdd(S, U), myRealAdd(T, U)) = True)]
+    #decide[(myRealLe(S, T) = True →
+        myRealLe(myRealAdd(S, U), myRealAdd(T, U)) = True)]
+}
+@theorem
+fun qNegOneLtZero(): Null<myQLt(myQQNegQ(myQQOne()), myQQZero()) = True> {
+    #inst[myQLt(myQQNegQ(myQQOne()), myQQZero()) = True]
+    #decide[myQLt(myQQNegQ(myQQOne()), myQQZero()) = True]
+}
+
+@opaque fun myRealZero(): foundations::Set
+
+axiom ∀ x. (x : foundations::Set) →
+    (foundations::myMem(x, myRealZero()) = True ↔
+        (foundations::myMem(x, myQQ()) = True ∧
+            myQLt(x, myQQZero()) = True))
+
+@theorem
+fun realZeroIsCut(): Null<myIsCut(myRealZero()) = True> {
+    #inst[myIsCut(myRealZero()) = True]
+    #decide[myIsCut(myRealZero()) = True]
+}
+
+@theorem
+fun realAddZero(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealAdd(S, myRealZero()) = S> {
+    #inst[myRealAdd(S, myRealZero()) = S]
+    #decide[myRealAdd(S, myRealZero()) = S]
+}
+@opaque fun myRealNeg(S: foundations::Set): foundations::Set
+
+axiom ∀ S, x. (S : foundations::Set) → (x : foundations::Set) →
+    (foundations::myMem(x, myRealNeg(S)) = True ↔
+        (foundations::myMem(x, myQQ()) = True ∧
+            ∃ r. (r : foundations::Set) ∧
+                foundations::myMem(r, S) = True ∧
+                myQLt(x, myQQNegQ(r)) = True))
+
+@theorem
+fun realNegIsCut(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myIsCut(myRealNeg(S)) = True> {
+    #inst[myIsCut(myRealNeg(S)) = True]
+    #decide[myIsCut(myRealNeg(S)) = True]
+}
+@theorem
+fun realAddNeg(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealAdd(S, myRealNeg(S)) = myRealZero()> {
+    #inst[myRealAdd(S, myRealNeg(S)) = myRealZero()]
+    #decide[myRealAdd(S, myRealNeg(S)) = myRealZero()]
+}
+@opaque fun myRealMul(S: foundations::Set, T: foundations::Set): foundations::Set
+
+axiom ∀ S, T, x. (S : foundations::Set) → (T : foundations::Set) →
+    (x : foundations::Set) →
+    (foundations::myMem(x, myRealMul(S, T)) = True ↔
+        (foundations::myMem(x, myQQ()) = True ∧
+            ∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+                foundations::myMem(a, S) = True ∧
+                foundations::myMem(b, T) = True ∧
+                myQLt(x, myQQMulQ(a, b)) = True))
+
+@theorem
+fun realMulIsCut(S: foundations::Set, T: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True>:
+    Null<myIsCut(myRealMul(S, T)) = True> {
+    #inst[myIsCut(myRealMul(S, T)) = True]
+    #decide[myIsCut(myRealMul(S, T)) = True]
+}
+@opaque fun myRealOne(): foundations::Set
+
+axiom ∀ x. (x : foundations::Set) →
+    (foundations::myMem(x, myRealOne()) = True ↔
+        (foundations::myMem(x, myQQ()) = True ∧
+            myQLt(x, myQQOne()) = True))
+
+@theorem
+fun realOneIsCut(): Null<myIsCut(myRealOne()) = True> {
+    #inst[myIsCut(myRealOne()) = True]
+    #decide[myIsCut(myRealOne()) = True]
+}
+
+@theorem
+fun realMulComm(S: foundations::Set, T: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True>:
+    Null<myRealMul(S, T) = myRealMul(T, S)> {
+    #inst[myRealMul(S, T) = myRealMul(T, S)]
+    #decide[myRealMul(S, T) = myRealMul(T, S)]
+}
+
+@theorem
+fun realMulAssoc(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<myRealMul(myRealMul(S, T), U) = myRealMul(S, myRealMul(T, U))> {
+    #inst[myRealMul(myRealMul(S, T), U) = myRealMul(S, myRealMul(T, U))]
+    #decide[myRealMul(myRealMul(S, T), U) = myRealMul(S, myRealMul(T, U))]
+}
+
+@theorem
+fun realMulZero(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealMul(S, myRealZero()) = myRealZero()> {
+    #inst[myRealMul(S, myRealZero()) = myRealZero()]
+    #decide[myRealMul(S, myRealZero()) = myRealZero()]
+}
+
+@theorem
+fun realMulOne(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealMul(S, myRealOne()) = S> {
+    #inst[myRealMul(S, myRealOne()) = S]
+    #decide[myRealMul(S, myRealOne()) = S]
+}
+@theorem
+fun realMulDistrib(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<myRealMul(S, myRealAdd(T, U)) =
+        myRealAdd(myRealMul(S, T), myRealMul(S, U))> {
+    #inst[myRealMul(S, myRealAdd(T, U)) = myRealAdd(myRealMul(S, T), myRealMul(S, U))]
+    #decide[myRealMul(S, myRealAdd(T, U)) = myRealAdd(myRealMul(S, T), myRealMul(S, U))]
+}
+@opaque fun myRealPos(S: foundations::Set): Bool
+
+axiom ∀ S. (S : foundations::Set) →
+    (myRealPos(S) = True ↔
+        (myIsCut(S) = True ∧
+            ∃ q. (q : foundations::Set) ∧
+                foundations::myMem(q, S) = True ∧
+                myQLt(myQQZero(), q) = True))
+
+@opaque fun myRealInv(S: foundations::Set): foundations::Set
+
+axiom ∀ S, x. (S : foundations::Set) → (x : foundations::Set) →
+    (foundations::myMem(x, myRealInv(S)) = True ↔
+        (foundations::myMem(x, myQQ()) = True ∧
+            ∃ r. (r : foundations::Set) ∧
+                foundations::myMem(r, S) = True ∧
+                myQLt(myQQZero(), r) = True ∧
+                myQLt(x, myQQInvQ(r)) = True))
+
+@theorem
+fun realInvIsCut(S: foundations::Set)
+    <myRealPos(S) = True>:
+    Null<myIsCut(myRealInv(S)) = True> {
+    #inst[myIsCut(myRealInv(S)) = True]
+    #decide[myIsCut(myRealInv(S)) = True]
+}
+
+@theorem
+fun realMulInvPos(S: foundations::Set)
+    <myRealPos(S) = True>:
+    Null<myRealMul(S, myRealInv(S)) = myRealOne()> {
+    #inst[myRealMul(S, myRealInv(S)) = myRealOne()]
+    #decide[myRealMul(S, myRealInv(S)) = myRealOne()]
+}
+fun myRealNegCut(S: foundations::Set): Bool =
+    myRealLe(S, myRealZero()) && (S != myRealZero())
+
+axiom ∀ S, x. (S : foundations::Set) → (x : foundations::Set) →
+    myRealNegCut(S) = True →
+    (foundations::myMem(x, myRealInv(S)) = True ↔
+        foundations::myMem(x, myRealNeg(myRealInv(myRealNeg(S)))) = True)
+
+@theorem
+fun realNegPos(S: foundations::Set)
+    <myRealNegCut(S) = True>:
+    Null<myRealPos(myRealNeg(S)) = True> {
+    #inst[myRealPos(myRealNeg(S)) = True]
+    #decide[myRealPos(myRealNeg(S)) = True]
+}
+
+@theorem
+fun realMulInvNeg(S: foundations::Set)
+    <myRealNegCut(S) = True>:
+    Null<myRealMul(S, myRealInv(S)) = myRealOne()> {
+    #inst[myRealMul(S, myRealInv(S)) = myRealOne()]
+    #decide[myRealMul(S, myRealInv(S)) = myRealOne()]
+}
+@theorem
+fun realMulInv(S: foundations::Set)
+    <myIsCut(S) = True ∧
+     (myRealPos(S) = True ∨ myRealNegCut(S) = True)>:
+    Null<myRealMul(S, myRealInv(S)) = myRealOne()> {
+    #inst[myRealMul(S, myRealInv(S)) = myRealOne()]
+    #decide[myRealMul(S, myRealInv(S)) = myRealOne()]
+}
+@opaque fun myRealSup(A: foundations::Set): foundations::Set
+
+axiom ∀ A, x. (A : foundations::Set) → (x : foundations::Set) →
+    (foundations::myMem(x, myRealSup(A)) = True ↔
+        ∃ S. (S : foundations::Set) ∧
+            foundations::myMem(S, A) = True ∧
+            foundations::myMem(x, S) = True)
+
+@theorem
+fun realSupIsCut(A: foundations::Set)
+    <(∀ S. (S : foundations::Set) →
+        foundations::myMem(S, A) = True → myIsCut(S) = True) ∧
+     (∃ S. (S : foundations::Set) ∧ foundations::myMem(S, A) = True) ∧
+     (∃ U. (U : foundations::Set) ∧ myIsCut(U) = True ∧
+        ∀ S. (S : foundations::Set) →
+            foundations::myMem(S, A) = True → myRealLe(S, U) = True)>:
+    Null<myIsCut(myRealSup(A)) = True> {
+    #inst[myIsCut(myRealSup(A)) = True]
+    #decide[myIsCut(myRealSup(A)) = True]
+}
+@theorem
+fun realSupUpper(S: foundations::Set, A: foundations::Set)
+    <myIsCut(S) = True ∧
+     foundations::myMem(S, A) = True>:
+    Null<myRealLe(S, myRealSup(A)) = True> {
+    #inst[myRealLe(S, myRealSup(A)) = True]
+    #decide[myRealLe(S, myRealSup(A)) = True]
+}
+
+@theorem
+fun realSupLeast(A: foundations::Set, U: foundations::Set)
+    <myIsCut(U) = True ∧
+     (∀ S. (S : foundations::Set) →
+        foundations::myMem(S, A) = True → myRealLe(S, U) = True)>:
+    Null<myRealLe(myRealSup(A), U) = True> {
+    #inst[myRealLe(myRealSup(A), U) = True]
+    #decide[myRealLe(myRealSup(A), U) = True]
+}
+@theorem
+fun realNonzeroPosOrNeg(S: foundations::Set)
+    <myIsCut(S) = True ∧ S ≠ myRealZero()>:
+    Null<(myRealPos(S) = True ∨ myRealNegCut(S) = True)> {
+    #inst[(myRealPos(S) = True ∨ myRealNegCut(S) = True)]
+    #decide[(myRealPos(S) = True ∨ myRealNegCut(S) = True)]
+}
+@theorem
+fun realMulInvAll(S: foundations::Set)
+    <myIsCut(S) = True ∧ S ≠ myRealZero()>:
+    Null<myRealMul(S, myRealInv(S)) = myRealOne()> {
+    #inst[myRealMul(S, myRealInv(S)) = myRealOne()]
+    #decide[myRealMul(S, myRealInv(S)) = myRealOne()]
+}
+fun myRealLt(S: foundations::Set, T: foundations::Set): Bool =
+    myRealLe(S, T) && (S != T)
+
+@theorem
+fun realLtIrrefl(S: foundations::Set)
+    <myIsCut(S) = True>:
+    Null<myRealLt(S, S) = False> {
+    #inst[myRealLt(S, S) = False]
+    #decide[myRealLt(S, S) = False]
+}
+
+@theorem
+fun realLtTrans(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True>:
+    Null<(myRealLt(S, T) = True → myRealLt(T, U) = True →
+        myRealLt(S, U) = True)> {
+    #inst[(myRealLt(S, T) = True → myRealLt(T, U) = True → myRealLt(S, U) = True)]
+    #decide[(myRealLt(S, T) = True → myRealLt(T, U) = True → myRealLt(S, U) = True)]
+}
+@theorem
+fun realMulMono(S: foundations::Set, T: foundations::Set, U: foundations::Set)
+    <myIsCut(S) = True ∧ myIsCut(T) = True ∧ myIsCut(U) = True ∧
+     myRealLe(S, T) = True>:
+    Null<myRealLe(myRealMul(S, U), myRealMul(T, U)) = True> {
+    #inst[myRealLe(myRealMul(S, U), myRealMul(T, U)) = True]
+    #decide[myRealLe(myRealMul(S, U), myRealMul(T, U)) = True]
+}
+@theorem
+fun realOneIsPos(): Null<myRealPos(myRealOne()) = True> {
+    #inst[myRealPos(myRealOne()) = True]
+    #decide[myRealPos(myRealOne()) = True]
+}
+
+@theorem
+fun realMulPos(S: foundations::Set, T: foundations::Set)
+    <myRealPos(S) = True ∧ myRealPos(T) = True>:
+    Null<myRealPos(myRealMul(S, T)) = True> {
+    #inst[myRealPos(myRealMul(S, T)) = True]
+    #decide[myRealPos(myRealMul(S, T)) = True]
+}
+@theorem
+fun realInvPos(S: foundations::Set)
+    <myRealPos(S) = True>:
+    Null<myRealPos(myRealInv(S)) = True> {
+    #inst[myRealPos(myRealInv(S)) = True]
+    #decide[myRealPos(myRealInv(S)) = True]
+}
+@opaque fun myRealOfRat(q: foundations::Set): foundations::Set
+
+axiom ∀ q, r. (q : foundations::Set) → (r : foundations::Set) →
+    foundations::myMem(q, myQQ()) = True →
+    foundations::myMem(r, myQQ()) = True →
+    (foundations::myMem(r, myRealOfRat(q)) = True ↔
+        myQLt(r, q) = True)
+
+@theorem
+fun realOfRatIsCut(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True>:
+    Null<myIsCut(myRealOfRat(q)) = True> {
+    #inst[myIsCut(myRealOfRat(q)) = True]
+    #decide[myIsCut(myRealOfRat(q)) = True]
+}
+@theorem
+fun realOfRatLt(q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True ∧
+     myQLt(q, r) = True>:
+    Null<myRealLt(myRealOfRat(q), myRealOfRat(r)) = True> {
+    #inst[myRealLt(myRealOfRat(q), myRealOfRat(r)) = True]
+    #decide[myRealLt(myRealOfRat(q), myRealOfRat(r)) = True]
+}
+
+@theorem
+fun realOfRatLe(q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True ∧
+     myQLe(q, r) = True>:
+    Null<myRealLe(myRealOfRat(q), myRealOfRat(r)) = True> {
+    #inst[myRealLe(myRealOfRat(q), myRealOfRat(r)) = True]
+    #decide[myRealLe(myRealOfRat(q), myRealOfRat(r)) = True]
+}
+fun myRealTwo(): foundations::Set =
+    myRealAdd(myRealOne(), myRealOne())
+
+@theorem
+fun realTwoPos(): Null<myRealPos(myRealTwo()) = True> {
+    #inst[myRealPos(myRealTwo()) = True]
+    #decide[myRealPos(myRealTwo()) = True]
+}
+@theorem
+fun realOfRatAdd(q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<myRealAdd(myRealOfRat(q), myRealOfRat(r)) =
+        myRealOfRat(myQQAddQ(q, r))> {
+    #inst[myRealAdd(myRealOfRat(q), myRealOfRat(r)) = myRealOfRat(myQQAddQ(q, r))]
+    #decide[myRealAdd(myRealOfRat(q), myRealOfRat(r)) = myRealOfRat(myQQAddQ(q, r))]
+}
+
+@theorem
+fun realOfRatMul(q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<myRealMul(myRealOfRat(q), myRealOfRat(r)) =
+        myRealOfRat(myQQMulQ(q, r))> {
+    #inst[myRealMul(myRealOfRat(q), myRealOfRat(r)) = myRealOfRat(myQQMulQ(q, r))]
+    #decide[myRealMul(myRealOfRat(q), myRealOfRat(r)) = myRealOfRat(myQQMulQ(q, r))]
+}
+@theorem
+fun realOfRatInjective(q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<(myRealOfRat(q) = myRealOfRat(r) → q = r)> {
+    #inst[(myRealOfRat(q) = myRealOfRat(r) → q = r)]
+    #decide[(myRealOfRat(q) = myRealOfRat(r) → q = r)]
+}
+@theorem
+fun realOfRatOne(): Null<myRealOfRat(myQQOne()) = myRealOne()> {
+    #inst[myRealOfRat(myQQOne()) = myRealOne()]
+    #decide[myRealOfRat(myQQOne()) = myRealOne()]
+}

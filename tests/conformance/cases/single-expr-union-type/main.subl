@@ -1,0 +1,8 @@
+fun pick(x: Nat | Str): Nat = when(x) {
+    is Nat -> x
+    is Str -> 0
+}
+fun main(): IO[Null] = do {
+    print(toStr(pick(1)))
+    print(toStr(pick("a")))
+}

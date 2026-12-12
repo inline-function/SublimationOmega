@@ -95,6 +95,15 @@ axiom ∀ n. (n : Nat) → n >= 0
 ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
 ```
 
+也可以显式给出见证。注意它是**独立证明语句**，前面不能加 `∴`：
+
+```subl
+∃ x = mySqrt2(), y = mySqrt2(), z = myR() .
+  myIrrational(x) = 1 ∧ myPow(x, y, z) = 1
+```
+
+多绑定用逗号；绑定值可以是任意表达式，也可以是自定义类型。
+
 ## 类型命题
 
 ```subl
@@ -113,9 +122,40 @@ var n: Nat = 1
 #auto[p]
 #ring[2 * 2 = 4]
 #peano[∀ k. (k : Nat) → k + 0 = k]
+#cases[∀ b. (b : Bool) → b = True ∨ b = False]
 ```
 
-以上五种都在本页探针中实测通过。失败会得到 `E-STRATEGY-FAIL`。
+以上策略实测通过。失败会得到 `E-STRATEGY-FAIL`，并附带下一步建议。
+
+- `#simp` 会做字面计算，并展开当前作用域里可见的函数定义（包括 `when` 分支），但不会做量词消解或一般搜索。
+- `#peano` 对内置 `Nat` 做归纳；对自定义 ADT（如 `type MyNat = Zero | Succ`）也会按构造子做结构归纳。
+- `#cases` 对 ADT / 结构体做分情况：`Bool` 字段拆成 `True` / `False`，并加入字段投影等式。
+
+## 谓词归纳
+
+命题参数可以应用到项上，因此可以声明通用归纳原理：
+
+```subl
+struct Zero
+struct Succ(pred: MyNat)
+type MyNat = Zero | Succ
+
+fun myAdd(a: MyNat, b: MyNat): MyNat = when(a) {
+    Zero -> b
+    is Succ(p) -> Succ(myAdd(p, b))
+}
+
+axiom ∀@P. P(Zero) →
+    (∀ n. (n : MyNat) → P(n) → P(Succ(n))) →
+    ∀ n. (n : MyNat) → P(n)
+
+fun main(): IO[Null] {
+    #induct[∀ n. (n : MyNat) → myAdd(n, Zero) = n]
+    print("ok")
+}
+```
+
+`P(Zero)`、`P(n)`、`P(Succ(n))` 是谓词参数应用。`#induct` 会把 `P(t)` 实例化成目标谓词，证明 base / step 后接受结论。没有声明 `∀@P` 归纳公理时，`#induct` 会失败。
 
 ## 自动归纳
 
@@ -225,6 +265,7 @@ fun strategies(): Null {
     #auto[p]
     #ring[2 * 2 = 4]
     #peano[∀ k. (k : Nat) → k + 0 = k]
+    #cases[∀ b. (b : Bool) → b = True ∨ b = False]
     ∴ ∀ k. (k : Nat) → 2 * k >= k
 }
 

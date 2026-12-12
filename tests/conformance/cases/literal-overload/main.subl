@@ -1,0 +1,14 @@
+struct Zero
+struct Succ(n: MyNat)
+type MyNat = Zero | Succ
+
+fun two(): MyNat = 2
+
+fun depth(n: MyNat): Nat = when(n) {
+    is Zero -> 0
+    is Succ(m) -> 1 + depth(m)
+}
+
+fun main(): IO[Null] = do {
+    print(toStr(depth(two())))
+}

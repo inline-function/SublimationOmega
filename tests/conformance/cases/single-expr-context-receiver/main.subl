@@ -1,0 +1,8 @@
+struct A(x: Nat)
+struct B(y: Nat)
+fun A, B.bump(d: Nat): Nat = self.x + self2.y + d
+fun A.use(d: Nat): Nat = { ctx = B(2) => self.bump(d) }
+fun main(): IO[Null] = do {
+    var a = A(1)
+    print(toStr(a.use(3)))
+}

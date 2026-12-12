@@ -1,0 +1,50 @@
+// Validate `def` with a 5-conjunct predicate containing ∀-subformulas.
+@opaque type S
+@opaque fun mem(a: S, b: S): Bool
+@opaque fun op(a: S, b: S): S
+@opaque fun zero(): S
+@opaque fun ap(f: S, x: S): S
+@opaque fun succ(x: S): S
+
+def approx(a: S, f: S, n: S, h: S) = (
+    mem(op(zero(), a), h) = True
+    ∧ (∀ m, v1, v2. (m : S) → (v1 : S) → (v2 : S) →
+        mem(op(m, v1), h) = True → mem(op(m, v2), h) = True → v1 = v2)
+    ∧ (∀ m, v. (m : S) → (v : S) → mem(m, n) = True →
+        mem(op(m, v), h) = True → mem(op(succ(m), ap(f, v)), h) = True)
+    ∧ (∀ m, v. (m : S) → (v : S) → mem(op(m, v), h) = True →
+        (mem(m, n) = True ∨ m = n))
+    ∧ (∃ y. (y : S) ∧ mem(op(n, y), h) = True)
+)
+
+@theorem
+fun projBase(a: S, f: S, n: S, h: S)<approx<a, f, n, h>>:
+    Null<mem(op(zero(), a), h) = True> {
+    #decide[mem(op(zero(), a), h) = True]
+}
+
+@theorem
+fun projClosure(a: S, f: S, n: S, h: S)<approx<a, f, n, h>>:
+    Null<(∀ m, v. (m : S) → (v : S) → mem(m, n) = True →
+        mem(op(m, v), h) = True → mem(op(succ(m), ap(f, v)), h) = True)> {
+    #decide[(∀ m, v. (m : S) → (v : S) → mem(m, n) = True →
+        mem(op(m, v), h) = True → mem(op(succ(m), ap(f, v)), h) = True)]
+}
+
+@theorem
+fun introApprox(a: S, f: S, n: S, h: S)
+    <mem(op(zero(), a), h) = True
+     ∧ (∀ m, v1, v2. (m : S) → (v1 : S) → (v2 : S) →
+        mem(op(m, v1), h) = True → mem(op(m, v2), h) = True → v1 = v2)
+     ∧ (∀ m, v. (m : S) → (v : S) → mem(m, n) = True →
+        mem(op(m, v), h) = True → mem(op(succ(m), ap(f, v)), h) = True)
+     ∧ (∀ m, v. (m : S) → (v : S) → mem(op(m, v), h) = True →
+        (mem(m, n) = True ∨ m = n))
+     ∧ (∃ y. (y : S) ∧ mem(op(n, y), h) = True)>:
+    Null<approx<a, f, n, h>> {
+    #decide[approx<a, f, n, h>]
+}
+
+fun main(): IO[Null] = do {
+    print("approx alias ok")
+}

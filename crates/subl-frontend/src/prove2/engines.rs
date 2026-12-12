@@ -29,19 +29,36 @@ use super::{
 /// Resource limits for an engine run. The scheduler picks different profiles
 /// for the default path and for explicit `#forward` / `#backward` /
 /// `#resolution` runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub max_steps: usize,
     pub max_clauses: usize,
     pub max_depth: usize,
+    /// Wall-clock deadline of the enclosing proof window. Engines check this
+    /// at loop heads so `--fast` / `--budget-ms` bounds them too, not just the
+    /// step counters (which are per-call and reset by nested states).
+    pub deadline: Option<std::time::Instant>,
 }
 
 impl Limits {
+    /// True when the enclosing proof window has run out of wall-clock time.
+    pub fn expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|limit| std::time::Instant::now() >= limit)
+    }
+
+    /// Attach the deadline of a proof context.
+    pub fn with_deadline(mut self, deadline: Option<std::time::Instant>) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
     pub const fn resolution() -> Self {
         Self {
             max_steps: 64,
             max_clauses: 1024,
             max_depth: 16,
+            deadline: None,
         }
     }
 
@@ -50,6 +67,7 @@ impl Limits {
             max_steps: 512,
             max_clauses: 512,
             max_depth: 16,
+            deadline: None,
         }
     }
 
@@ -58,6 +76,7 @@ impl Limits {
             max_steps: 512,
             max_clauses: 512,
             max_depth: 64,
+            deadline: None,
         }
     }
 
@@ -68,6 +87,7 @@ impl Limits {
             max_steps: 96,
             max_clauses: 128,
             max_depth: 12,
+            deadline: None,
         }
     }
 
@@ -77,6 +97,7 @@ impl Limits {
             max_steps: 256,
             max_clauses: 256,
             max_depth: 12,
+            deadline: None,
         }
     }
 }
@@ -526,7 +547,7 @@ pub fn resolution_engine(
 
     for step in 0..limits.max_steps {
         report.steps = step + 1;
-        if active.len() + queue.len() > limits.max_clauses {
+        if limits.expired() || active.len() + queue.len() > limits.max_clauses {
             break;
         }
         let Some(clause) = take_best_clause(&mut queue) else {
@@ -635,7 +656,10 @@ pub fn forward_engine(
     worklist.extend(0..closure.len());
 
     while let Some(index) = worklist.pop() {
-        if report.steps >= limits.max_steps || closure.len() >= limits.max_clauses {
+        if limits.expired()
+            || report.steps >= limits.max_steps
+            || closure.len() >= limits.max_clauses
+        {
             break;
         }
         report.steps += 1;
@@ -1244,7 +1268,10 @@ impl<'a> BackwardState<'a> {
     }
 
     fn prove(&mut self, goal: &Prop, subst: &mut BTreeMap<String, Term>, depth: usize) -> bool {
-        if depth > self.limits.max_depth || self.steps > self.limits.max_steps {
+        if self.limits.expired()
+            || depth > self.limits.max_depth
+            || self.steps > self.limits.max_steps
+        {
             return false;
         }
         let goal = subst_prop_with(goal, subst);
@@ -1370,7 +1397,7 @@ impl<'a> BackwardState<'a> {
         depth: usize,
     ) -> bool {
         self.steps += 1;
-        if self.steps > self.limits.max_steps {
+        if self.limits.expired() || self.steps > self.limits.max_steps {
             return false;
         }
 

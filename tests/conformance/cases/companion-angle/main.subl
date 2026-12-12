@@ -1,0 +1,11 @@
+fun isPositive(n: Int): Bool = n > 0
+
+// `f<args>` for a post-less Bool function lowers directly to `f(args) = True`.
+@theorem
+fun angleEq(n: Int): Null<(isPositive<n> ↔ isPositive(n) = True)> {
+    #auto[isPositive(n) = True ↔ isPositive(n) = True]
+}
+
+fun main(): IO[Null] = do {
+    print("angle ok")
+}

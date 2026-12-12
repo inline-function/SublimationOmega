@@ -18,8 +18,11 @@
 3. 本文件 — 类型、证明、IO、trait 的整体模型
 4. [CONTEXT.md](CONTEXT.md) — 伴生命题与函数值上下文系统（`$filter` 例子）
 5. [PROVER.md](PROVER.md) — 证明器能力与边界（实测）
-6. [LSP.md](LSP.md) — 语言服务器能力、proof state 与增量分析
-7. [PROGRESS.md](PROGRESS.md) — 实现进度
+6. [STRATEGIES.md](STRATEGIES.md) — 策略目标面与迁移计划
+7. [FOUNDATIONS.md](FOUNDATIONS.md) — `@opaque type`、ZFC 与类型码基础库
+8. [LSP.md](LSP.md) — 语言服务器能力、proof state 与增量分析
+9. [PROGRESS.md](PROGRESS.md) — 实现进度
+10. [HANDOFF.md](HANDOFF.md) — **交接快照**：未验证清单、已知 70× 性能回归、代码地图
 
 ## 术语
 
@@ -234,7 +237,7 @@ map  : IO[T].((T) => U) => IO[U]
 - 函数调用自动验证前件，并把后件与伴生命题 `f<args>` 注入上下文
 - 伴生命题是结构化 `PropKind::Companion`；证明器通过 `f<args> → post` 做 modus ponens 推导后件；直接传给容器方法的 lambda 生成 `$<method>` 伴生命题
 - 定理匹配会把形式绑定名应用到定理后件；结构体 `struct A(n: Nat)<n > 0>` 构造时验证并注入上文
-- 策略语句：`#simp` 只做封闭项化简，`#ring` 做半环等式归一化，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器，`#peano` 复用自动证明器与 Nat 归纳
+- 策略语句：`#simp` 做字面计算并展开可见函数定义，`#ring` 做半环等式归一化，`#linarith` 要求线性证书，`#auto` 使用完整自动证明器，`#peano` 支持内置 `Nat` 与自定义 ADT 归纳，`#cases` 对 ADT / 结构体分情况，`#induct` 应用用户声明的 `∀@P` 归纳公理
 - 基础算术定理库在 `stdlib/theorems.subl`；容器后件与 `$filter` 组合见 `docs/spec/CONTEXT.md`
 - 单独 `∴ p` 验证当前上下文；`if[p]` / `when[p]` 在分支上下文中证明并合并共同命题
 - 模式绑定支持 `_`；重复绑定、lambda 重复参数、未绑定名字、通配符误用都有专门诊断
@@ -251,5 +254,7 @@ map  : IO[T].((T) => U) => IO[U]
 | P0 规范汇编 | 进行中 |
 | M0 管道打通 | 进行中：`hello.subl → .sir → .mjs → node` |
 | M1–M8 | 已落地：见 PROGRESS.md 的勾选项 |
+| 证明器：ADT 归纳/分类 | **未实现**（`induct_prove` 只认 `∀@P` schema；见 [HANDOFF.md](HANDOFF.md) §5） |
+| 定理库：容器契约 | **未验证**（`stdlib/list.subl` 16 条体内 `axiom`；见 HANDOFF §4.1） |
 
 实现细节见 [PROGRESS.md](PROGRESS.md)；上下文系统见 [CONTEXT.md](CONTEXT.md)；定理库与策略见 [THEOREMS.md](THEOREMS.md)；编译性能见 [PERF.md](PERF.md)。

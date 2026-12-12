@@ -1,0 +1,138 @@
+// ZFC foundation (first slice).
+//
+// `Set` is an abstract carrier: no constructors, no elimination. Membership is
+// an opaque Boolean relation; the axioms below are the only way to relate it to
+// sets. The non-schema axioms are Skolemized (a named set/operation plus its
+// specification), which is conservative over ZFC + Choice.
+//
+// The Separation/Replacement schemas are stated at the bottom; using them needs
+// existential elimination in the proof language, which is the next piece of
+// proof-language work.
+
+@opaque type Set
+
+@opaque fun myMem(a: Set, b: Set): Bool
+
+@opaque fun myEmpty(): Set
+@opaque fun myPair(a: Set, b: Set): Set
+@opaque fun myUnion(a: Set): Set
+@opaque fun myPower(a: Set): Set
+@opaque fun mySubset(a: Set, b: Set): Bool
+
+// Set-coded separation: `p` is a set used as a predicate. This is weaker than
+// the full schema (only predicates represented by sets), but it is first-order
+// and usable without schema instantiation.
+@opaque fun mySep(a: Set, p: Set): Set
+
+// ── Extensionality ──────────────────────────────────────────────────────────
+axiom ∀ a, b. (a : Set) → (b : Set) →
+    (∀ x. (x : Set) → myMem(x, a) = myMem(x, b)) → a = b
+
+// ── Empty set ───────────────────────────────────────────────────────────────
+axiom ∀ x. (x : Set) → myMem(x, myEmpty()) = False
+
+// ── Foundation (Skolemized) ─────────────────────────────────────────────────
+// The witness for `∃ x. x ∈ a` is a Skolem function; this is conservative
+// over ZFC + Choice and avoids existential elimination in the proofs.
+@opaque fun myFound(a: Set): Set
+
+axiom ∀ a. (a : Set) →
+    (∃ x. (x : Set) ∧ myMem(x, a) = True) → myMem(myFound(a), a) = True
+
+axiom ∀ a. (a : Set) →
+    (∃ x. (x : Set) ∧ myMem(x, a) = True) →
+    ∀ y. (y : Set) → myMem(y, myFound(a)) = True → myMem(y, a) = False
+
+// ── Pairing ─────────────────────────────────────────────────────────────────
+axiom ∀ a, b, x. (a : Set) → (b : Set) → (x : Set) →
+    (x = a ∨ x = b) → myMem(x, myPair(a, b)) = True
+
+axiom ∀ a, b, x. (a : Set) → (b : Set) → (x : Set) →
+    myMem(x, myPair(a, b)) = True → (x = a ∨ x = b)
+
+// ── Union ───────────────────────────────────────────────────────────────────
+axiom ∀ a, s, x. (a : Set) → (s : Set) → (x : Set) →
+    myMem(s, a) = True → myMem(x, s) = True → myMem(x, myUnion(a)) = True
+
+// Skolem witness for union elimination (conservative over Choice).
+@opaque fun myUnionWitness(a: Set, x: Set): Set
+
+axiom ∀ a, x. (a : Set) → (x : Set) →
+    myMem(x, myUnion(a)) = True → myMem(myUnionWitness(a, x), a) = True
+
+axiom ∀ a, x. (a : Set) → (x : Set) →
+    myMem(x, myUnion(a)) = True → myMem(x, myUnionWitness(a, x)) = True
+
+// ── Power set ───────────────────────────────────────────────────────────────
+axiom ∀ a, x. (a : Set) → (x : Set) →
+    (myMem(x, myPower(a)) = True ↔ mySubset(x, a) = True)
+
+// ── Subset ──────────────────────────────────────────────────────────────────
+axiom ∀ a, b. (a : Set) → (b : Set) →
+    (∀ x. (x : Set) → myMem(x, a) = True → myMem(x, b) = True) →
+    mySubset(a, b) = True
+
+axiom ∀ a, b. (a : Set) → (b : Set) →
+    mySubset(a, b) = True →
+    (∀ x. (x : Set) → myMem(x, a) = True → myMem(x, b) = True)
+
+// ── Separation (set-coded) ──────────────────────────────────────────────────
+axiom ∀ a, p, x. (a : Set) → (p : Set) → (x : Set) →
+    (myMem(x, mySep(a, p)) = True ↔
+        (myMem(x, a) = True ∧ myMem(x, p) = True))
+
+// ── Separation (full schema) ────────────────────────────────────────────────
+// Declared for fidelity to ZFC. Using it needs syntactic schema instantiation
+// plus existential elimination; `mySep` above is the usable first-order slice.
+axiom ∀@P. ∀ a. (a : Set) →
+    ∃ s. (s : Set) ∧
+        ∀ x. (x : Set) →
+            (myMem(x, s) = True ↔ (myMem(x, a) = True ∧ P(x)))
+
+// ── Derived vocabulary ──────────────────────────────────────────────────────
+fun mySingleton(a: Set): Set = myPair(a, a)
+
+fun mySucc(a: Set): Set = myUnion(myPair(a, mySingleton(a)))
+
+// ── Infinity and inductive sets ─────────────────────────────────────────────
+@opaque fun myInfinity(): Set
+@opaque fun myInductive(a: Set): Bool
+
+axiom myMem(myEmpty(), myInfinity()) = True
+
+axiom ∀ x. (x : Set) →
+    myMem(x, myInfinity()) = True → myMem(mySucc(x), myInfinity()) = True
+
+axiom ∀ a. (a : Set) →
+    (myMem(myEmpty(), a) = True ∧
+        ∀ x. (x : Set) → myMem(x, a) = True → myMem(mySucc(x), a) = True) →
+    myInductive(a) = True
+
+axiom ∀ a. (a : Set) →
+    myInductive(a) = True →
+    (myMem(myEmpty(), a) = True ∧
+        ∀ x. (x : Set) → myMem(x, a) = True → myMem(mySucc(x), a) = True)
+
+// ── Basic lemmas ────────────────────────────────────────────────────────────
+@theorem
+fun myEmptyElim(x: Set): Null<myMem(x, myEmpty()) = False> {
+    #decide[myMem(x, myEmpty()) = False]
+}
+
+@theorem
+fun mySepElim(a: Set, p: Set, x: Set)<myMem(x, mySep(a, p)) = True>:
+    Null<myMem(x, a) = True ∧ myMem(x, p) = True> {
+    #decide[myMem(x, a) = True ∧ myMem(x, p) = True]
+}
+
+// The least inductive set as a Separation instance:
+// `ω = { x ∈ I∞ : every inductive set contains x }`.
+@theorem
+fun omegaCandidate(): Null<(∃ w. (w : Set) ∧
+    ∀ x. (x : Set) →
+        (myMem(x, w) = True ↔
+            (myMem(x, myInfinity()) = True ∧
+                ∀ I. (I : Set) → myInductive(I) = True → myMem(x, I) = True)))> {
+    axiom (myInfinity() : Set)
+    axiom True
+}

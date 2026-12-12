@@ -11,7 +11,12 @@ use subl_ir::{
 /// - every recursive call (self or mutual) must have a structurally smaller
 ///   argument than the corresponding parameter of the caller,
 /// - calls through function parameters are ignored (they are not recursion).
-pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
+pub fn check(
+    hir: &Hir,
+    types: &TypeTable,
+    diags: &mut Vec<Diagnostic>,
+    diverges: &BTreeSet<String>,
+) {
     let defs: Vec<&FunDef> = hir
         .defs
         .iter()
@@ -31,6 +36,28 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
         collect_edges(fun.body, hir, &def_index, None, &mut adj[index]);
     }
 
+    // `@diverges`: the function may loop (pure recursion stays structural). A
+    // pure function calling a diverging one is no longer total, so it must be
+    // marked too.
+    for (index, fun) in defs.iter().enumerate() {
+        if diverges.contains(&fun.name) {
+            continue;
+        }
+        for target in &adj[index] {
+            let callee = defs[*target].name.as_str();
+            if diverges.contains(callee) {
+                diags.push(
+                    Diagnostic::error(
+                        "E-DIVERGES-CALLED-FROM-PURE",
+                        format!("纯函数 `{}` 调用了 @diverges 函数 `{callee}`", fun.name),
+                    )
+                    .with_span(fun.span)
+                    .note("请给调用方也加 `@diverges`，或把循环移到 IO 层。"),
+                );
+            }
+        }
+    }
+
     let sccs = tarjan(&adj);
     let def_map: BTreeMap<DefId, &FunDef> = defs.iter().map(|fun| (fun.id, *fun)).collect();
     let mut checker = Checker {
@@ -41,6 +68,12 @@ pub fn check(hir: &Hir, types: &TypeTable, diags: &mut Vec<Diagnostic>) {
     };
 
     for scc in sccs {
+        if scc
+            .iter()
+            .any(|index| diverges.contains(&defs[*index].name))
+        {
+            continue;
+        }
         let group: BTreeSet<DefId> = scc.iter().map(|index| defs[*index].id).collect();
         for index in &scc {
             checker.analyze(defs[*index], &group);
@@ -624,6 +657,13 @@ fn hir_term(hir: &Hir, expr: &subl_ir::Expr) -> Option<Term> {
                 BinOp::Sub => Term::Sub(Box::new(lhs), Box::new(rhs)),
                 BinOp::Mul => Term::Mul(Box::new(lhs), Box::new(rhs)),
                 BinOp::Div => Term::Div(Box::new(lhs), Box::new(rhs)),
+                BinOp::Mod => Term::Sub(
+                    Box::new(lhs.clone()),
+                    Box::new(Term::Mul(
+                        Box::new(Term::Div(Box::new(lhs), Box::new(rhs.clone()))),
+                        Box::new(rhs),
+                    )),
+                ),
                 _ => return None,
             })
         }

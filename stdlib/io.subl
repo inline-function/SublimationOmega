@@ -1,0 +1,36 @@
+// IO 循环组合子 / IO loop combinators
+//
+// 纯函数必须是 total；任何可能不终止的循环都必须显式落在这里，并标注
+// `@diverges`。这样 `subl-frontend diverges` 能列出所有非终止函数，
+// 命题层只对 total 的纯函数负责。
+// Pure functions are total; anything that may not terminate lives here and is
+// marked `@diverges`, so `subl-frontend diverges` can enumerate it.
+
+// 中文：把 `step` 重复执行 `n` 次（结构递归，n 递减）。
+// EN: Run `step` `n` times (structural recursion on `n`).
+fun repeatIO(n: Nat, step: IO[Null]): IO[Null] =
+    if (n == 0) stdlib::ioPure(Null)
+    else do {
+        var unit <- step
+        stdlib::repeatIO(n - 1, step)
+    }
+
+// 中文：无限重复执行 `step`。显式非终止。
+// EN: Run `step` forever. Explicitly non-terminating.
+@diverges
+fun forever(step: IO[Null]): IO[Null] = do {
+    var unit <- step
+    stdlib::forever(step)
+}
+
+// 中文：`while` 风格循环：状态为 `A`，`cond` 为纯谓词，`step` 返回新状态的新 IO。
+// EN: `while`-style loop: state `A`, pure `cond`, `step` returns the next state.
+@diverges
+fun whileIO[A](init: A, cond: (A) => Bool, step: (A) => IO[A]): IO[A] = do {
+    if (cond(init)) {
+        var next <- step(init)
+        stdlib::whileIO(next, cond, step)
+    } else {
+        stdlib::ioPure(init)
+    }
+}

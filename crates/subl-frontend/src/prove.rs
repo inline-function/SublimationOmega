@@ -7,37 +7,6 @@ use subl_ir::{
 
 use crate::lower::is_subtype;
 
-thread_local! {
-    static NORMALIZE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static REWRITE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-struct DepthGuard(&'static std::thread::LocalKey<std::cell::Cell<usize>>);
-
-impl Drop for DepthGuard {
-    fn drop(&mut self) {
-        self.0
-            .with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-fn depth_enter(
-    key: &'static std::thread::LocalKey<std::cell::Cell<usize>>,
-    limit: usize,
-) -> Option<DepthGuard> {
-    let depth = key.with(|depth| {
-        let next = depth.get() + 1;
-        depth.set(next);
-        next
-    });
-    if depth > limit {
-        key.with(|depth| depth.set(depth.get().saturating_sub(1)));
-        None
-    } else {
-        Some(DepthGuard(key))
-    }
-}
-
 /// Structural equality that ignores source spans. `PropKind` contains nested
 /// `Prop` values whose spans differ between the declaration and its use.
 pub fn prop_eq_ignore_span(left: &Prop, right: &Prop) -> bool {
@@ -596,8 +565,17 @@ fn witness_candidates(facts: &[Prop], goal: &Prop, name: &str) -> Vec<Term> {
             candidates.push(term);
         }
     }
-    candidates.sort();
+    candidates.sort_by(|left, right| {
+        let rank = |term: &Term| match term {
+            Term::Var(_) => 0u8,
+            Term::App { .. } => 1,
+            Term::Nat(_) | Term::Bool(_) | Term::Str(_) | Term::Null | Term::Rat(_, _) => 2,
+            _ => 3,
+        };
+        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
+    });
     candidates.dedup();
+    candidates.truncate(64);
     candidates
 }
 
@@ -1146,6 +1124,199 @@ fn dnf_clauses(prop: &Prop) -> Option<Vec<Vec<Prop>>> {
     }
 }
 
+/// Whether `name` occurs as a variable anywhere in `term`.
+fn term_mentions_var(term: &Term, name: &str) -> bool {
+    match term {
+        Term::Var(other) => other == name,
+        Term::SelfValue
+        | Term::Nat(_)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Rat(_, _) => false,
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => term_mentions_var(left, name) || term_mentions_var(right, name),
+        Term::App { func, args } => {
+            term_mentions_var(func, name)
+                || args
+                    .iter()
+                    .any(|argument| term_mentions_var(argument, name))
+        }
+        Term::Field { receiver, .. } => term_mentions_var(receiver, name),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            term_mentions_var(cond, name)
+                || term_mentions_var(then_branch, name)
+                || term_mentions_var(else_branch, name)
+        }
+        Term::Lambda { body, .. } => term_mentions_var(body, name),
+        Term::Match { scrutinee, arms } => {
+            term_mentions_var(scrutinee, name)
+                || arms.iter().any(|arm| {
+                    term_mentions_var(&arm.body, name)
+                        || arm
+                            .guard
+                            .as_ref()
+                            .is_some_and(|guard| term_mentions_var(guard, name))
+                })
+        }
+    }
+}
+
+/// Rename the variables bound by a match pattern.
+fn rename_pattern(pattern: &TermPattern, renames: &BTreeMap<String, String>) -> TermPattern {
+    let renamed = |name: &String| renames.get(name).cloned().unwrap_or_else(|| name.clone());
+    match pattern {
+        TermPattern::Bind(name) => TermPattern::Bind(renamed(name)),
+        TermPattern::Ctor { name, bindings } => TermPattern::Ctor {
+            name: name.clone(),
+            bindings: bindings.iter().map(renamed).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Rename free occurrences of variables, respecting inner binders.
+fn rename_free_vars(term: &Term, renames: &BTreeMap<String, String>) -> Term {
+    match term {
+        Term::Var(name) => match renames.get(name) {
+            Some(replacement) => Term::Var(replacement.clone()),
+            None => term.clone(),
+        },
+        Term::SelfValue
+        | Term::Nat(_)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Rat(_, _) => term.clone(),
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => match term {
+            Term::Cmp { op, .. } => Term::Cmp {
+                op: *op,
+                lhs: Box::new(rename_free_vars(left, renames)),
+                rhs: Box::new(rename_free_vars(right, renames)),
+            },
+            Term::Add(_, _) => Term::Add(
+                Box::new(rename_free_vars(left, renames)),
+                Box::new(rename_free_vars(right, renames)),
+            ),
+            Term::Sub(_, _) => Term::Sub(
+                Box::new(rename_free_vars(left, renames)),
+                Box::new(rename_free_vars(right, renames)),
+            ),
+            Term::Mul(_, _) => Term::Mul(
+                Box::new(rename_free_vars(left, renames)),
+                Box::new(rename_free_vars(right, renames)),
+            ),
+            Term::Div(_, _) => Term::Div(
+                Box::new(rename_free_vars(left, renames)),
+                Box::new(rename_free_vars(right, renames)),
+            ),
+            _ => unreachable!(),
+        },
+        Term::App { func, args } => Term::App {
+            func: Box::new(rename_free_vars(func, renames)),
+            args: args
+                .iter()
+                .map(|argument| rename_free_vars(argument, renames))
+                .collect(),
+        },
+        Term::Field { receiver, name } => Term::Field {
+            receiver: Box::new(rename_free_vars(receiver, renames)),
+            name: name.clone(),
+        },
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Term::If {
+            cond: Box::new(rename_free_vars(cond, renames)),
+            then_branch: Box::new(rename_free_vars(then_branch, renames)),
+            else_branch: Box::new(rename_free_vars(else_branch, renames)),
+        },
+        Term::Lambda { params, body } => {
+            let mut inner = renames.clone();
+            for param in params {
+                inner.remove(param);
+            }
+            Term::Lambda {
+                params: params.clone(),
+                body: Box::new(rename_free_vars(body, &inner)),
+            }
+        }
+        Term::Match { scrutinee, arms } => Term::Match {
+            scrutinee: Box::new(rename_free_vars(scrutinee, renames)),
+            arms: arms
+                .iter()
+                .map(|arm| {
+                    let mut inner = renames.clone();
+                    for binding in term_pattern_bindings(&arm.pattern) {
+                        inner.remove(&binding);
+                    }
+                    MatchArm {
+                        pattern: rename_pattern(&arm.pattern, renames),
+                        guard: arm
+                            .guard
+                            .as_ref()
+                            .map(|guard| rename_free_vars(guard, &inner)),
+                        body: rename_free_vars(&arm.body, &inner),
+                    }
+                })
+                .collect(),
+        },
+    }
+}
+
+/// Pick a fresh name for a bound variable, avoiding names already used by the
+/// substitution values or the term being rewritten.
+fn fresh_rename_name(
+    binding: &str,
+    map: &BTreeMap<String, Term>,
+    terms: impl IntoIterator<Item = Term>,
+) -> String {
+    let terms: Vec<Term> = terms.into_iter().collect();
+    let mut index = 0usize;
+    loop {
+        let candidate = format!("{binding}__ren{index}");
+        let collides = map.contains_key(&candidate)
+            || map
+                .values()
+                .any(|value| term_mentions_var(value, &candidate))
+            || terms.iter().any(|term| term_mentions_var(term, &candidate));
+        if !collides {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+/// Heuristic used by the rewriter: a capitalized head is a data constructor,
+/// so a match on it will reduce.
+fn constructor_shaped_name(name: &str) -> bool {
+    let short = name.rsplit('.').next().unwrap_or(name);
+    short
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_uppercase())
+}
+
 fn term_pattern_bindings(pattern: &TermPattern) -> Vec<String> {
     let mut out = Vec::new();
     match pattern {
@@ -1289,28 +1460,33 @@ fn normalize_cmp(op: RelOp, lhs: &Term, rhs: &Term) -> Term {
 }
 
 fn normalize_term(term: &Term) -> Term {
-    let Some(_guard) = depth_enter(&NORMALIZE_DEPTH, 64) else {
+    normalize_term_depth(term, 0)
+}
+
+fn normalize_term_depth(term: &Term, depth: usize) -> Term {
+    if depth > 64 {
         return term.clone();
-    };
+    }
+    let depth = depth + 1;
     match term {
         Term::Add(lhs, rhs) => {
-            let lhs = normalize_term(lhs);
-            let rhs = normalize_term(rhs);
+            let lhs = normalize_term_depth(lhs, depth);
+            let rhs = normalize_term_depth(rhs, depth);
             normalize_add(&Term::Add(Box::new(lhs), Box::new(rhs)))
         }
         Term::Sub(lhs, rhs) => {
-            let lhs = normalize_term(lhs);
-            let rhs = normalize_term(rhs);
+            let lhs = normalize_term_depth(lhs, depth);
+            let rhs = normalize_term_depth(rhs, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Sub)
         }
         Term::Mul(lhs, rhs) => {
-            let lhs = normalize_term(lhs);
-            let rhs = normalize_term(rhs);
+            let lhs = normalize_term_depth(lhs, depth);
+            let rhs = normalize_term_depth(rhs, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Mul)
         }
         Term::Div(lhs, rhs) => {
-            let lhs = normalize_term(lhs);
-            let rhs = normalize_term(rhs);
+            let lhs = normalize_term_depth(lhs, depth);
+            let rhs = normalize_term_depth(rhs, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Div)
         }
         Term::If {
@@ -1318,38 +1494,41 @@ fn normalize_term(term: &Term) -> Term {
             then_branch,
             else_branch,
         } => {
-            let cond = normalize_term(cond);
+            let cond = normalize_term_depth(cond, depth);
             match &cond {
-                Term::Bool(true) => normalize_term(then_branch),
-                Term::Bool(false) => normalize_term(else_branch),
+                Term::Bool(true) => normalize_term_depth(then_branch, depth),
+                Term::Bool(false) => normalize_term_depth(else_branch, depth),
                 _ => Term::If {
                     cond: Box::new(cond),
-                    then_branch: Box::new(normalize_term(then_branch)),
-                    else_branch: Box::new(normalize_term(else_branch)),
+                    then_branch: Box::new(normalize_term_depth(then_branch, depth)),
+                    else_branch: Box::new(normalize_term_depth(else_branch, depth)),
                 },
             }
         }
         Term::App { func, args } => Term::App {
-            func: Box::new(normalize_term(func)),
-            args: args.iter().map(normalize_term).collect(),
+            func: Box::new(normalize_term_depth(func, depth)),
+            args: args
+                .iter()
+                .map(|t| normalize_term_depth(t, depth))
+                .collect(),
         },
         Term::Field { receiver, name } => Term::Field {
-            receiver: Box::new(normalize_term(receiver)),
+            receiver: Box::new(normalize_term_depth(receiver, depth)),
             name: name.clone(),
         },
         Term::Lambda { params, body } => Term::Lambda {
             params: params.clone(),
-            body: Box::new(normalize_term(body)),
+            body: Box::new(normalize_term_depth(body, depth)),
         },
         Term::Cmp { op, lhs, rhs } => {
-            let lhs = normalize_term(lhs);
-            let rhs = normalize_term(rhs);
+            let lhs = normalize_term_depth(lhs, depth);
+            let rhs = normalize_term_depth(rhs, depth);
             normalize_cmp(*op, &lhs, &rhs)
         }
         Term::Match { scrutinee, arms } => {
-            let scrutinee = normalize_term(scrutinee);
+            let scrutinee = normalize_term_depth(scrutinee, depth);
             if let Some(body) = reduce_match(&scrutinee, arms) {
-                return normalize_term(&body);
+                return normalize_term_depth(&body, depth);
             }
             Term::Match {
                 scrutinee: Box::new(scrutinee),
@@ -1357,7 +1536,7 @@ fn normalize_term(term: &Term) -> Term {
                     .iter()
                     .map(|arm| MatchArm {
                         pattern: arm.pattern.clone(),
-                        guard: arm.guard.as_ref().map(normalize_term),
+                        guard: arm.guard.as_ref().map(|t| normalize_term_depth(t, depth)),
                         body: normalize_term(&arm.body),
                     })
                     .collect(),
@@ -1515,31 +1694,36 @@ fn collect_equalities(facts: &[Prop]) -> Vec<(Term, Term)> {
 }
 
 fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
-    let Some(_guard) = depth_enter(&REWRITE_DEPTH, 64) else {
+    rewrite_term_depth(term, eqs, fuel, 0)
+}
+
+fn rewrite_term_depth(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize, depth: usize) -> Term {
+    if depth > 64 {
         return term.clone();
-    };
+    }
+    let depth = depth + 1;
     if *fuel == 0 {
         return term.clone();
     }
     let rebuilt = match term {
         Term::Add(lhs, rhs) => {
-            let lhs = rewrite_term(lhs, eqs, fuel);
-            let rhs = rewrite_term(rhs, eqs, fuel);
+            let lhs = rewrite_term_depth(lhs, eqs, fuel, depth);
+            let rhs = rewrite_term_depth(rhs, eqs, fuel, depth);
             normalize_add(&Term::Add(Box::new(lhs), Box::new(rhs)))
         }
         Term::Sub(lhs, rhs) => {
-            let lhs = rewrite_term(lhs, eqs, fuel);
-            let rhs = rewrite_term(rhs, eqs, fuel);
+            let lhs = rewrite_term_depth(lhs, eqs, fuel, depth);
+            let rhs = rewrite_term_depth(rhs, eqs, fuel, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Sub)
         }
         Term::Mul(lhs, rhs) => {
-            let lhs = rewrite_term(lhs, eqs, fuel);
-            let rhs = rewrite_term(rhs, eqs, fuel);
+            let lhs = rewrite_term_depth(lhs, eqs, fuel, depth);
+            let rhs = rewrite_term_depth(rhs, eqs, fuel, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Mul)
         }
         Term::Div(lhs, rhs) => {
-            let lhs = rewrite_term(lhs, eqs, fuel);
-            let rhs = rewrite_term(rhs, eqs, fuel);
+            let lhs = rewrite_term_depth(lhs, eqs, fuel, depth);
+            let rhs = rewrite_term_depth(rhs, eqs, fuel, depth);
             fold_nat_binop(&lhs, &rhs, BinFold::Div)
         }
         Term::If {
@@ -1547,37 +1731,40 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
             then_branch,
             else_branch,
         } => {
-            let cond = rewrite_term(cond, eqs, fuel);
-            let then_branch = rewrite_term(then_branch, eqs, fuel);
-            let else_branch = rewrite_term(else_branch, eqs, fuel);
-            normalize_term(&Term::If {
-                cond: Box::new(cond),
-                then_branch: Box::new(then_branch),
-                else_branch: Box::new(else_branch),
-            })
+            let cond = rewrite_term_depth(cond, eqs, fuel, depth);
+            let then_branch = rewrite_term_depth(then_branch, eqs, fuel, depth);
+            let else_branch = rewrite_term_depth(else_branch, eqs, fuel, depth);
+            normalize_term_depth(
+                &Term::If {
+                    cond: Box::new(cond),
+                    then_branch: Box::new(then_branch),
+                    else_branch: Box::new(else_branch),
+                },
+                depth,
+            )
         }
         Term::App { func, args } => Term::App {
-            func: Box::new(rewrite_term(func, eqs, fuel)),
+            func: Box::new(rewrite_term_depth(func, eqs, fuel, depth)),
             args: args
                 .iter()
-                .map(|arg| rewrite_term(arg, eqs, fuel))
+                .map(|arg| rewrite_term_depth(arg, eqs, fuel, depth))
                 .collect(),
         },
         Term::Field { receiver, name } => Term::Field {
-            receiver: Box::new(rewrite_term(receiver, eqs, fuel)),
+            receiver: Box::new(rewrite_term_depth(receiver, eqs, fuel, depth)),
             name: name.clone(),
         },
         Term::Lambda { params, body } => Term::Lambda {
             params: params.clone(),
-            body: Box::new(rewrite_term(body, eqs, fuel)),
+            body: Box::new(rewrite_term_depth(body, eqs, fuel, depth)),
         },
         Term::Cmp { op, lhs, rhs } => {
-            let lhs = rewrite_term(lhs, eqs, fuel);
-            let rhs = rewrite_term(rhs, eqs, fuel);
+            let lhs = rewrite_term_depth(lhs, eqs, fuel, depth);
+            let rhs = rewrite_term_depth(rhs, eqs, fuel, depth);
             normalize_cmp(*op, &lhs, &rhs)
         }
         Term::Match { scrutinee, arms } => {
-            let scrutinee = rewrite_term(scrutinee, eqs, fuel);
+            let scrutinee = rewrite_term_depth(scrutinee, eqs, fuel, depth);
             let arms: Vec<MatchArm> = arms
                 .iter()
                 .map(|arm| MatchArm {
@@ -1585,14 +1772,17 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
                     guard: arm
                         .guard
                         .as_ref()
-                        .map(|guard| rewrite_term(guard, eqs, fuel)),
-                    body: rewrite_term(&arm.body, eqs, fuel),
+                        .map(|guard| rewrite_term_depth(guard, eqs, fuel, depth)),
+                    body: rewrite_term_depth(&arm.body, eqs, fuel, depth),
                 })
                 .collect();
-            normalize_term(&Term::Match {
-                scrutinee: Box::new(scrutinee),
-                arms,
-            })
+            normalize_term_depth(
+                &Term::Match {
+                    scrutinee: Box::new(scrutinee),
+                    arms,
+                },
+                depth,
+            )
         }
         _ => term.clone(),
     };
@@ -1602,7 +1792,7 @@ fn rewrite_term(term: &Term, eqs: &[(Term, Term)], fuel: &mut usize) -> Term {
                 break;
             }
             *fuel -= 1;
-            return rewrite_term(rhs, eqs, fuel);
+            return rewrite_term_depth(rhs, eqs, fuel, depth);
         }
     }
     rebuilt
@@ -2674,13 +2864,120 @@ fn ring_normalize(term: &Term) -> Term {
     }
 }
 
+/// Collect terms appearing in a proposition (bounded).
+fn collect_prop_terms_bounded(prop: &Prop, out: &mut Vec<Term>, depth: usize) {
+    if depth > 6 || out.len() >= 96 {
+        return;
+    }
+    fn walk(term: &Term, out: &mut Vec<Term>, depth: usize) {
+        if depth > 6 || out.len() >= 96 {
+            return;
+        }
+        out.push(term.clone());
+        match term {
+            Term::Add(l, r) | Term::Sub(l, r) | Term::Mul(l, r) | Term::Div(l, r) => {
+                walk(l, out, depth + 1);
+                walk(r, out, depth + 1);
+            }
+            Term::App { func, args } => {
+                walk(func, out, depth + 1);
+                for arg in args {
+                    walk(arg, out, depth + 1);
+                }
+            }
+            Term::Field { receiver, .. } => walk(receiver, out, depth + 1),
+            Term::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                walk(cond, out, depth + 1);
+                walk(then_branch, out, depth + 1);
+                walk(else_branch, out, depth + 1);
+            }
+            Term::Cmp { lhs, rhs, .. } => {
+                walk(lhs, out, depth + 1);
+                walk(rhs, out, depth + 1);
+            }
+            Term::Lambda { body, .. } => walk(body, out, depth + 1),
+            _ => {}
+        }
+    }
+    match &prop.kind {
+        PropKind::Rel { lhs, rhs, .. } => {
+            walk(lhs, out, depth);
+            walk(rhs, out, depth);
+        }
+        PropKind::Not(inner) => collect_prop_terms_bounded(inner, out, depth + 1),
+        PropKind::And(l, r) | PropKind::Or(l, r) | PropKind::Implies(l, r) => {
+            collect_prop_terms_bounded(l, out, depth + 1);
+            collect_prop_terms_bounded(r, out, depth + 1);
+        }
+        PropKind::TypeOf { term, .. } => walk(term, out, depth),
+        _ => {}
+    }
+}
+
 pub fn linarith_prove(
     facts: &[Prop],
     goal: &Prop,
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
-    prove(facts, goal, self_term, nat_ty) && farkas_certificates(facts, goal, self_term).is_some()
+    // `Nat` is non-negative: every `(x : Nat)` fact contributes `0 ≤ x`, and
+    // every application of a registered Nat-returning function (e.g. the
+    // generic `listLength`) contributes `0 ≤ f(args)`. Without this,
+    // `1 + n = 0` is satisfiable for the solver (`n = -1`), and induction steps
+    // that refute such equations fail. Only `nat_ty` is extended, so
+    // `Int`/`Rat` are untouched.
+    let mut extended: Vec<Prop> = facts.to_vec();
+    for fact in facts {
+        if let PropKind::TypeOf { term, ty } = &fact.kind {
+            if *ty == nat_ty && !matches!(term, Term::Nat(_)) {
+                extended.push(Prop {
+                    kind: PropKind::Rel {
+                        op: RelOp::Le,
+                        lhs: Term::Nat(0),
+                        rhs: term.clone(),
+                    },
+                    span: fact.span,
+                });
+            }
+        }
+    }
+    let mut terms = Vec::new();
+    for fact in facts.iter().take(64) {
+        collect_prop_terms_bounded(fact, &mut terms, 0);
+    }
+    collect_prop_terms_bounded(goal, &mut terms, 0);
+    let mut seen = std::collections::BTreeSet::new();
+    for term in terms.iter().take(96) {
+        let nat_application = match term {
+            Term::App { func, .. } => match func.as_ref() {
+                Term::Var(name) => crate::config::is_nat_returning(name),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !nat_application {
+            continue;
+        }
+        if seen.insert(format!("{term:?}")) {
+            extended.push(Prop {
+                kind: PropKind::Rel {
+                    op: RelOp::Le,
+                    lhs: Term::Nat(0),
+                    rhs: term.clone(),
+                },
+                span: facts
+                    .first()
+                    .map(|fact| fact.span)
+                    .unwrap_or_else(|| subl_ir::Span::new(subl_ir::FileId(0), 0, 0)),
+            });
+        }
+    }
+    prove(&extended, goal, self_term, nat_ty)
+        && farkas_certificates(&extended, goal, self_term).is_some()
 }
 
 fn eval_term(term: &Term, assignment: &BTreeMap<String, i128>) -> Option<i128> {
@@ -4005,13 +4302,32 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
             else_branch: Box::new(subst_term_with(else_branch, map)),
         },
         Term::Lambda { params, body } => {
-            let mut inner = map.clone();
+            // Capture avoidance: if a replacement mentions a parameter, rename it.
+            let mut renames = BTreeMap::new();
             for param in params {
+                if map.values().any(|value| term_mentions_var(value, param)) {
+                    renames.insert(
+                        param.clone(),
+                        fresh_rename_name(param, map, std::iter::once(body.as_ref().clone())),
+                    );
+                }
+            }
+            let body = if renames.is_empty() {
+                body.as_ref().clone()
+            } else {
+                rename_free_vars(body, &renames)
+            };
+            let params: Vec<String> = params
+                .iter()
+                .map(|param| renames.get(param).cloned().unwrap_or_else(|| param.clone()))
+                .collect();
+            let mut inner = map.clone();
+            for param in &params {
                 inner.remove(param);
             }
             Term::Lambda {
-                params: params.clone(),
-                body: Box::new(subst_term_with(body, &inner)),
+                params,
+                body: Box::new(subst_term_with(&body, &inner)),
             }
         }
         Term::Cmp { op, lhs, rhs } => Term::Cmp {
@@ -4019,26 +4335,74 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
             lhs: Box::new(subst_term_with(lhs, map)),
             rhs: Box::new(subst_term_with(rhs, map)),
         },
-        Term::Match { scrutinee, arms } => Term::Match {
-            scrutinee: Box::new(subst_term_with(scrutinee, map)),
-            arms: arms
-                .iter()
-                .map(|arm| {
-                    let mut inner = map.clone();
-                    for binding in term_pattern_bindings(&arm.pattern) {
-                        inner.remove(&binding);
-                    }
-                    MatchArm {
-                        pattern: arm.pattern.clone(),
-                        guard: arm
-                            .guard
-                            .as_ref()
-                            .map(|guard| subst_term_with(guard, &inner)),
-                        body: subst_term_with(&arm.body, &inner),
-                    }
-                })
-                .collect(),
-        },
+        Term::Match { scrutinee, arms } => {
+            let scrutinee = Box::new(subst_term_with(scrutinee, map));
+            // Renaming bound variables is only observable when the match gets
+            // stuck (a reducing match drops the binder). Applying it to stuck
+            // matches changes term shapes that other proofs match on, so limit
+            // the capture-avoiding rename to matches whose scrutinee is a known
+            // constructor and will therefore reduce.
+            let reduces = match scrutinee.as_ref() {
+                Term::Var(name) => constructor_shaped_name(name),
+                Term::App {
+                    func: constructor, ..
+                } => matches!(
+                    constructor.as_ref(),
+                    Term::Var(name) if constructor_shaped_name(name)
+                ),
+                _ => false,
+            };
+            Term::Match {
+                scrutinee,
+                arms: arms
+                    .iter()
+                    .map(|arm| {
+                        let bindings = term_pattern_bindings(&arm.pattern);
+                        let mut renames = BTreeMap::new();
+                        if reduces {
+                            for binding in &bindings {
+                                if map.values().any(|value| term_mentions_var(value, binding)) {
+                                    let mut protect = vec![arm.body.clone()];
+                                    if let Some(guard) = &arm.guard {
+                                        protect.push(guard.clone());
+                                    }
+                                    renames.insert(
+                                        binding.clone(),
+                                        fresh_rename_name(binding, map, protect),
+                                    );
+                                }
+                            }
+                        }
+                        let pattern = if renames.is_empty() {
+                            arm.pattern.clone()
+                        } else {
+                            rename_pattern(&arm.pattern, &renames)
+                        };
+                        let body = if renames.is_empty() {
+                            arm.body.clone()
+                        } else {
+                            rename_free_vars(&arm.body, &renames)
+                        };
+                        let guard = arm.guard.as_ref().map(|guard| {
+                            if renames.is_empty() {
+                                guard.clone()
+                            } else {
+                                rename_free_vars(guard, &renames)
+                            }
+                        });
+                        let mut inner = map.clone();
+                        for binding in term_pattern_bindings(&pattern) {
+                            inner.remove(&binding);
+                        }
+                        MatchArm {
+                            pattern,
+                            guard: guard.as_ref().map(|guard| subst_term_with(guard, &inner)),
+                            body: subst_term_with(&body, &inner),
+                        }
+                    })
+                    .collect(),
+            }
+        }
         Term::Add(lhs, rhs) => Term::Add(
             Box::new(subst_term_with(lhs, map)),
             Box::new(subst_term_with(rhs, map)),
@@ -4056,6 +4420,215 @@ pub fn subst_term_with(term: &Term, map: &BTreeMap<String, Term>) -> Term {
             Box::new(subst_term_with(rhs, map)),
         ),
     }
+}
+
+/// Truth reflection for Bool-valued terms.
+///
+/// `⟦e⟧` is the proposition "`e` is true":
+///
+/// ```text
+/// ⟦a = b⟧ ↔ a = b      ⟦a ≠ b⟧ ↔ a ≠ b      … < ≤ > ≥
+/// ⟦true⟧ ↔ True        ⟦false⟧ ↔ False
+/// ⟦p == true⟧ ↔ ⟦p⟧    ⟦p == false⟧ ↔ ¬⟦p⟧
+/// ⟦if c then t else f⟧ ↔ (⟦c⟧ → ⟦t⟧) ∧ (¬⟦c⟧ → ⟦f⟧)
+/// ```
+///
+/// Other terms (function applications, variables) already have their own
+/// propositional form (`e = True`), so they are left alone.
+pub fn reflect_bool_term(term: &Term, span: subl_ir::Span) -> Option<Prop> {
+    match term {
+        Term::Bool(true) => Some(Prop {
+            kind: PropKind::True,
+            span,
+        }),
+        Term::Bool(false) => Some(Prop {
+            kind: PropKind::False,
+            span,
+        }),
+        Term::Cmp { op, lhs, rhs } => {
+            if let Term::Bool(value) = rhs.as_ref() {
+                if let Some(inner) = reflect_bool_term(lhs, span) {
+                    return Some(if *value {
+                        inner
+                    } else {
+                        Prop {
+                            kind: PropKind::Not(Box::new(inner)),
+                            span,
+                        }
+                    });
+                }
+            }
+            if let Term::Bool(value) = lhs.as_ref() {
+                if let Some(inner) = reflect_bool_term(rhs, span) {
+                    return Some(if *value {
+                        inner
+                    } else {
+                        Prop {
+                            kind: PropKind::Not(Box::new(inner)),
+                            span,
+                        }
+                    });
+                }
+            }
+            Some(Prop {
+                kind: PropKind::Rel {
+                    op: *op,
+                    lhs: lhs.as_ref().clone(),
+                    rhs: rhs.as_ref().clone(),
+                },
+                span,
+            })
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            if let (Term::Bool(then_v), Term::Bool(else_v)) =
+                (then_branch.as_ref(), else_branch.as_ref())
+            {
+                if let Some(cond_prop) = reflect_bool_term(cond, span) {
+                    return Some(match (then_v, else_v) {
+                        (true, true) => Prop {
+                            kind: PropKind::True,
+                            span,
+                        },
+                        (false, false) => Prop {
+                            kind: PropKind::False,
+                            span,
+                        },
+                        (true, false) => cond_prop,
+                        (false, true) => Prop {
+                            kind: PropKind::Not(Box::new(cond_prop)),
+                            span,
+                        },
+                    });
+                }
+            }
+            let cond_prop = reflect_bool_term(cond, span)?;
+            let then_prop = reflect_bool_term(then_branch, span)?;
+            let else_prop = reflect_bool_term(else_branch, span)?;
+            Some(Prop {
+                kind: PropKind::And(
+                    Box::new(Prop {
+                        kind: PropKind::Implies(Box::new(cond_prop.clone()), Box::new(then_prop)),
+                        span,
+                    }),
+                    Box::new(Prop {
+                        kind: PropKind::Implies(
+                            Box::new(Prop {
+                                kind: PropKind::Not(Box::new(cond_prop)),
+                                span,
+                            }),
+                            Box::new(else_prop),
+                        ),
+                        span,
+                    }),
+                ),
+                span,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// If `prop` is `(t = True)` or `(t = False)` with a reflectable Bool term,
+/// return the reflected proposition `⟦t⟧` / `¬⟦t⟧`. Purely additive: callers
+/// may try the reflected form as an extra matching path, never replace the
+/// original proposition.
+pub fn reflect_bool_equality(prop: &Prop) -> Option<Prop> {
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &prop.kind
+    else {
+        return None;
+    };
+    match rhs {
+        Term::Bool(true) => reflect_bool_term(lhs, prop.span),
+        Term::Bool(false) => reflect_bool_term(lhs, prop.span).map(|inner| Prop {
+            kind: PropKind::Not(Box::new(inner)),
+            span: prop.span,
+        }),
+        _ => None,
+    }
+}
+
+/// Companion proposition of a *function-valued term*: `f<x>` where `f` is a
+/// lambda reduces by beta, a named function keeps its companion name.
+/// This is what makes "equal functions have equivalent companion propositions"
+/// hold under substitution.
+fn companion_of_term(term: &Term, args: Vec<Term>, span: subl_ir::Span) -> Prop {
+    match term {
+        Term::Var(name) => Prop {
+            kind: PropKind::Companion {
+                name: name.clone(),
+                type_args: Vec::new(),
+                args,
+            },
+            span,
+        },
+        Term::Lambda { params, body } if params.len() == args.len() && !params.is_empty() => {
+            let map: BTreeMap<String, Term> = params.iter().cloned().zip(args).collect();
+            let applied = subst_term_with(body, &map);
+            let applied = reduce_beta(&applied);
+            reflect_or_truth(applied, span)
+        }
+        Term::Lambda { params, body } if params.is_empty() => {
+            // Implicit `$` lambda: the body mentions `Term::SelfValue`, which
+            // this layer does not substitute. Keep the application form; the
+            // prop-level companion (`register_lambda_companion`) already supplies
+            // the substituted fact at call sites.
+            let applied = Term::App {
+                func: Box::new(Term::Lambda {
+                    params: Vec::new(),
+                    body: body.clone(),
+                }),
+                args,
+            };
+            reflect_or_truth(applied, span)
+        }
+        other => {
+            let applied = Term::App {
+                func: Box::new(other.clone()),
+                args,
+            };
+            reflect_or_truth(reduce_beta(&applied), span)
+        }
+    }
+}
+
+/// `f(x) = True`, reflected to `⟦f(x)⟧` when possible.
+fn reflect_or_truth(applied: Term, span: subl_ir::Span) -> Prop {
+    let truth = Prop {
+        kind: PropKind::Rel {
+            op: RelOp::Eq,
+            lhs: applied,
+            rhs: Term::Bool(true),
+        },
+        span,
+    };
+    reflect_bool_equality(&truth).unwrap_or(truth)
+}
+
+/// Beta-reduce `App { func: Lambda, .. }` one level.
+fn reduce_beta(term: &Term) -> Term {
+    if let Term::App { func, args } = term {
+        if let Term::Lambda { params, body } = func.as_ref() {
+            if params.len() == args.len() && !params.is_empty() {
+                let map: BTreeMap<String, Term> =
+                    params.iter().cloned().zip(args.iter().cloned()).collect();
+                return subst_term_with(body, &map);
+            }
+            if params.is_empty() {
+                // Implicit lambdas keep their `SelfValue` body; no term-level
+                // substitution here (see `companion_of_term`).
+                return term.clone();
+            }
+        }
+    }
+    term.clone()
 }
 
 pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
@@ -4128,11 +4701,32 @@ pub fn subst_prop_with(prop: &Prop, map: &BTreeMap<String, Term>) -> Prop {
                 name: callee,
                 type_args,
                 args,
-            } => PropKind::Companion {
-                name: callee.clone(),
-                type_args: type_args.clone(),
-                args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
-            },
+            } => {
+                let args: Vec<Term> = args.iter().map(|arg| subst_term_with(arg, map)).collect();
+                // A function-valued argument: the companion proposition belongs
+                // to the *term*, not the parameter name. Equal function terms
+                // therefore get equivalent companions.
+                if let Some(term) = map.get(callee) {
+                    // Only substitute when the companion is determined by the
+                    // term itself: a named function (`Var`) or an explicit-param
+                    // lambda (beta-reducible). An implicit `$` lambda keeps its
+                    // parameter name so call-site companion renaming
+                    // (`$filter`) still applies.
+                    let substitutable = match term {
+                        Term::Var(_) => true,
+                        Term::Lambda { params, .. } => !params.is_empty(),
+                        _ => false,
+                    };
+                    if substitutable {
+                        return companion_of_term(term, args, prop.span);
+                    }
+                }
+                PropKind::Companion {
+                    name: callee.clone(),
+                    type_args: type_args.clone(),
+                    args,
+                }
+            }
             PropKind::Custom { name: callee, args } => PropKind::Custom {
                 name: callee.clone(),
                 args: args.iter().map(|arg| subst_term_with(arg, map)).collect(),
@@ -4493,5 +5087,61 @@ mod tests {
             span: Span::new(FileId(0), 0, 0),
         };
         assert!(!prove(&[], &different, None, TypeId(0)));
+    }
+
+    #[test]
+    fn substitution_avoids_capturing_match_binders() {
+        // Rewrite `f(Succ(w))` where the definition is
+        //   `match arg { Zero -> Succ(q); Succ(q) -> q }`
+        // The replacement value `Succ(q)` mentions `q`, which collides with the
+        // arm binder. The arm binder must be renamed, not captured.
+        let body = Term::Match {
+            scrutinee: Box::new(Term::Var("arg".into())),
+            arms: vec![
+                MatchArm {
+                    pattern: TermPattern::Ctor {
+                        name: "Zero".into(),
+                        bindings: Vec::new(),
+                    },
+                    guard: None,
+                    body: Term::App {
+                        func: Box::new(Term::Var("Succ".into())),
+                        args: vec![Term::Var("q".into())],
+                    },
+                },
+                MatchArm {
+                    pattern: TermPattern::Ctor {
+                        name: "Succ".into(),
+                        bindings: vec!["q".into()],
+                    },
+                    guard: None,
+                    body: Term::Var("q".into()),
+                },
+            ],
+        };
+        let mut map = BTreeMap::new();
+        map.insert(
+            "arg".to_string(),
+            Term::App {
+                func: Box::new(Term::Var("Succ".into())),
+                args: vec![Term::Var("q".into())],
+            },
+        );
+        let substituted = subst_term_with(&body, &map);
+        let Term::Match { arms, .. } = substituted else {
+            panic!("expected match");
+        };
+        // The arm's binder must no longer be `q`, and its body must refer to the
+        // renamed binder, so the outer `q` in the Zero arm stays free.
+        let TermPattern::Ctor { bindings, .. } = &arms[1].pattern else {
+            panic!("expected constructor pattern");
+        };
+        assert_ne!(bindings[0], "q");
+        assert_eq!(arms[1].body, Term::Var(bindings[0].clone()));
+        // The Zero arm has no binder: the inserted `Succ(q)` keeps the outer q.
+        let Term::App { args, .. } = &arms[0].body else {
+            panic!("expected Succ application");
+        };
+        assert_eq!(args[0], Term::Var("q".into()));
     }
 }

@@ -342,6 +342,7 @@ impl AnalysisHost {
             parsed.ast,
             modules,
             BTreeSet::new(),
+            Vec::new(),
             parsed.diags,
         );
         let lower_micros = start.elapsed().as_micros();
@@ -647,6 +648,7 @@ fn compile_project_with_cache(
         ast,
         modules,
         project.trusted,
+        project.kernel_modules,
         diags,
     );
     let lower_micros = lower_start.elapsed().as_micros();
@@ -1775,6 +1777,11 @@ pub fn type_ast_to_string(ty: &parser::TypeAst) -> String {
                 .join(", "),
             type_ast_to_string(ret)
         ),
+        parser::TypeKindAst::Union(members) => members
+            .iter()
+            .map(type_ast_to_string)
+            .collect::<Vec<_>>()
+            .join(" | "),
         parser::TypeKindAst::Forall { body, .. } => type_ast_to_string(body),
     }
 }

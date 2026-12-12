@@ -420,6 +420,48 @@ impl<'a> Builder<'a> {
                     self.reference(name, span);
                 }
             }
+            parser::ExprKindAst::BindBlock { bindings, body } => {
+                // Sequential scope: each binding sees the previous ones.
+                let mut visible = expr.span;
+                for decl in bindings {
+                    self.walk_expr(&decl.value, visible);
+                    if let Some(pattern) = &decl.pattern {
+                        let names = bind_names(std::slice::from_ref(pattern));
+                        let mut found = self.scan_pattern_spans(decl.span, &names);
+                        for name in names {
+                            if let Some(decl_span) = found.remove(&name) {
+                                self.binding(
+                                    &name,
+                                    LocalKind::Pattern,
+                                    decl_span,
+                                    Span::new(self.file, decl.span.end, visible.end),
+                                    format!("pattern {name}"),
+                                );
+                            }
+                        }
+                    } else if !decl.name.is_empty() {
+                        if let Some(span) = self.find_ident_in(decl.span, &decl.name) {
+                            self.binding(
+                                &decl.name,
+                                LocalKind::Var,
+                                span,
+                                Span::new(self.file, decl.span.end, visible.end),
+                                format!("var {}", decl.name),
+                            );
+                        }
+                    }
+                    visible = Span::new(self.file, decl.span.start, visible.end);
+                }
+                self.walk_expr(body, visible);
+            }
+            parser::ExprKindAst::ByBlock { proof, body, .. } => {
+                self.walk_expr(proof, scope);
+                self.walk_expr(body, scope);
+            }
+            parser::ExprKindAst::ExistsElim { source, target, .. } => {
+                self.walk_prop(source);
+                self.walk_prop(target);
+            }
             _ => {}
         }
     }
@@ -512,6 +554,15 @@ impl<'a> Builder<'a> {
                     self.walk_expr(expr, scope);
                 }
                 self.walk_prop(body);
+            }
+            parser::StmtAst::Obtain {
+                from, target, body, ..
+            } => {
+                self.walk_prop(from);
+                self.walk_prop(target);
+                for stmt in body {
+                    self.walk_stmt(stmt, scope);
+                }
             }
         }
     }

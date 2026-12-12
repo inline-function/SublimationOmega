@@ -216,6 +216,29 @@ true
 true
 ```
 
+## Reserved words and operators
+
+These identifiers are keywords and cannot be used as variable, field or module
+names:
+
+```text
+fun struct type trait axiom theorem root impure mut var
+if else when do is with apply run return by
+forall exists True False Null
+```
+
+Common operators:
+
+| Operator | Meaning | Notes |
+|---|---|---|
+| `+ - * /` | arithmetic | `/` defaults to `Rat`; annotate `Nat` for integer division |
+| `%` | modulo | `Nat` / `Int` only |
+| `-x` | unary minus | result is `Int`; a `Rat` operand stays `Rat` |
+| `!p` | logical negation | `p` must be `Bool` |
+| `s[i]` | string index | `i : Nat`, returns a one-character `Str`; requires stdlib |
+| `== != < <= > >=` | comparisons | |
+| `&& \|\|` | boolean connectives | never leave the operator alone at end of line |
+
 ## Verified
 
 - Probe: `target/wiki-verify/basics/main.subl`

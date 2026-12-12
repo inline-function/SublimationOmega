@@ -1,0 +1,22 @@
+@opaque type Set
+@opaque fun myMem(a: Set, b: Set): Bool
+
+defset sub(a: Set, p: Set) = { x ∈ a | myMem(x, p) = True }
+
+@theorem
+fun subIntro(a: Set, p: Set, x: Set)
+    <(a : Set) ∧ (p : Set) ∧ (x : Set) ∧ myMem(x, a) = True ∧ myMem(x, p) = True>:
+    Null<myMem(x, sub(a, p)) = True> {
+    #decide[myMem(x, sub(a, p)) = True]
+}
+
+@theorem
+fun subElim(a: Set, p: Set, x: Set)
+    <(a : Set) ∧ (p : Set) ∧ (x : Set) ∧ myMem(x, sub(a, p)) = True>:
+    Null<myMem(x, a) = True> {
+    #decide[myMem(x, a) = True]
+}
+
+fun main(): IO[Null] = do {
+    print("defset ok")
+}

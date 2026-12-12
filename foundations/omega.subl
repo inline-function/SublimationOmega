@@ -1,0 +1,31 @@
+// Omega: a natural-number set inside ZFC.
+//
+// This is the *start* of M2. `myOmega` is an inductive set (zero + successor
+// closure) with an induction schema. Deriving this from the least inductive
+// set (Separation over all inductive sets) needs syntactic schema
+// instantiation; the schema below is the assumption until that lands.
+
+@opaque fun myOmega(): Set
+
+fun myAdd(a: Set, b: Set): Set = myApply(myRecursor(b, mySuccFun()), a)
+
+fun myZero(): Set = myEmpty()
+fun mySuccSet(n: Set): Set = mySucc(n)
+
+// ── Axioms ──────────────────────────────────────────────────────────────────
+axiom myMem(myZero(), myOmega()) = True
+
+axiom ∀ n. (n : Set) →
+    myMem(n, myOmega()) = True → myMem(mySuccSet(n), myOmega()) = True
+
+fun myMul(a: Set, b: Set): Set =
+    myApply(myRecursor(myZero(), myRecursor(b, mySuccFun())), a)
+
+fun myOne(): Set = mySuccSet(myZero())
+
+fun myPred(n: Set): Set =
+    myApply(myRecursor2(myZero(), myPredFun()), n)
+
+axiom ∀@P. P(myZero()) →
+    (∀ n. (n : Set) → myMem(n, myOmega()) = True → P(n) → P(mySuccSet(n))) →
+    ∀ n. (n : Set) → myMem(n, myOmega()) = True → P(n)

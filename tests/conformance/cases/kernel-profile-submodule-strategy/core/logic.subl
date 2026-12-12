@@ -1,0 +1,4 @@
+fun coreAuto(): IO[Null] {
+    #auto[True]
+    print("bad")
+}

@@ -3,6 +3,23 @@
 > 本页记录用 `examples/proofs/` 与临时探针实际验证过的行为，不是设计愿望。
 > 复现命令：`./scripts/run-examples.ps1`。
 
+## 证明器架构（2026-12 重构后）
+
+- 门面：`crates/subl-frontend/src/prover/`
+  - `mod.rs`：`Prover::new(ProverConfig)` / `Prover::prove(&self, &ProofTask) -> Outcome`；
+  - `context.rs`：`ProofCtx`（不可变输入 + 预算、重写帧、统计、本地 memo）；
+  - `config.rs`：`ProverConfig` / `TraceFlags`（纯数据，`from_env` 是唯一环境入口）；
+  - `outcome.rs`：`Outcome { status, certificate, engine_traces, stats, failure }`；
+  - `cache.rs`：三层缓存与输入指纹；
+  - `fact_index.rs`：按谓词头分桶的事实索引。
+- 证明器路径（`prove.rs`、`prove2.rs`、`prove2/engines.rs`）不再持有
+  `thread_local!` 可变状态或 `AtomicU32`：预算、δ-规则、受保护项、重写上限、
+  策略、fresh 计数器、统计与失败信息都由 `ProofCtx` 显式携带。
+- 历史公开函数（`prove_with_types`、`instantiate_prove`、`register_def` …）
+  保留为薄包装：每次调用快照会话输入并构造 `ProofCtx`，行为与旧实现一致。
+- `SUBL_UNSOUND_INST_FALLBACK` 已删除；`SUBL_FACT_APPLY_V2` 改由
+  `ProverConfig::fact_apply_v2`（默认关闭）控制；`ENABLE_TRAILING_FORALL` 保持关闭。
+
 ## 证明引擎
 
 v2 有三个独立引擎，统一由 `Strategy` 调度：
@@ -82,7 +99,7 @@ lowering 仍以 `Vec<Prop>` 作为事实流，但已引入 `ProofTask` 和
 | Nat 归纳（线性目标） | `∀ n : Nat. 2 * n >= n`、`n < n + 1`、`n + 0 = n` | ✅ |
 | ADT 结构归纳 | `∀ xs ys. listLength(append(xs, ys)) = listLength(xs) + listLength(ys)` | ✅ |
 | 符号容器定义展开 | `∀ a b c. nlistSum(nlist3(a, b, c)) = a + b + c` | ✅ |
-| 策略语句 | `#simp[...]`、`#ring[...]`、`#linarith[...]`、`#auto[...]`、`#peano[...]` | ✅ |
+| 策略语句 | `#simp[...]`、`#ring[...]`、`#linarith[...]`、`#auto[...]`、`#peano[...]`、`#cases[...]`、`#induct[...]` | ✅ |
 | 量词蕴含实例化 | `∀ x : Real. ¬Rational<x> → Irrational<x>` + `¬Rational<r>` ⊢ `Irrational<r>` | ✅ |
 | 非构造性存在证明 | 无理数的无理数次方为有理数（`examples/proofs/irrational-power/`） | ✅ |
 

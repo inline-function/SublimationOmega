@@ -1,0 +1,48 @@
+// Manual induction with an existential induction hypothesis:
+// * the base is proved by an explicit witness,
+// * the step is a separate theorem that eliminates `∃ h. P(n,h)` via `obtain`
+//   and rebuilds the witness for `succ n`,
+// * `#induction` then finds the base/step facts and closes the claim.
+// This is the proof shape needed for length-n recursion approximations.
+@opaque type Set
+@opaque fun myMem(a: Set, b: Set): Bool
+@opaque fun myZero(): Set
+@opaque fun mySuccSet(n: Set): Set
+@opaque fun myOmega(): Set
+@opaque fun myP(n: Set, h: Set): Bool
+@opaque fun myStep(h: Set): Set
+
+axiom ∀@P. P(myZero()) →
+    (∀ n. (n : Set) → myMem(n, myOmega()) = True → P(n) → P(mySuccSet(n))) →
+    ∀ n. (n : Set) → myMem(n, myOmega()) = True → P(n)
+
+axiom myP(myZero(), myStep(myZero())) = True
+axiom ∀ n, h. (n : Set) → (h : Set) → myP(n, h) = True → myP(mySuccSet(n), myStep(h)) = True
+axiom (myZero() : Set)
+axiom ∀ h. (h : Set) → (myStep(h) : Set)
+
+@theorem
+fun approxBase(): Null<(∃ h. (h : Set) ∧ myP(myZero(), h) = True)> {
+    #inst[myP(myZero(), myStep(myZero())) = True]
+    ∃ h = myStep(myZero()) . (h : Set) ∧ myP(myZero(), h) = True
+}
+
+@theorem
+fun approxStep(n: Set)<(n : Set) ∧ myMem(n, myOmega()) = True ∧
+        (∃ h. (h : Set) ∧ myP(n, h) = True)>:
+    Null<(∃ h. (h : Set) ∧ myP(mySuccSet(n), h) = True)> {
+    obtain h from (∃ z. (z : Set) ∧ myP(n, z) = True) proving (∃ h2. (h2 : Set) ∧ myP(mySuccSet(n), h2) = True) with {
+        ∃ h2 = myStep(h) . (h2 : Set) ∧ myP(mySuccSet(n), h2) = True
+    }
+}
+
+@theorem
+fun approxExists(): Null<(∀ n. (n : Set) → myMem(n, myOmega()) = True →
+        (∃ h. (h : Set) ∧ myP(n, h) = True))> {
+    approxBase()
+    #induction[∀ n. (n : Set) → myMem(n, myOmega()) = True → (∃ h. (h : Set) ∧ myP(n, h) = True)]
+}
+
+fun main(): IO[Null] = do {
+    print("induction exists step ok")
+}

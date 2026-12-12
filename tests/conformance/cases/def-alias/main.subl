@@ -1,0 +1,17 @@
+// `def` declares an opaque proposition abbreviation with generated
+// definitional facts: same<a,b> <-> a = b.
+def same(a: Nat, b: Nat) = a = b
+
+@theorem
+fun aliasIntro(a: Nat, b: Nat)<a = b>: Null<same<a, b>> {
+    #decide[same<a, b>]
+}
+
+@theorem
+fun aliasElim(a: Nat, b: Nat)<same<a, b>>: Null<a = b> {
+    #decide[a = b]
+}
+
+fun main(): IO[Null] = do {
+    print("def alias ok")
+}

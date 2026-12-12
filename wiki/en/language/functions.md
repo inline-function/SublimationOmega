@@ -193,6 +193,25 @@ generic
 120
 ```
 
+## Opaque functions
+
+`@opaque fun` declares an uninterpreted function symbol for proofs:
+
+```subl
+struct R(tag: Nat)
+@opaque fun myPow(a: R, b: R): R
+
+axiom myPow(mySqrt2(), myTwo()) = myR()
+```
+
+- There is no body and the prover never unfolds it.
+- It may appear in axioms, theorems and terms.
+- Calling it at runtime throws; it is for proofs and modelling only.
+- Removing an axiom that mentions it must make dependent theorems fail.
+
+This is how `Pow` or abstract real numbers move from a concrete table to an
+uninterpreted symbol.
+
 ## Verified
 
 - Probe: `target/wiki-verify/functions/main.subl`

@@ -87,6 +87,8 @@ pub struct StructDef {
     pub fields: Vec<FieldDef>,
     pub singleton: bool,
     pub type_params: Vec<String>,
+    /// `@opaque type`: no constructors and no elimination.
+    pub opaque: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -231,6 +233,7 @@ impl TypeTable {
             fields: Vec::new(),
             singleton: true,
             type_params: Vec::new(),
+            opaque: false,
         });
         ty
     }

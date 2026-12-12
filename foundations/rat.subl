@@ -1,0 +1,425 @@
+// Rationals as fractions of integer quotients.
+//
+// A fraction is a pair (p,q) with p,q ∈ myZQuot and q ≠ 0.
+// Equality is cross-multiplication: p*s = r*q.
+
+fun myQPair(p: foundations::Set, q: foundations::Set): foundations::Set =
+    foundations::myOPair(p, q)
+
+fun myQDenNonzero(q: foundations::Set): Bool =
+    q != myZQZero()
+
+fun myQRel(p: foundations::Set, q: foundations::Set,
+            r: foundations::Set, s: foundations::Set): Bool =
+    myZQMulQ(p, s) == myZQMulQ(r, q)
+
+@theorem
+fun qRelRefl(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     q ≠ myZQZero()>:
+    Null<myQRel(p, q, p, q) = True> {
+    #inst[myQRel(p, q, p, q) = True]
+    #decide[myQRel(p, q, p, q) = True]
+}
+
+@theorem
+fun qRelSymm(p: foundations::Set, q: foundations::Set,
+             r: foundations::Set, s: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True ∧
+     foundations::myMem(s, myZQuot()) = True ∧
+     q ≠ myZQZero() ∧ s ≠ myZQZero()>:
+    Null<(myQRel(p, q, r, s) = True → myQRel(r, s, p, q) = True)> {
+    #inst[(myQRel(p, q, r, s) = True → myQRel(r, s, p, q) = True)]
+    #decide[(myQRel(p, q, r, s) = True → myQRel(r, s, p, q) = True)]
+}
+
+@theorem
+fun qRelTrans(p: foundations::Set, q: foundations::Set,
+              r: foundations::Set, s: foundations::Set,
+              u: foundations::Set, v: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧
+     foundations::myMem(q, myZQuot()) = True ∧
+     foundations::myMem(r, myZQuot()) = True ∧
+     foundations::myMem(s, myZQuot()) = True ∧
+     foundations::myMem(u, myZQuot()) = True ∧
+     foundations::myMem(v, myZQuot()) = True ∧
+     q ≠ myZQZero() ∧ s ≠ myZQZero() ∧ v ≠ myZQZero()>:
+    Null<(myQRel(p, q, r, s) = True →
+        (myQRel(r, s, u, v) = True → myQRel(p, q, u, v) = True))> {
+    #inst[(myQRel(p, q, r, s) = True →
+        (myQRel(r, s, u, v) = True → myQRel(p, q, u, v) = True))]
+    #decide[(myQRel(p, q, r, s) = True →
+        (myQRel(r, s, u, v) = True → myQRel(p, q, u, v) = True))]
+}
+// ── Quotient of fractions ────────────────────────────────────────────────────
+
+@opaque fun myQClass(p: foundations::Set, q: foundations::Set): foundations::Set
+
+axiom ∀ p, q, r, s. (p : foundations::Set) → (q : foundations::Set) →
+    (r : foundations::Set) → (s : foundations::Set) →
+    q ≠ myZQZero() → s ≠ myZQZero() →
+    myQClass(p, q) = myQClass(r, s) →
+    myZQMulQ(p, s) = myZQMulQ(r, q)
+
+axiom ∀ p, q, r, s. (p : foundations::Set) → (q : foundations::Set) →
+    (r : foundations::Set) → (s : foundations::Set) →
+    q ≠ myZQZero() → s ≠ myZQZero() →
+    myZQMulQ(p, s) = myZQMulQ(r, q) →
+    myQClass(p, q) = myQClass(r, s)
+
+@opaque fun myQQ(): foundations::Set
+@opaque fun myQRepA(q: foundations::Set): foundations::Set
+@opaque fun myQRepB(q: foundations::Set): foundations::Set
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myQQ()) = True →
+    foundations::myMem(myQRepA(q), myZQuot()) = True
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myQQ()) = True →
+    foundations::myMem(myQRepB(q), myZQuot()) = True
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myQQ()) = True →
+    myQRepB(q) ≠ myZQZero()
+
+axiom ∀ q. (q : foundations::Set) →
+    foundations::myMem(q, myQQ()) = True →
+    q = myQClass(myQRepA(q), myQRepB(q))
+
+axiom ∀ p, q. (p : foundations::Set) → (q : foundations::Set) →
+    foundations::myMem(p, myZQuot()) = True →
+    foundations::myMem(q, myZQuot()) = True →
+    q ≠ myZQZero() →
+    foundations::myMem(myQClass(p, q), myQQ()) = True
+
+fun myQQAdd(p: foundations::Set, q: foundations::Set,
+             r: foundations::Set, s: foundations::Set): foundations::Set =
+    myQClass(myZQAddQ(myZQMulQ(p, s), myZQMulQ(r, q)), myZQMulQ(q, s))
+
+fun myQQMul(p: foundations::Set, q: foundations::Set,
+             r: foundations::Set, s: foundations::Set): foundations::Set =
+    myQClass(myZQMulQ(p, r), myZQMulQ(q, s))
+
+fun myQQZero(): foundations::Set =
+    myQClass(myZQZero(), myZQOne())
+
+fun myQQOne(): foundations::Set =
+    myQClass(myZQOne(), myZQOne())
+
+fun myQQAddQ(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myQQAdd(myQRepA(p), myQRepB(p), myQRepA(q), myQRepB(q))
+
+fun myQQMulQ(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myQQMul(myQRepA(p), myQRepB(p), myQRepA(q), myQRepB(q))
+@theorem
+fun qQAddComm(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True>:
+    Null<myQQAddQ(p, q) = myQQAddQ(q, p)> {
+    #inst[myQQAddQ(p, q) = myQQAddQ(q, p)]
+    #decide[myQQAddQ(p, q) = myQQAddQ(q, p)]
+}
+
+@theorem
+fun qQAddAssoc(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<myQQAddQ(myQQAddQ(p, q), r) = myQQAddQ(p, myQQAddQ(q, r))> {
+    #inst[myQQAddQ(myQQAddQ(p, q), r) = myQQAddQ(p, myQQAddQ(q, r))]
+    #decide[myQQAddQ(myQQAddQ(p, q), r) = myQQAddQ(p, myQQAddQ(q, r))]
+}
+
+@theorem
+fun qQMulComm(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True>:
+    Null<myQQMulQ(p, q) = myQQMulQ(q, p)> {
+    #inst[myQQMulQ(p, q) = myQQMulQ(q, p)]
+    #decide[myQQMulQ(p, q) = myQQMulQ(q, p)]
+}
+
+@theorem
+fun qQMulAssoc(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<myQQMulQ(myQQMulQ(p, q), r) = myQQMulQ(p, myQQMulQ(q, r))> {
+    #inst[myQQMulQ(myQQMulQ(p, q), r) = myQQMulQ(p, myQQMulQ(q, r))]
+    #decide[myQQMulQ(myQQMulQ(p, q), r) = myQQMulQ(p, myQQMulQ(q, r))]
+}
+
+@theorem
+fun qQAddZero(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True>:
+    Null<myQQAddQ(p, myQQZero()) = p> {
+    #inst[myQQAddQ(p, myQQZero()) = p]
+    #decide[myQQAddQ(p, myQQZero()) = p]
+}
+
+@theorem
+fun qQMulOne(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True>:
+    Null<myQQMulQ(p, myQQOne()) = p> {
+    #inst[myQQMulQ(p, myQQOne()) = p]
+    #decide[myQQMulQ(p, myQQOne()) = p]
+}
+
+@theorem
+fun qQMulDistrib(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<myQQMulQ(p, myQQAddQ(q, r)) =
+        myQQAddQ(myQQMulQ(p, q), myQQMulQ(p, r))> {
+    #inst[myQQMulQ(p, myQQAddQ(q, r)) = myQQAddQ(myQQMulQ(p, q), myQQMulQ(p, r))]
+    #decide[myQQMulQ(p, myQQAddQ(q, r)) = myQQAddQ(myQQMulQ(p, q), myQQMulQ(p, r))]
+}
+fun myQQNeg(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myQClass(myZQNegQ(p), q)
+
+fun myQQNegQ(p: foundations::Set): foundations::Set =
+    myQQNeg(myQRepA(p), myQRepB(p))
+
+@theorem
+fun qQAddNeg(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True>:
+    Null<myQQAddQ(p, myQQNegQ(p)) = myQQZero()> {
+    #inst[myQQAddQ(p, myQQNegQ(p)) = myQQZero()]
+    #decide[myQQAddQ(p, myQQNegQ(p)) = myQQZero()]
+}
+fun myQQInv(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myQClass(q, p)
+
+fun myQQInvQ(p: foundations::Set): foundations::Set =
+    myQQInv(myQRepA(p), myQRepB(p))
+
+@theorem
+fun qQMulInv(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     p ≠ myQQZero()>:
+    Null<myQQMulQ(p, myQQInvQ(p)) = myQQOne()> {
+    #inst[myQQMulQ(p, myQQInvQ(p)) = myQQOne()]
+    #decide[myQQMulQ(p, myQQInvQ(p)) = myQQOne()]
+}
+@theorem
+fun qOneNeZero(): Null<(myQQOne() ≠ myQQZero())> {
+    #inst[(myQQOne() ≠ myQQZero())]
+    #decide[(myQQOne() ≠ myQQZero())]
+}
+fun myQPos(p: foundations::Set): Bool =
+    (myZPos(myQRepA(p)) == myZPos(myQRepB(p))) && (myQRepA(p) ≠ myZQZero())
+
+@theorem
+fun qPosZeroFalse(): Null<myQPos(myQQZero()) = False> {
+    #inst[myQPos(myQQZero()) = False]
+    #decide[myQPos(myQQZero()) = False]
+}
+fun myQLt(p: foundations::Set, q: foundations::Set): Bool =
+    myQPos(myQQAddQ(q, myQQNegQ(p)))
+
+fun myQLe(p: foundations::Set, q: foundations::Set): Bool =
+    if (p == q) { True } else { myQLt(p, q) }
+
+@theorem
+fun qLtIrrefl(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True>:
+    Null<myQLt(p, p) = False> {
+    #inst[myQLt(p, p) = False]
+    #decide[myQLt(p, p) = False]
+}
+
+@theorem
+fun qLtZeroOne(): Null<myQLt(myQQZero(), myQQOne()) = True> {
+    #inst[myQLt(myQQZero(), myQQOne()) = True]
+    #decide[myQLt(myQQZero(), myQQOne()) = True]
+}
+@theorem
+fun qLtTrans(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<(myQLt(p, q) = True → myQLt(q, r) = True → myQLt(p, r) = True)> {
+    #inst[(myQLt(p, q) = True → myQLt(q, r) = True → myQLt(p, r) = True)]
+    #decide[(myQLt(p, q) = True → myQLt(q, r) = True → myQLt(p, r) = True)]
+}
+
+@theorem
+fun qLtAsymm(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True>:
+    Null<(myQLt(p, q) = True → myQLt(q, p) = False)> {
+    #inst[(myQLt(p, q) = True → myQLt(q, p) = False)]
+    #decide[(myQLt(p, q) = True → myQLt(q, p) = False)]
+}
+@theorem
+fun qLtAddMono(p: foundations::Set, q: foundations::Set, r: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     foundations::myMem(r, myQQ()) = True>:
+    Null<(myQLt(p, q) = True →
+        myQLt(myQQAddQ(p, r), myQQAddQ(q, r)) = True)> {
+    #inst[(myQLt(p, q) = True →
+        myQLt(myQQAddQ(p, r), myQQAddQ(q, r)) = True)]
+    #decide[(myQLt(p, q) = True →
+        myQLt(myQQAddQ(p, r), myQQAddQ(q, r)) = True)]
+}
+
+@theorem
+fun qLtMulPos(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True>:
+    Null<(myQLt(myQQZero(), p) = True →
+        myQLt(myQQZero(), q) = True →
+        myQLt(myQQZero(), myQQMulQ(p, q)) = True)> {
+    #inst[(myQLt(myQQZero(), p) = True →
+        myQLt(myQQZero(), q) = True →
+        myQLt(myQQZero(), myQQMulQ(p, q)) = True)]
+    #decide[(myQLt(myQQZero(), p) = True →
+        myQLt(myQQZero(), q) = True →
+        myQLt(myQQZero(), myQQMulQ(p, q)) = True)]
+}
+@theorem
+fun qLtTrichotomy(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True>:
+    Null<(myQLt(p, q) = True ∨ p = q ∨ myQLt(q, p) = True)> {
+    #inst[(myQLt(p, q) = True ∨ p = q ∨ myQLt(q, p) = True)]
+    #decide[(myQLt(p, q) = True ∨ p = q ∨ myQLt(q, p) = True)]
+}
+fun myQQTwo(): foundations::Set =
+    myQQAddQ(myQQOne(), myQQOne())
+
+@theorem
+fun qTwoPos(): Null<myQLt(myQQZero(), myQQTwo()) = True> {
+    #inst[myQLt(myQQZero(), myQQTwo()) = True]
+    #decide[myQLt(myQQZero(), myQQTwo()) = True]
+}
+
+@theorem
+fun qLtInvPos(p: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     myQLt(myQQZero(), p) = True>:
+    Null<myQLt(myQQZero(), myQQInvQ(p)) = True> {
+    #inst[myQLt(myQQZero(), myQQInvQ(p)) = True]
+    #decide[myQLt(myQQZero(), myQQInvQ(p)) = True]
+}
+fun myQQMid(p: foundations::Set, q: foundations::Set): foundations::Set =
+    myQQMulQ(myQQAddQ(p, q), myQQInvQ(myQQTwo()))
+
+@theorem
+fun qLtDensePoint(p: foundations::Set, q: foundations::Set)
+    <foundations::myMem(p, myQQ()) = True ∧
+     foundations::myMem(q, myQQ()) = True ∧
+     myQLt(p, q) = True>:
+    Null<(foundations::myMem(myQQMid(p, q), myQQ()) = True ∧
+        myQLt(p, myQQMid(p, q)) = True ∧
+        myQLt(myQQMid(p, q), q) = True)> {
+    #inst[(foundations::myMem(myQQMid(p, q), myQQ()) = True ∧
+        myQLt(p, myQQMid(p, q)) = True ∧
+        myQLt(myQQMid(p, q), q) = True)]
+    #decide[(foundations::myMem(myQQMid(p, q), myQQ()) = True ∧
+        myQLt(p, myQQMid(p, q)) = True ∧
+        myQLt(myQQMid(p, q), q) = True)]
+}
+fun myZOfNat(n: foundations::Set): foundations::Set =
+    myZClass(n, foundations::myZero())
+
+fun myQQOfNat(n: foundations::Set): foundations::Set =
+    myQClass(myZOfNat(n), myZQOne())
+
+fun myQQOfNatFrac(a: foundations::Set, b: foundations::Set): foundations::Set =
+    myQClass(myZOfNat(a), myZOfNat(b))
+
+fun myQQOfNatFracSigned(a: foundations::Set, b: foundations::Set,
+                        neg: Bool): foundations::Set =
+    if (neg) { myQQNegQ(myQQOfNatFrac(a, b)) }
+    else { myQQOfNatFrac(a, b) }
+
+@theorem
+fun myQQOfNatMem(n: foundations::Set)
+    <foundations::myMem(n, foundations::myOmega()) = True>:
+    Null<foundations::myMem(myQQOfNat(n), myQQ()) = True> {
+    #inst[foundations::myMem(myQQOfNat(n), myQQ()) = True]
+    #decide[foundations::myMem(myQQOfNat(n), myQQ()) = True]
+}
+
+@theorem
+fun myQQOfNatFracMem(a: foundations::Set, b: foundations::Set)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero()>:
+    Null<foundations::myMem(myQQOfNatFrac(a, b), myQQ()) = True> {
+    #inst[foundations::myMem(myQQOfNatFrac(a, b), myQQ()) = True]
+    #decide[foundations::myMem(myQQOfNatFrac(a, b), myQQ()) = True]
+}
+
+@theorem
+fun myQQOfNatFracSignedMem(a: foundations::Set, b: foundations::Set, neg: Bool)
+    <foundations::myMem(a, foundations::myOmega()) = True ∧
+     foundations::myMem(b, foundations::myOmega()) = True ∧
+     b ≠ foundations::myZero()>:
+    Null<foundations::myMem(myQQOfNatFracSigned(a, b, neg), myQQ()) = True> {
+    #inst[foundations::myMem(myQQOfNatFracSigned(a, b, neg), myQQ()) = True]
+    #decide[foundations::myMem(myQQOfNatFracSigned(a, b, neg), myQQ()) = True]
+}
+@theorem
+fun zPosOfNat(p: foundations::Set)
+    <foundations::myMem(p, myZQuot()) = True ∧ myZPos(p) = True>:
+    Null<(∃ n. (n : foundations::Set) ∧
+        foundations::myMem(n, foundations::myOmega()) = True ∧
+        p = myZOfNat(n))> {
+    #inst[(∃ n. (n : foundations::Set) ∧
+        foundations::myMem(n, foundations::myOmega()) = True ∧
+        p = myZOfNat(n))]
+    #decide[(∃ n. (n : foundations::Set) ∧
+        foundations::myMem(n, foundations::myOmega()) = True ∧
+        p = myZOfNat(n))]
+}
+@theorem
+fun qPosOfNatFrac(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧ myQPos(q) = True>:
+    Null<(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        q = myQQOfNatFrac(a, b))> {
+    #inst[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        q = myQQOfNatFrac(a, b))]
+    #decide[(∃ a, b. (a : foundations::Set) ∧ (b : foundations::Set) ∧
+        foundations::myMem(a, foundations::myOmega()) = True ∧
+        foundations::myMem(b, foundations::myOmega()) = True ∧
+        b ≠ foundations::myZero() ∧
+        q = myQQOfNatFrac(a, b))]
+}
+@theorem
+fun qNegPos(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myQLt(q, myQQZero()) = True>:
+    Null<myQPos(myQQNegQ(q)) = True> {
+    #inst[myQPos(myQQNegQ(q)) = True]
+    #decide[myQPos(myQQNegQ(q)) = True]
+}
+
+@theorem
+fun qNegSquare(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True>:
+    Null<myQQMulQ(myQQNegQ(q), myQQNegQ(q)) = myQQMulQ(q, q)> {
+    #inst[myQQMulQ(myQQNegQ(q), myQQNegQ(q)) = myQQMulQ(q, q)]
+    #decide[myQQMulQ(myQQNegQ(q), myQQNegQ(q)) = myQQMulQ(q, q)]
+}
+@theorem
+fun qPosOfLt(q: foundations::Set)
+    <foundations::myMem(q, myQQ()) = True ∧
+     myQLt(myQQZero(), q) = True>:
+    Null<myQPos(q) = True> {
+    #inst[myQPos(q) = True]
+    #decide[myQPos(q) = True]
+}

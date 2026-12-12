@@ -1,0 +1,8 @@
+@theorem
+fun bad(e: Tm): Null<(e : #List[Nat])> {
+    axiom True
+}
+
+fun main(): IO[Null] = do {
+    print("unreachable")
+}

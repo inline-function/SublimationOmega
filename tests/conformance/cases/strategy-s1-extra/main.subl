@@ -1,0 +1,23 @@
+@theorem
+fun rwAlias(): Null<(1 + 0 = 1)> {
+    #rw[1 + 0 = 1]
+}
+
+@theorem
+fun applyAlias(): Null<(True → True)> {
+    #apply[(True → True)]
+}
+
+@theorem
+fun decideAlias(): Null<(1 + 1 = 2)> {
+    #decide[1 + 1 = 2]
+}
+
+@theorem
+fun omegaAlias(): Null<(1 + 1 = 2)> {
+    #omega[1 + 1 = 2]
+}
+
+fun main(): IO[Null] = do {
+    print("s1 extra ok")
+}

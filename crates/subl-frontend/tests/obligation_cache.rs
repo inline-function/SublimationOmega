@@ -24,6 +24,9 @@ fun main(): IO[Null] {
     )
     .expect("write source");
     subl_frontend::reset_obligation_stats();
+    // Isolate from any persistent proof cache on disk: a warm cache would
+    // short-circuit the in-memory obligation graph this test exercises.
+    subl_frontend::prover::cache::PersistentCache::disable_shared();
     let ir = subl_frontend::compile_file(&path).expect("compile");
     let errors: Vec<String> = ir
         .diags

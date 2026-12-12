@@ -1,0 +1,33 @@
+// Type codes (the "type of types" for propositions).
+//
+// `Ty` and `Tm` are abstract carriers: types and expressions are *codes*, not
+// the language's real types/terms. Subtyping and typing are Boolean relations
+// over those codes, so `T <: U` and `e : T` are ordinary propositions. This is
+// a deep embedding: it is consistent (no `Type : Type`) and keeps the
+// object-language type system separate from the meta-level type checker.
+
+@opaque type Ty
+@opaque type Tm
+
+@opaque fun mySub(a: Ty, b: Ty): Bool
+@opaque fun myHas(a: Tm, b: Ty): Bool
+/// Surface `#T` type code: the compiler maps a source type name to a `Ty` code.
+@opaque fun myTypeCode(name: Str): Ty
+
+// ── Subtyping ───────────────────────────────────────────────────────────────
+axiom ∀ T. (T : Ty) → mySub(T, T) = True
+
+axiom ∀ T, U, V. (T : Ty) → (U : Ty) → (V : Ty) →
+    mySub(T, U) = True → mySub(U, V) = True → mySub(T, V) = True
+
+// ── Typing / subsumption ────────────────────────────────────────────────────
+axiom ∀ e, T, U. (e : Tm) → (T : Ty) → (U : Ty) →
+    mySub(T, U) = True → myHas(e, T) = True → myHas(e, U) = True
+
+// ── The effect of subtyping on expressions ──────────────────────────────────
+@theorem
+fun myHasMono(e: Tm, T: Ty, U: Ty)
+    <mySub(T, U) = True ∧ myHas(e, T) = True>:
+    Null<myHas(e, U) = True> {
+    #decide[myHas(e, U) = True]
+}

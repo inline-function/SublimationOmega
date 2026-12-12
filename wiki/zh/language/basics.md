@@ -216,6 +216,30 @@ true
 true
 ```
 
+## 保留字与运算符
+
+以下标识符是关键字，不能用作变量名、字段名或模块名：
+
+```text
+fun struct type trait axiom theorem root impure mut var
+if else when do is with apply run return by
+forall exists True False Null
+```
+
+`@root` / `@theorem` 里的 `root`、`theorem` 也只作为注解出现。模块名与挂载名避免使用这些词。
+
+常用运算符：
+
+| 运算符 | 含义 | 备注 |
+|---|---|---|
+| `+ - * /` | 算术 | `/` 默认得到 `Rat`；需要整除时显式标注 `Nat` |
+| `%` | 取模 | 只支持 `Nat` / `Int` |
+| `-x` | 一元负号 | 结果是 `Int`；`Rat` 操作数保持 `Rat` |
+| `!p` | 逻辑非 | `p` 必须是 `Bool` |
+| `s[i]` | 字符串下标 | `i : Nat`，返回单字符 `Str`；需要挂载 stdlib |
+| `== != < <= > >=` | 比较 | |
+| `&& \|\|` | 布尔连接 | 不能把运算符单独留在行尾 |
+
 ## 已验证
 
 - 探针：`target/wiki-verify/basics/main.subl`

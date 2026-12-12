@@ -1,0 +1,8 @@
+@theorem
+fun rwOccurrenceMissing(): Null<(0 + 0 = 0)> {
+    #rw[0 + 0 = 0]@99
+}
+
+fun main(): IO[Null] = do {
+    print("unreachable")
+}

@@ -1,0 +1,12 @@
+// Type codes: subtyping affects the typing judgment for expressions.
+@theorem
+fun effect(e: foundations::Tm, T: foundations::Ty, U: foundations::Ty)
+    <foundations::mySub(T, U) = True ∧ foundations::myHas(e, T) = True>:
+    Null<foundations::myHas(e, U) = True> {
+    foundations::myHasMono(e, T, U)
+    #auto[foundations::myHas(e, U) = True]
+}
+
+fun main(): IO[Null] = do {
+    print("typecode ok")
+}

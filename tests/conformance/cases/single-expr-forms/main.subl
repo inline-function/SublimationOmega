@@ -1,0 +1,9 @@
+fun main(): IO[Null] = do {
+    var r = { a = 2, b = 3 => a * b }
+    var s = { p ∧ q by {
+        axiom p
+        axiom q
+        ∴ p ∧ q
+    } => 7 }
+    print(toStr(r + s))
+}

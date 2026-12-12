@@ -73,6 +73,7 @@ fn run_case(case: &Path) {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "<unknown>".to_string());
+    eprintln!("[conformance] start {name}");
 
     let ir = if case.join(".settings").exists() {
         subl_frontend::compile_project(case)
@@ -147,6 +148,7 @@ fn run_case(case: &Path) {
         expected_stdout.trim_end(),
         "{name}: stdout mismatch"
     );
+    eprintln!("[conformance] done {name}");
 }
 
 fn read_lines(path: &Path) -> Vec<String> {

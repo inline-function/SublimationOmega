@@ -157,9 +157,9 @@ fun main(): IO[Null] = do {
     axiom ∀ k. T<k> → U<k>
     axiom P<0>
     ∴ U<0>
-    #forward[U<0>]
-    #backward[U<0>]
-    #resolution[U<0>]
+    #blast[U<0>]
+    #blast[U<0>]
+    #blast[U<0>]
 
     // `is` narrowing and recursive definitional unfolding.
     var tree = Node(Leaf(1), Leaf(2))
@@ -189,7 +189,7 @@ fun main(): IO[Null] = do {
     #ring[2 * 2 = 4]
     #linarith[1 + 1 = 2]
     #auto[x = 0]
-    #peano[∀ k. (k : Nat) → k + 0 = k]
+    #induction[∀ k. (k : Nat) → k + 0 = k]
 
     // Automatic Nat induction.
     ∴ ∀ k. (k : Nat) → 2 * k >= k

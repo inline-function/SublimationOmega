@@ -1,0 +1,13 @@
+@theorem
+fun inductionAlias(): Null<(∀ n. (n : Nat) → n + 0 = n)> {
+    #induction[∀ n. (n : Nat) → n + 0 = n]
+}
+
+@theorem
+fun blastAlias(): Null<(True → True)> {
+    #blast[(True → True)]
+}
+
+fun main(): IO[Null] = do {
+    print("s1 ok")
+}
