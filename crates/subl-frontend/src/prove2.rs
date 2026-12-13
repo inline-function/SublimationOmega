@@ -4228,14 +4228,48 @@ fn definitional_prove_depth(
     if non_eq && inequality_instances.is_empty() {
         // Without a quantified hypothesis, allow only a tightly bounded
         // unfolding pass. This proves ground base cases while preventing
-        // divergence on recursive predicates such as `tri`.
-        return prove_inequality_without_hypothesis(ctx, facts, goal);
+        // divergence on recursive predicates such as `tri`. Fall through when
+        // it fails: the unfolded goal may be a conditional whose branches are
+        // separately provable (`listTake` dispatching on `count == 0`).
+        if prove_inequality_without_hypothesis(ctx, facts, goal) {
+            return true;
+        }
     }
     let augmented: Vec<Prop> = facts
         .iter()
         .cloned()
         .chain(inequality_instances.iter().cloned())
         .collect();
+    // Applications of `Nat`-returning functions are non-negative
+    // (`0 <= listLength(t)`). Collect them from the goal and the instantiated
+    // hypotheses — the induction hypothesis carries the `len(t)` atom the
+    // arithmetic backend needs, and these facts feed arithmetic only, never
+    // the rewriter (a protected term that unifies with the goal would block
+    // the unfolding the guard split depends on).
+    let arith_facts: Vec<Prop> = augmented
+        .iter()
+        .cloned()
+        .chain(nat_app_nonneg_facts(
+            ctx,
+            &[goal.clone()]
+                .into_iter()
+                .chain(inequality_instances.iter().cloned())
+                .collect::<Vec<_>>(),
+        ))
+        .collect();
+    let arith_facts = arith_facts.as_slice();
+    // A goal may already be an arithmetic consequence of an instantiated
+    // quantified hypothesis — e.g. an induction hypothesis used at a
+    // decremented argument, `1 + len(listTake(t, count - 1)) <= count` from
+    // `∀n. len(listTake(t, n)) <= n`. The rewrite below unfolds the recursive
+    // call one more level and hides the matching atom, so decide the goal
+    // before rewriting it away.
+    if non_eq && arithmetic_prove(arith_facts, goal, None) {
+        if trace {
+            eprintln!("[def] arithmetic pre-rewrite");
+        }
+        return true;
+    }
     let rule_facts: &[Prop] = if non_eq { &augmented } else { facts };
     let rules = collect_definitional_rules(ctx, rule_facts, goal);
     let generic_rules: Vec<EqRule> = rules
@@ -4252,7 +4286,7 @@ fn definitional_prove_depth(
     let protected = if non_eq {
         let mut terms = Vec::new();
         let mut fresh = 0u32;
-        for fact in &augmented {
+        for fact in facts {
             collect_protected_terms(fact, &mut terms, &mut fresh);
         }
         terms
@@ -4405,11 +4439,10 @@ fn definitional_prove_depth(
             eprintln!("[def] fact-scan done scanned={scanned}");
         }
     }
-    let arithmetic_facts: &[Prop] = &augmented;
-    let checked = arithmetic_prove(arithmetic_facts, &rewritten, None)
+    let checked = arithmetic_prove(arith_facts, &rewritten, None)
         || ring_prove(&rewritten)
         || simp_prove(&rewritten)
-        || farkas_certificates(arithmetic_facts, &rewritten, None).is_some();
+        || farkas_certificates(arith_facts, &rewritten, None).is_some();
     if checked {
         return true;
     }
@@ -7267,9 +7300,16 @@ fn bool_contradiction(facts: &[Prop]) -> bool {
     false
 }
 /// Copy `facts` extended with `v >= 0` for every `Nat`-typed variable in
-/// scope. `Nat` cannot be negative, but the arithmetic backends only see that
-/// when an implication premise introduces the name themselves.
-fn nat_nonneg_facts(types: &TypeTable, facts: &[Prop], span: Span) -> Vec<Prop> {
+/// scope, plus `0 <= f(args)` for every application of a function whose
+/// declared return type is `Nat` that appears in the goal or the facts.
+/// `Nat` cannot be negative, but the arithmetic backends only see that when
+/// an implication premise introduces the name themselves.
+fn nat_nonneg_facts(
+    _ctx: &ProofCtx<'_>,
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+) -> Vec<Prop> {
     let Some(nat_ty) = types.prim_id(Prim::Nat) else {
         return facts.to_vec();
     };
@@ -7303,10 +7343,139 @@ fn nat_nonneg_facts(types: &TypeTable, facts: &[Prop], span: Span) -> Vec<Prop> 
                 lhs: Term::Var(name.clone()),
                 rhs: Term::Nat(0),
             },
-            span,
+            span: goal.span,
         });
     }
     out
+}
+
+/// `0 <= f(args)` facts for every application, in the given props, of a
+/// function whose declared return type is exactly `Nat`. Such an application
+/// denotes a `Nat` value, and `Nat` cannot be negative.
+fn nat_app_nonneg_facts(ctx: &ProofCtx<'_>, props: &[Prop]) -> Vec<Prop> {
+    let mut terms = Vec::new();
+    for prop in props {
+        collect_prop_terms(prop, &mut terms);
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for term in terms {
+        let Term::App { func, .. } = &term else {
+            continue;
+        };
+        let Term::Var(name) = func.as_ref() else {
+            continue;
+        };
+        if !ctx.nat_returning.contains(name) || !seen.insert(term.clone()) {
+            continue;
+        }
+        out.push(Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Le,
+                lhs: Term::Nat(0),
+                rhs: term,
+            },
+            span: props.first().map_or(goal_span_default(), |prop| prop.span),
+        });
+    }
+    out
+}
+
+fn goal_span_default() -> Span {
+    Span::new(subl_ir::FileId(0), 0, 0)
+}
+
+/// Names bound by the proposition's own quantifiers (`∀`/`∃`, including the
+/// propositional variants).
+fn collect_bound_names(prop: &Prop, out: &mut BTreeSet<String>) {
+    match &prop.kind {
+        PropKind::Forall { name, body, .. }
+        | PropKind::Exists { name, body, .. }
+        | PropKind::ForallProp { name, body }
+        | PropKind::ExistsProp { name, body } => {
+            out.insert(name.clone());
+            collect_bound_names(body, out);
+        }
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => {
+            collect_bound_names(left, out);
+            collect_bound_names(right, out);
+        }
+        PropKind::Not(inner) => collect_bound_names(inner, out),
+        _ => {}
+    }
+}
+
+/// The induction hypothesis with its free numeric parameters universally
+/// quantified. A container method recurses with a decremented or otherwise
+/// varied argument (`listTake(t, count - 1)`), so the hypothesis for the tail
+/// must be reusable at those arguments; the fixed-parameter instance is only
+/// strong enough when the recursive call passes the parameter through.
+///
+/// Only `Nat`/`Int`-typed variables with source names are generalized: prover
+/// witnesses (`__qv*`, `__u*`) denote fixed constants for this goal, and
+/// generalizing those would claim more than the induction principle gives.
+fn generalized_hypothesis(
+    ctx: &ProofCtx<'_>,
+    types: &TypeTable,
+    facts: &[Prop],
+    hypothesis: &Prop,
+) -> Option<Prop> {
+    let numeric_ty =
+        |ty: TypeId| types.prim_id(Prim::Nat) == Some(ty) || types.prim_id(Prim::Int) == Some(ty);
+    let mut typed: BTreeMap<String, TypeId> = BTreeMap::new();
+    for fact in facts {
+        if let PropKind::TypeOf {
+            term: Term::Var(name),
+            ty,
+        } = &fact.kind
+        {
+            if numeric_ty(*ty) && !name.starts_with("__") {
+                typed.insert(name.clone(), *ty);
+            }
+        }
+    }
+    let mut bound = BTreeSet::new();
+    collect_bound_names(hypothesis, &mut bound);
+    let mut terms = Vec::new();
+    collect_prop_terms(hypothesis, &mut terms);
+    let mut free: Vec<String> = terms
+        .into_iter()
+        .filter_map(|term| match term {
+            Term::Var(name) if !name.starts_with("__") => Some(name),
+            _ => None,
+        })
+        .filter(|name| !bound.contains(name) && typed.contains_key(name))
+        .collect();
+    free.sort();
+    free.dedup();
+    if free.is_empty() {
+        return None;
+    }
+    let mut current = hypothesis.clone();
+    for name in free {
+        let ty = typed[&name];
+        // Bind under a generated name: an instantiation candidate such as
+        // `count - 1` mentions the source name, and the candidate filter in
+        // `instantiate_inequality_facts` rejects terms that mention the
+        // binder (a capture guard). A fresh name lets the hypothesis be
+        // instantiated at the decremented argument the recursion uses.
+        let binder = ctx.fresh_quantifier();
+        let mut map = BTreeMap::new();
+        map.insert(name.clone(), Term::Var(binder.clone()));
+        current = subst_prop_with(&current, &map);
+        current = Prop {
+            kind: PropKind::Forall {
+                name: binder,
+                ty,
+                body: Box::new(current),
+            },
+            span: hypothesis.span,
+        };
+    }
+    Some(current)
 }
 
 /// Structural induction over a container-typed variable appearing free in
@@ -7405,7 +7574,14 @@ fn adt_term_induction(
             if type_head_def_of(types, field.ty) == Some(def) {
                 let mut map = BTreeMap::new();
                 map.insert(name.clone(), term.clone());
-                case_facts.push(subst_prop_with(&expanded, &map));
+                let hypothesis = subst_prop_with(&expanded, &map);
+                case_facts.push(hypothesis.clone());
+                // The recursive call may vary a numeric parameter
+                // (`listTake(t, count - 1)`), so the hypothesis must also be
+                // available at those arguments, not only at the fixed `count`.
+                if let Some(generalized) = generalized_hypothesis(ctx, types, facts, &hypothesis) {
+                    case_facts.push(generalized);
+                }
             }
             case_facts.push(type_fact(term.clone(), field.ty, goal.span));
             args.push(term);
@@ -7539,7 +7715,7 @@ fn prove_theory(
     // learn that when an implication premise happens to introduce the name.
     // Expose it once for every Nat-typed variable in scope so goals such as
     // `listLength(listTake(Nil, count)) <= count` close.
-    let facts: Vec<Prop> = nat_nonneg_facts(types, facts, goal.span);
+    let facts: Vec<Prop> = nat_nonneg_facts(ctx, types, facts, goal);
     let facts = facts.as_slice();
     if quantifier_prove(ctx, types, facts, goal, self_term, nat_ty, 0) {
         return true;
@@ -10185,7 +10361,8 @@ mod tests {
             },
             span: Span::new(FileId(0), 0, 0),
         }];
-        let out = nat_nonneg_facts(&types, &facts, Span::new(FileId(0), 0, 0));
+        let ctx = compat_test_ctx();
+        let out = nat_nonneg_facts(&ctx, &types, &facts, &facts[0]);
         assert_eq!(out.len(), 2);
         assert!(matches!(
             &out[1].kind,
@@ -10196,8 +10373,51 @@ mod tests {
             } if name == "count"
         ));
         // Idempotent: a second pass must not duplicate the fact.
-        let again = nat_nonneg_facts(&types, &out, Span::new(FileId(0), 0, 0));
+        let again = nat_nonneg_facts(&ctx, &types, &out, &out[0]);
         assert_eq!(again.len(), 2);
+    }
+
+    #[test]
+    fn generalized_hypothesis_quantifies_nat_parameters_under_a_fresh_name() {
+        // `listLength(listTake(t, count)) <= count` generalizes to
+        // `∀ fresh. ... count/fresh ...`: the binder must be a generated name
+        // (the source `count` occurs in candidates such as `count - 1`, which
+        // the instantiation filter rejects when the binder keeps that name).
+        let types = TypeTable::default();
+        let nat_ty = types.prim_id(Prim::Nat).expect("default table has Nat");
+        let facts = vec![Prop {
+            kind: PropKind::TypeOf {
+                term: Term::Var("count".to_string()),
+                ty: nat_ty,
+            },
+            span: Span::new(FileId(0), 0, 0),
+        }];
+        let hypothesis = Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Le,
+                lhs: Term::App {
+                    func: Box::new(Term::Var("stdlib.listLength".to_string())),
+                    args: vec![Term::Var("t".to_string())],
+                },
+                rhs: Term::Var("count".to_string()),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let ctx = compat_test_ctx();
+        let generalized = generalized_hypothesis(&ctx, &types, &facts, &hypothesis)
+            .expect("Nat parameter is generalized");
+        let PropKind::Forall { name, ty, body } = &generalized.kind else {
+            panic!("expected a universally quantified hypothesis");
+        };
+        assert!(name.starts_with("__"));
+        assert_eq!(*ty, nat_ty);
+        // The body no longer mentions the source name.
+        let mut terms = Vec::new();
+        collect_prop_terms(body, &mut terms);
+        assert!(!terms.is_empty());
+        assert!(!terms
+            .iter()
+            .any(|term| matches!(term, Term::Var(v) if v == "count")));
     }
 
     #[test]

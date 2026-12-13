@@ -7,28 +7,38 @@
 > 目前仍是体内 `axiom`（治理上按未证明处理）；`first/last/get` 有意没有契约。
 >
 > **2026-12-13 更新**：新增的 `adt_term_induction`（commit `3861a34`，
-> 对命题中容器类型变量做结构归纳）已能在**去掉 axiom 的探针拷贝**上证明
-> 16 条中的 12 条以上（含 `append`/`filter`/`map` 的成员与 `keep<e>` 后件；
+> 对命题中容器类型变量做结构归纳）加上本轮的归纳假设泛化与 `if` 分支
+> 拆分修复，已能在**去掉 axiom 的探针拷贝**上证明 16 条中的 **14 条**
+> （`append`/`map` 全部、`filter` 3/4、`take`/`drop` 全部；
 > 复现：复制 `stdlib` 后删掉对应 `axiom` 行，`check` 一个挂载该拷贝的项目）。
 > stdlib 源码暂不动，因为剩余后件仍需要 axiom。
 >
 > 剩余需要新机制（均已在探针上定位到失败形态）：
 > - `reverse` 的两条成员后件：`listReverse` 走 `listReverseOnto(xs, acc)`
 >   accumulator，需要对**二元**辅助函数归纳（归纳假设要带 `acc` 参数）；
-> - `take`/`drop` 的 `listLength($) <= …`：已追到三处机制缺口
->   （`adt_term_induction` 的归纳假设没有按自由参数泛化，`definitional` 的
->   无假设早退路径绕过了 `if` 分支拆分，`if` 分支拆分不跟踪分支条件）；
-> - `map` 的 `f(x) ∈ $` 与 `filter` 的合取前提后件（`(e ∈ self ∧ e ∈ $) → keep<e>`）：
->   需要命题等式分情况（`x == h` 与 `x ∈ t` 拆开各自证明）与合取前提的
->   definitionally-false 检查。
+> - `filter` 的合取前提后件（`(e ∈ self ∧ e ∈ $) → keep<e>`）：`Nil` 情形已
+>   闭合（合取前提 vacuous 检查），`Cons` 情形还需对 `e == h` / `keep(h)`
+>   做命题级分支推理（`listMem(e, Cons(h,t))` 与 `listFilter` 内部都是 `if`）；
+> - `map` 的 `f(x) ∈ $`：需要同样的等式分情况。
 >
-> **2026-12-13 追加**：`prove_theory` 现在为作用域内每个 `Nat` 变量注入
+> **2026-12-13 追加（第二轮）**：`take`/`drop` 的 `listLength($) <= …` 三条
+> 后件已可证（探针 `ok`），16 条中可证 **14/16**。四处机制改动：
+> 1. `adt_term_induction` 的归纳假设现在对自由 `Nat` 参数泛化（换用新生成的
+>    绑定名），递归把参数减一时的实例化才能成立；
+> 2. `definitional_prove_depth` 的无量化假设早退路径改为失败后继续走完整
+>    流程（否则 `if` 分支拆分永远不执行）；
+> 3. 重排算术尝试：在改写**之前**用实例化后的归纳假设试一次算术，并在此处
+>    （而非全局事实集）补充 `Nat` 返回函数应用的非负性 `0 <= f(args)`；
+> 4. 受保护项改回只从原始事实计算（实例化的命题会经合一保护目标项、
+>    反而挡住 `if` 所需的展开）。
+> 回归：`cargo test -p subl-frontend` 全绿、`examples/proofs/context-filter`
+> ok、clippy 0 警告。
+>
+> **2026-12-13 追加（第一轮）**：`prove_theory` 现在为作用域内每个 `Nat` 变量注入
 > `v >= 0`（此前只有蕴含前提引入的名字才会注入），容器归纳的 `Nil` 基例
 > （如 `listLength(listTake(Nil, count)) <= count`）因此闭合；
 > `structural_prove` 的 vacuous-premise 检查扩展到合取前提的每个合取项
 > （`(e ∈ Nil ∧ e ∈ $) → keep<e>` 的 `Nil` 情形因此闭合）。
-> 16 条中可证仍为 12 条（失败函数仍是 `filter` 的合取前提后件、`reverse`、
-> `take`、`drop` 四处），无回归（`cargo test -p subl-frontend` 全绿）。
 >
 > 已知性能回归：`target/mini2` 冷跑约 **1,151,239 ms**（基线约 20 s，~57×），
 > errors=0。用户已决定**暂不优化**，留给下一轮编译器重构。
