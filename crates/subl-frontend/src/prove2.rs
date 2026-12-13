@@ -7154,7 +7154,11 @@ fn structural_prove(
                 rhs,
             } = &premise_value.kind
             {
-                if bool_equality_value(ctx, lhs, rhs, facts) == Some(false) {
+                let value = bool_equality_value(ctx, lhs, rhs, facts);
+                if std::env::var_os("SUBL_INDUCT_TRACE").is_some() {
+                    eprintln!("[induct]   vacuous-premise {lhs:?} = {rhs:?} => {value:?}");
+                }
+                if value == Some(false) {
                     return true;
                 }
             }
@@ -7245,6 +7249,209 @@ fn bool_contradiction(facts: &[Prop]) -> bool {
     }
     false
 }
+/// Structural induction over a container-typed variable appearing free in
+/// the goal.
+///
+/// Container postconditions are quantified over the *element*
+/// (`∀ e. (e : T) → …`), so the built-in `adt_induction` (keyed on the
+/// quantifier's domain) sees the abstract element type and stops. The real
+/// inductive variable is the container term (`self`), which the quantifier
+/// machinery never touches. This rule finds a goal-mentioned variable whose
+/// known type is a non-trivial union, case-splits it over the union's
+/// constructors, and for recursive fields contributes the induction
+/// hypothesis (the same goal under the recursive field).
+fn adt_term_induction(
+    ctx: &ProofCtx<'_>,
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    self_term: Option<&Term>,
+    nat_ty: TypeId,
+    depth: usize,
+) -> bool {
+    if depth > 2 || ctx.wall_budget_expired() {
+        return false;
+    }
+    let trace = std::env::var_os("SUBL_INDUCT_TRACE").is_some();
+    // Candidate variables: known to inhabit a non-trivial union.
+    let mut candidates: Vec<(String, TypeId)> = Vec::new();
+    for fact in facts {
+        let PropKind::TypeOf {
+            term: Term::Var(name),
+            ty,
+        } = &fact.kind
+        else {
+            continue;
+        };
+        let Some(def) = type_head_def_of(types, *ty) else {
+            continue;
+        };
+        let Some(union) = types.union_def(def) else {
+            continue;
+        };
+        if union.members.len() >= 2 {
+            candidates.push((name.clone(), *ty));
+        }
+    }
+    if candidates.is_empty() {
+        return false;
+    }
+    // Only split a variable the goal actually mentions.
+    let mut goal_terms: Vec<Term> = Vec::new();
+    collect_prop_terms(goal, &mut goal_terms);
+    let goal_vars: BTreeSet<String> = goal_terms
+        .into_iter()
+        .filter_map(|term| match term {
+            Term::Var(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    let Some((name, ty)) = candidates
+        .into_iter()
+        .find(|(name, _)| goal_vars.contains(name))
+    else {
+        return false;
+    };
+    let Some(def) = type_head_def_of(types, ty) else {
+        return false;
+    };
+    let Some(union) = types.union_def(def) else {
+        return false;
+    };
+    if trace {
+        eprintln!("[induct] term-split var={name} body={goal:?}");
+    }
+    // `$` must expand consistently before the variable is substituted, so
+    // that `self → Cons(h, t)` also rewrites inside the return term.
+    let expanded = subst_self(goal, self_term);
+    for member in &union.members {
+        // Each constructor case gets a fresh step budget: the searches that
+        // ran before this rule (quantifier unfolding, structural rules)
+        // already consumed the window, and without steps the definitional
+        // rules stay uncollected and even a vacuous premise cannot be
+        // recognised.
+        session().budget.refill();
+        let Some(constructor_def) = type_head_def_of(types, *member) else {
+            return false;
+        };
+        let Some(constructor) = types.struct_def(constructor_def) else {
+            return false;
+        };
+        let mut case_facts = facts.to_vec();
+        let mut args = Vec::new();
+        for field in &constructor.fields {
+            let variable = ctx.fresh_quantifier();
+            let term = Term::Var(variable);
+            if type_head_def_of(types, field.ty) == Some(def) {
+                let mut map = BTreeMap::new();
+                map.insert(name.clone(), term.clone());
+                case_facts.push(subst_prop_with(&expanded, &map));
+            }
+            case_facts.push(type_fact(term.clone(), field.ty, goal.span));
+            args.push(term);
+        }
+        let constructor_term = if args.is_empty() {
+            Term::Var(constructor.name.clone())
+        } else {
+            Term::App {
+                func: Box::new(Term::Var(constructor.name.clone())),
+                args,
+            }
+        };
+        case_facts.push(type_fact(constructor_term.clone(), ty, goal.span));
+        // Assumed premises (pushed by `structural_prove` when it split an
+        // implication) still mention the variable; rewrite them to this
+        // constructor so a premise that is definitionally false here (e.g.
+        // `e ∈ Nil`) makes the whole case vacuous.
+        let mut replacement = BTreeMap::new();
+        replacement.insert(name.clone(), constructor_term.clone());
+        let mut mentions = BTreeSet::new();
+        mentions.insert(name.clone());
+        for fact in facts {
+            if prop_mentions_name(fact, &mentions) {
+                case_facts.push(subst_prop_with(fact, &replacement));
+            }
+        }
+        // A premise that evaluates to false under this constructor discharges
+        // the case outright.
+        let vacuous = case_facts.iter().any(|fact| {
+            if let PropKind::Rel {
+                op: RelOp::Eq,
+                lhs,
+                rhs,
+            } = &fact.kind
+            {
+                bool_equality_value(ctx, lhs, rhs, &case_facts) == Some(false)
+            } else {
+                false
+            }
+        });
+        if trace && vacuous {
+            eprintln!("[induct] term-case {} vacuous", constructor.name);
+        }
+        if vacuous {
+            continue;
+        }
+        let mut map = BTreeMap::new();
+        map.insert(name.clone(), constructor_term.clone());
+        let instance = subst_prop_with(&expanded, &map);
+        if trace {
+            eprintln!(
+                "[induct] term-case {} => {}",
+                constructor.name,
+                brief_prop(&instance)
+            );
+            eprintln!(
+                "[induct]   eq-rules={}",
+                generic_definition_rules(ctx, &case_facts).len()
+            );
+            for (i, f) in case_facts.iter().enumerate() {
+                let s = format!("{f:?}");
+                if s.contains("\"stdlib.listMem\"") && s.contains("Match") {
+                    eprintln!(
+                        "[induct]   fact{i}: {}",
+                        s.chars().take(260).collect::<String>()
+                    );
+                }
+            }
+            // Diagnose the vacuous-premise path for constructor cases.
+            let mut cursor = &instance;
+            while let PropKind::Forall { body, .. } = &cursor.kind {
+                cursor = body;
+            }
+            while let PropKind::Implies(premise, conclusion) = &cursor.kind {
+                if let PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs,
+                    rhs,
+                } = &premise.kind
+                {
+                    eprintln!(
+                        "[induct]   outer-premise bool_equality={:?}",
+                        bool_equality_value(ctx, lhs, rhs, &case_facts)
+                    );
+                }
+                cursor = conclusion;
+            }
+        }
+        if !prove_side(
+            ctx,
+            types,
+            &case_facts,
+            &instance,
+            self_term,
+            nat_ty,
+            depth + 1,
+        ) {
+            if trace {
+                eprintln!("[induct] term-case failed: {}", brief_prop(&instance));
+            }
+            return false;
+        }
+    }
+    true
+}
+
 fn prove_theory(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -7272,6 +7479,9 @@ fn prove_theory(
         return true;
     }
     if structural_prove(ctx, types, facts, goal, self_term, nat_ty, 0) {
+        return true;
+    }
+    if adt_term_induction(ctx, types, facts, goal, self_term, nat_ty, 0) {
         return true;
     }
     if std::env::var_os("SUBL_THEORY_TRACE").is_some() {
@@ -9893,6 +10103,74 @@ mod tests {
             kind: PropKind::Atom(name.to_string()),
             span: Span::new(FileId(0), 0, 0),
         }
+    }
+
+    #[test]
+    fn bool_equality_value_unfolds_list_mem_on_nil() {
+        // `∀ x xs. listMem(x, xs) = match xs { Nil -> false; … }` as a fact,
+        // then `listMem(e, Nil) = True` must be recognized as definitionally
+        // false (the vacuous premise of the Nil case in container induction).
+        use subl_ir::{MatchArm, TermPattern};
+        let nil_arm = MatchArm {
+            pattern: TermPattern::Ctor {
+                name: "stdlib.Nil".to_string(),
+                bindings: Vec::new(),
+            },
+            guard: None,
+            body: Term::Bool(false),
+        };
+        let cons_arm = MatchArm {
+            pattern: TermPattern::Ctor {
+                name: "stdlib.Cons".to_string(),
+                bindings: vec!["h".to_string(), "t".to_string()],
+            },
+            guard: None,
+            body: Term::Var("h".to_string()),
+        };
+        let definition = Prop {
+            kind: PropKind::Forall {
+                name: "x".to_string(),
+                ty: TypeId(0),
+                body: Box::new(Prop {
+                    kind: PropKind::Forall {
+                        name: "xs".to_string(),
+                        ty: TypeId(0),
+                        body: Box::new(Prop {
+                            kind: PropKind::Rel {
+                                op: RelOp::Eq,
+                                lhs: Term::App {
+                                    func: Box::new(Term::Var("stdlib.listMem".to_string())),
+                                    args: vec![
+                                        Term::Var("x".to_string()),
+                                        Term::Var("xs".to_string()),
+                                    ],
+                                },
+                                rhs: Term::Match {
+                                    scrutinee: Box::new(Term::Var("xs".to_string())),
+                                    arms: vec![nil_arm, cons_arm],
+                                },
+                            },
+                            span: Span::new(FileId(0), 0, 0),
+                        }),
+                    },
+                    span: Span::new(FileId(0), 0, 0),
+                }),
+            },
+            span: Span::new(FileId(0), 0, 0),
+        };
+        let facts = vec![definition];
+        let lhs = Term::App {
+            func: Box::new(Term::Var("stdlib.listMem".to_string())),
+            args: vec![
+                Term::Var("e".to_string()),
+                Term::Var("stdlib.Nil".to_string()),
+            ],
+        };
+        let ctx = compat_test_ctx();
+        assert_eq!(
+            bool_equality_value(&ctx, &lhs, &Term::Bool(true), &facts),
+            Some(false)
+        );
     }
 
     fn implies(left: Prop, right: Prop) -> Prop {
