@@ -1,7 +1,7 @@
 struct Box[T](value: T)
 
 fun unbox[T](b: Box[T]): T = when(b) {
-    is Box(v) -> do {
+    is Box(v) :> {
         ∴ v : Str
         v
     }

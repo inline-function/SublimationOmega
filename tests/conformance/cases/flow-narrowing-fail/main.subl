@@ -3,7 +3,7 @@ struct Rect(width: Nat, height: Nat)
 type Shape = Circle | Rect
 
 fun bad(s: Shape): Nat = when(s) {
-    is Circle(r) -> do {
+    is Circle(r) :> {
         var width = s.width
         r
     }
