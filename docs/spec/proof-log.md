@@ -52,6 +52,23 @@
 剩余：foundations/recur.subl 的 15 个重嵌套 obtain（规范明示须逐文件人工核）、
 `∵` 两段式 13 处、`:>` 55 处、块体函数与 `var`；阶段三删旧路径。
 
+## 2026-12-14 阶段二语料迁移汇总 / stage-2 migration summary
+
+本节把 conformance + examples 的旧语法逐类改写为新单表达式语法，每一步都按
+expect/oracle 逐文件验证（错例保留期望错误码）：
+
+| 类 | 迁移 | 结果 |
+|---|---|---|
+| `obtain` | `{ ∃ x . P => Q }` | 4/4 conformance（含 `E-OBTAIN-NOT-EXISTS` 期望错例）；foundations/recur 的 15 处待人工核 |
+| `∵` 两段式 | 删除 / 三段 `\|` 形 | 6 conformance + 2 examples |
+| `:>` when 分支 | `-> do { … }` | 21/26（值位置分支 4 个保留：`do` 是 `IO[T]` 类型，纯值分支无单表达式等价——单表达式设计缺口） |
+| IO 块体函数 | `= do { … }` | 110 文件 |
+| 纯值块体 | `= { a = e => v }` / `= v` | 3 处（其余多为 `Null<post>` 证明体/嵌套控制流，无等价形） |
+| 翻转用例 | `prove-recursive-function-fail` → 成功用例 | `tri(n) >= 0` 随 Nat 非负性工作变为可证 |
+
+主要未迁项（`do` IO 类型限制 + 证明体表达式化缺位）：`Null<post>` 函数的
+`axiom True` 风格证明体、控制流块、`var` 3 处（stdlib）。
+
 ## 记录表 / Run Table
 
 | 时间 | 验证 | 结果 | 耗时/进度 | 产物 |
@@ -71,3 +88,4 @@
 | 2026-12-14 01:30 | `:>` when 分支迁移 21/26 可迁移 | ok（4 个值位置分支保留 `:>`：`do` 是 IO 类型，无单表达式等价——设计缺口待定） | - | commit `4c754f0` |
 | 2026-12-14 01:35 | IO 块体函数迁移 110 文件 → `= do { … }` | ok（错误码全比对通过） | - | commit `91ba0cf` |
 | 2026-12-14 01:35 | `prove-recursive-function-fail` 翻转为成功（证明器增强） | 改为成功用例 | - | 同上 |
+| 2026-12-14 01:45 | 纯值块体迁移（绑定块/单表达式形态） | ok | - | commit `abb9ee6` |
