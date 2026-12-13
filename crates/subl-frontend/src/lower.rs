@@ -2616,6 +2616,7 @@ fn lower_inner(
             proven_fact_modules: Vec::new(),
             strategy_facts: Vec::new(),
             last_facts: Vec::new(),
+            last_local_names: BTreeMap::new(),
             assertion_facts: Vec::new(),
             last_assertions: Vec::new(),
             proven_theorems: BTreeSet::new(),
@@ -3002,6 +3003,13 @@ struct Lowerer<'a> {
     /// Propositions proven by `#strategy[...]` in the current function body.
     strategy_facts: Vec<Prop>,
     last_facts: Vec<Prop>,
+    /// Name map of the most recently lowered block, kept alongside
+    /// `last_facts` so the function-level postcondition check can still
+    /// resolve block-local bindings to their unique HIR names (e.g. `p`
+    /// → `p#124`). Without it, goal terms keep the surface name while the
+    /// facts injected inside the block use the unique one, and the two
+    /// never match.
+    last_local_names: BTreeMap<String, String>,
     /// Conclusions of `∴` / `∵` statements proven directly in the current
     /// block. They are scoped like local facts but must survive the block's
     /// fact truncation so the function postcondition can use them.
@@ -3417,6 +3425,10 @@ impl<'a> Lowerer<'a> {
                         .filter(|prop| prop_mentions_companion(prop))
                         .cloned(),
                 );
+                // Restore the body block's name map so postcondition checking
+                // resolves block-local bindings to their unique HIR names.
+                self.local_names
+                    .extend(std::mem::take(&mut self.last_local_names));
             }
             let strategy_mark = self.facts.len();
             self.facts.extend(self.strategy_facts.iter().cloned());
@@ -3907,6 +3919,16 @@ impl<'a> Lowerer<'a> {
             &fun.ret,
             self.diags,
         );
+        // Local functions live in a block, so the surrounding locals and the
+        // module's function/struct signatures are all visible from their
+        // contracts. Without `names`, propositions using `∈` would reject the
+        // local function outright (E-IN-UNSUPPORTED).
+        let term_names = TermNames {
+            module: &self.current_module,
+            sigs: self.sigs,
+            structs: self.structs,
+            locals: Some(&self.locals),
+        };
         let mut pre = match &fun.pre {
             Some(ast) => prop_of_ast(
                 ast,
@@ -3916,7 +3938,7 @@ impl<'a> Lowerer<'a> {
                 &self.current_module,
                 &local_map,
                 self.diags,
-                None,
+                Some(&term_names),
             )
             .into_iter()
             .collect(),
@@ -3931,7 +3953,7 @@ impl<'a> Lowerer<'a> {
                 &self.current_module,
                 &local_map,
                 self.diags,
-                None,
+                Some(&term_names),
             )
             .into_iter()
             .collect(),
@@ -7215,15 +7237,6 @@ impl<'a> Lowerer<'a> {
                 if !checked_term {
                     for goal in goals {
                         if !self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
-                            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
-                                eprintln!("[debug-facts] blk-goal={goal:?}");
-                                for (i, fact) in self.facts.iter().enumerate() {
-                                    let s = format!("{fact:?}");
-                                    if s.contains("filter") || s.contains("Filter") {
-                                        eprintln!("[debug-facts] {i}: {s}");
-                                    }
-                                }
-                            }
                             let mut diagnostic =
                                 Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                     .with_span(goal.span);
@@ -7255,15 +7268,6 @@ impl<'a> Lowerer<'a> {
                         Some(&term),
                         self.nat_ty,
                     ) {
-                        if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
-                            eprintln!("[debug-facts] expr-goal={goal:?} term={term:?}");
-                            for (i, fact) in self.facts.iter().enumerate() {
-                                let s = format!("{fact:?}");
-                                if s.contains("filter") || s.contains("Filter") {
-                                    eprintln!("[debug-facts] {i}: {s}");
-                                }
-                            }
-                        }
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),
@@ -7651,6 +7655,7 @@ impl<'a> Lowerer<'a> {
             func: Box::new(Term::Var(contract.to_string())),
             args: companion_args.clone(),
         };
+        let mut conclusions: Vec<Prop> = Vec::new();
         for conclusion in post {
             let mut conclusion = self.substitute_prop_types(conclusion, subst);
             conclusion = subst_prop_with(&conclusion, &param_map);
@@ -7658,6 +7663,23 @@ impl<'a> Lowerer<'a> {
             for (from, to) in &lambda_renames {
                 conclusion = rename_prop_callee(&conclusion, from, to);
             }
+            conclusions.push(conclusion);
+        }
+        // Flatten conjunctions: a multi-line postcondition may be stored as a
+        // single nested `And`. Unit propagation consumes each conjunct far
+        // better when they are pushed as separate implications sharing the
+        // same companion premise.
+        let mut flat: Vec<Prop> = Vec::new();
+        let mut stack: Vec<Prop> = conclusions;
+        while let Some(prop) = stack.pop() {
+            if let PropKind::And(left, right) = prop.kind {
+                stack.push(*left);
+                stack.push(*right);
+            } else {
+                flat.push(prop);
+            }
+        }
+        for conclusion in flat {
             self.facts.push(Prop {
                 kind: PropKind::Implies(Box::new(companion.clone()), Box::new(conclusion)),
                 span,
@@ -11205,6 +11227,7 @@ impl<'a> Lowerer<'a> {
         self.local_companions.pop();
         self.local_field_contracts.pop();
         self.last_facts = self.facts.clone();
+        self.last_local_names = self.local_names.clone();
         self.last_assertions = self.assertion_facts[assertion_mark..].to_vec();
         self.assertion_facts.truncate(assertion_mark);
         self.locals = saved;
@@ -12838,9 +12861,6 @@ fn prop_of_ast(
             PropKind::TypeOf { term, ty }
         }
         PropAst::In { elem, set } => {
-            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
-                eprintln!("[debug-facts] PropAst::In names={}", names.is_some());
-            }
             let Some(elem_term) = term_of_ast_with(elem, names) else {
                 diags.push(Diagnostic::error("E-IN-UNSUPPORTED", "`∈` 左侧不是项").with_span(span));
                 return None;
@@ -12908,9 +12928,6 @@ fn prop_of_ast(
             });
         }
         PropAst::Custom { name, args } => {
-            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() && name == "∈" {
-                eprintln!("[debug-facts] PropAst::Custom ∈ names={}", names.is_some());
-            }
             let mut terms = Vec::new();
             for arg in args {
                 let Some(term) = term_of_ast_with(arg, names) else {
