@@ -325,6 +325,10 @@ fn verify_goal_with_strategy(
     self_term: Option<&Term>,
     nat_ty: TypeId,
 ) -> bool {
+    // One obligation window: nested `prove` entry points reached from here
+    // only tighten the deadline (`Budget::reset` takes the minimum), so a
+    // single postcondition cannot outlive its budget by re-entering.
+    crate::prove2::begin_obligation_budget();
     let trace_verify = std::env::var_os("SUBL_VERIFY_TRACE").is_some();
     if trace_verify {
         eprintln!(
@@ -3179,6 +3183,9 @@ impl<'a> Lowerer<'a> {
     fn check_obligation(&mut self, kind: ObligationKind, span: subl_ir::Span, goal: &Prop) -> bool {
         let progress_start = std::time::Instant::now();
         crate::config::event("obligation", format!("{:?} {}", kind, prop_brief(goal)));
+        // One obligation gets one wall-clock window: the nested `prove` calls
+        // below must tighten the deadline, not re-arm it.
+        crate::prove2::begin_obligation_budget();
         let goal = &self.desugar_angle_custom(goal);
         let key = self.obligation_key(kind, goal);
         crate::config::event("obligation-start", format!("{kind:?} {}", prop_brief(goal)));

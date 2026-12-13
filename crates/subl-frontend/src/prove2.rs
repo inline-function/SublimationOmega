@@ -431,6 +431,13 @@ pub fn begin_function_budget() {
         .begin_function(crate::config::budget_steps());
 }
 
+/// Marks the start of one obligation's proof scope. The wall-clock deadline
+/// is cleared so the next `reset` re-arms it; nested `prove` entry points
+/// inside the obligation then only tighten it (see `Budget::reset`).
+pub fn begin_obligation_budget() {
+    session().budget.begin_obligation();
+}
+
 fn reset_proof_budget_ms(millis: u64) {
     session().budget.reset(millis);
 }

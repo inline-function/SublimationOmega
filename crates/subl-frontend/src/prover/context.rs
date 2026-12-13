@@ -49,17 +49,21 @@ impl Budget {
         *self.max_steps.lock().unwrap()
     }
 
-    /// Arm a fresh window with the given wall-clock budget. In `--fast` mode
-    /// the window is function-scoped: later resets keep the original deadline
-    /// (only the step counter is refilled), so a chain of `#inst` statements
-    /// cannot multiply the budget.
+    /// Arm a fresh window with the given wall-clock budget. Later resets
+    /// never extend an armed deadline: they take the earlier of the existing
+    /// and the new one, so a chain of nested `prove` calls inside one
+    /// obligation cannot slide the deadline and multiply the budget (the
+    /// observed failure was one obligation running 167 s at a 1000 ms
+    /// budget). Use `begin_obligation` to clear the deadline at an
+    /// obligation boundary so the next reset re-arms it.
     pub fn reset(&self, millis: u64) {
         *self.steps.lock().unwrap() = 0;
         let mut deadline = self.deadline.lock().unwrap();
-        if crate::config::fast() && deadline.is_some() {
-            return;
-        }
-        *deadline = Some(Instant::now() + Duration::from_millis(millis));
+        let next = Instant::now() + Duration::from_millis(millis);
+        *deadline = Some(match *deadline {
+            Some(existing) => existing.min(next),
+            None => next,
+        });
     }
 
     /// Start a new function scope: the next `reset` always re-arms and the
@@ -68,6 +72,12 @@ impl Budget {
         *self.deadline.lock().unwrap() = None;
         *self.steps.lock().unwrap() = 0;
         *self.max_steps.lock().unwrap() = max_steps;
+    }
+
+    /// Start a new obligation scope: the next `reset` re-arms the wall-clock
+    /// deadline. The step maximum is untouched (it is function-scoped).
+    pub fn begin_obligation(&self) {
+        *self.deadline.lock().unwrap() = None;
     }
 
     /// Refill only the step counter; the deadline is deliberately kept.
