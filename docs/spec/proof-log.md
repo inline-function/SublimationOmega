@@ -89,3 +89,4 @@ expect/oracle 逐文件验证（错例保留期望错误码）：
 | 2026-12-14 01:35 | IO 块体函数迁移 110 文件 → `= do { … }` | ok（错误码全比对通过） | - | commit `91ba0cf` |
 | 2026-12-14 01:35 | `prove-recursive-function-fail` 翻转为成功（证明器增强） | 改为成功用例 | - | 同上 |
 | 2026-12-14 01:45 | 纯值块体迁移（绑定块/单表达式形态） | ok | - | commit `abb9ee6` |
+| 2026-12-14 02:15 | conformance 全量门禁（01:59 运行，最终状态） | 快速段 **377/384 通过、0 诊断不匹配** | 重型尾 7 例（typecode×3/lem/zfc-foundations）timeout | `logs/conformance-20261214-015937.log` |
