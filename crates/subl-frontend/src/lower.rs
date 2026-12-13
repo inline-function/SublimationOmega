@@ -7751,6 +7751,13 @@ impl<'a> Lowerer<'a> {
             for (from, to) in &lambda_renames {
                 conclusion = rename_prop_callee(&conclusion, from, to);
             }
+            // A contract proposition may still carry a deferred `∈?` marker:
+            // signature lowering runs before every module (e.g. `stdlib`) is
+            // registered, so the membership function was unknown when the
+            // postcondition was stored. Resolve it now, against the complete
+            // signature table, so the pushed fact matches goal terms lowered
+            // at body time.
+            conclusion = self.desugar_angle_custom(&conclusion);
             conclusions.push(conclusion);
         }
         // Flatten conjunctions: a multi-line postcondition may be stored as a

@@ -96,3 +96,31 @@ expect/oracle 逐文件验证（错例保留期望错误码）：
 | 2026-12-14 02:15 | conformance 全量门禁（01:59 运行，最终状态） | 快速段 **377/384 通过、0 诊断不匹配** | 重型尾 7 例（typecode×3/lem/zfc-foundations）timeout | `logs/conformance-20261214-015937.log` |
 | 2026-12-14 02:50 | 全量门禁复查：`io-block-discard` stdout 漂移（迁移改变运行语义：旧块丢弃裸 IO，`do` 顺序执行） | 回退保留旧形式（等地 §3/§5 裸 IO 丢弃语义决策） | - | commit `5994aa3` |
 | 2026-12-14 03:05 | 修复后快速段复查（02:51 运行） | **377/384、0 失败/0 诊断漂移**（两处问题均已修） | 900s 截断 | `logs/conformance-20261214-025113.log` |
+| 2026-12-14 04:10 | conformance 全量 | timeout(600s) | 完成 ? 例 | `logs/conformance-20261214-040011.log` |
+
+## 2026-12-14: trait 契约 `∈?` 延迟标记修复 + 语言速览 demo
+
+**问题**：`examples/proofs/context-tour` 在 `check` 下挂 `E-CANNOT-PROVE`
+（`∴ k ∈ pinned`，or 行 61）。用会话前 commit `e2460ea` 对照重现 → **既有 bug**，
+非本会话回归（旧版本还多挂一个，行 42，本会话已顺带修复）。
+
+**机制**：签名 lowering 早于 stdlib 模块注册，trait 成员后件 `n ∈ pinned`
+被存成延迟标记 `∈?`（`Custom`）；`apply_contract`（lower.rs ~7750）把它推进
+事实时未做 `desugar_angle_custom`，而 `∴` 目标在 body lowering 时已解析成
+`listMem(...) = True`，两者形状不一致 → 无法证明。
+
+**修复**：`apply_contract` 的 conclusion 循环里在 subst 后加
+`conclusion = self.desugar_angle_custom(&conclusion);`
+与见证检查路径（lower.rs ~9123）已有的 desugar 对齐。
+
+**验证**：
+- repro（trait 见证 + stdlib 挂载）：preproj/v2/v3/v4 全部 ok
+- `examples/proofs/context-tour`：check 全绿（旧版本 2 个错误，修复前 1 个，现在 0 个）
+- `cargo test -p subl-frontend --release`：67+ 全绿
+- 一致性门禁 `logs/conformance-20261214-040011.log`：378/384 完成、0 失败、0 诊断漂移
+  （比修复前多过 1 个 heavyweight 用例；剩余 6 个需 x86）
+- clippy 0 警告，fmt 干净
+
+**demo**：新增 `examples/lang-tour/`（语言速览），覆盖契约、联合类型+when 窄化、
+绑定块、容器契约桥、trait 见证、三段式 `∵`、存在消去块、`do` IO；check + emit +
+backend build + node 全链路跑通，stdout：`7 1 0 3 2 0 end 7 obtain ok`。
