@@ -218,8 +218,24 @@ impl TypeTable {
         self.intern(Type::Io(inner))
     }
 
+    /// Resolve an interned type.
+    ///
+    /// A `TypeId` normally comes from this same table, so the index is always
+    /// in range. One case breaks that invariant: the type-less prover entry
+    /// points (e.g. `prove2::prove`) fall back to an empty `TypeTable::default`
+    /// while the facts and goals still carry `TypeId`s minted by the lowering
+    /// table. Those dangling ids land out of bounds here. Rather than panic,
+    /// they resolve to `Any` (the top type): each rule that keys on the
+    /// specific type then simply fails to fire, and the propagation degrades
+    /// gracefully. `Any` is chosen over `Nothing` on purpose — as a bottom
+    /// type, `Nothing` would make every subtype check succeed and admit
+    /// unsound proofs.
     pub fn get(&self, id: TypeId) -> &Type {
-        &self.types[id.index()]
+        static UNKNOWN: Type = Type::Prim(Prim::Any);
+        match self.types.get(id.index()) {
+            Some(ty) => ty,
+            None => &UNKNOWN,
+        }
     }
 
     pub fn add_struct(&mut self, id: DefId, name: impl Into<String>) -> TypeId {

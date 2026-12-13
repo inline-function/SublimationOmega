@@ -7350,6 +7350,11 @@ fn prove_resolution_depth(
         return true;
     }
     let default_types;
+    // The type-less entry points (`prove()`, reached e.g. via `linarith_prove`)
+    // carry no table, but the facts/goals still hold `TypeId`s of the lowering
+    // table. The default table shares the prim prefix (Nat..Nothing), so those
+    // ids keep working; anything beyond the prefix is dangling and resolves to
+    // `Any` via `TypeTable::get`, which disables the rule instead of panicking.
     let theory_types = match types {
         Some(types) => types,
         None => {
