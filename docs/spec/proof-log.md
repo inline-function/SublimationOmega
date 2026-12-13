@@ -69,6 +69,10 @@ expect/oracle 逐文件验证（错例保留期望错误码）：
 主要未迁项（`do` IO 类型限制 + 证明体表达式化缺位）：`Null<post>` 函数的
 `axiom True` 风格证明体、控制流块、`var` 3 处（stdlib）。
 
+> 语义提示（迁移时勿踩）：`do { … }` 顺序执行其 IO 动作；旧块把未连接的
+> 裸 IO 丢弃（W-UNUSED-IO 警告）。迁移 `fun f(): IO[...] { S; v }` 到 `= do`
+> 会改变有"裸 IO + 依赖丢弃"的用例行为（如 `io-block-discard`）。
+
 ## 记录表 / Run Table
 
 | 时间 | 验证 | 结果 | 耗时/进度 | 产物 |
@@ -90,3 +94,4 @@ expect/oracle 逐文件验证（错例保留期望错误码）：
 | 2026-12-14 01:35 | `prove-recursive-function-fail` 翻转为成功（证明器增强） | 改为成功用例 | - | 同上 |
 | 2026-12-14 01:45 | 纯值块体迁移（绑定块/单表达式形态） | ok | - | commit `abb9ee6` |
 | 2026-12-14 02:15 | conformance 全量门禁（01:59 运行，最终状态） | 快速段 **377/384 通过、0 诊断不匹配** | 重型尾 7 例（typecode×3/lem/zfc-foundations）timeout | `logs/conformance-20261214-015937.log` |
+| 2026-12-14 02:50 | 全量门禁复查：`io-block-discard` stdout 漂移（迁移改变运行语义：旧块丢弃裸 IO，`do` 顺序执行） | 回退保留旧形式（等地 §3/§5 裸 IO 丢弃语义决策） | - | commit `5994aa3` |
