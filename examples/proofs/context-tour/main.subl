@@ -171,9 +171,7 @@ fun main(): IO[Null] = do {
     // Theorem reuse through `∵`.
     axiom p : Int
     axiom p > 0
-    ∵ ∀ p. (p : Int) → p > 0 → p + p > 0,
-      p : Int, p > 0
-    ∴ p + p > 0
+    ∵ ∀ p. (p : Int) → p > 0 → p + p > 0 | p : Int, p > 0 ∴ p + p > 0
 
     // Filter companion: membership in the result implies the predicate.
     var ys = nonzero(xs, 1)

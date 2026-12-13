@@ -1,8 +1,6 @@
 fun main(): IO[Null] {
     axiom a : Nat
     axiom b : Nat
-    ∵ ∀ a. (a : Nat) → ∀ b. (b : Nat) → a + b = b + a,
-      a : Nat, b : Nat
-    ∴ a + b = b + a
+    ∵ ∀ a. (a : Nat) → ∀ b. (b : Nat) → a + b = b + a | a : Nat, b : Nat ∴ a + b = b + a
     print("ok")
 }

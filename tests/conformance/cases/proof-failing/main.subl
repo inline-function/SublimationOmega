@@ -1,6 +1,6 @@
 fun f(): Null {
     axiom p
-    ∵ p ∴ q
+    ∴ q
 }
 
 fun main(): IO[Null] = print("x")

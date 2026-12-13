@@ -66,8 +66,7 @@ fun main(): IO[Null] = do {
 
     axiom n : Int
     axiom n > 0
-    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0, n : Int, n > 0
-    ∴ n + n > 0
+    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0 | n : Int, n > 0 ∴ n + n > 0
 
     squeeze(7, 7)
     ∴ ∃ m. m + 1 = 3

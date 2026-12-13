@@ -1,7 +1,7 @@
 fun f(): Null {
     axiom p
     axiom p → q
-    ∵ p ∴ q
+    ∴ q
 }
 
 fun main(): IO[Null] = print("ok")
