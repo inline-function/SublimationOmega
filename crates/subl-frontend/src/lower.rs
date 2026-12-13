@@ -3095,6 +3095,43 @@ enum ObligationStatus {
     Cached,
 }
 
+/// AST-level witness types for `{ ∃ x, y . (x : T) ∧ (y : U) ∧ P }`: the
+/// top-level type conjuncts of the source body, matched against the binder
+/// names. Returns an entry for every name (a missing conjunct yields `None`).
+fn witness_type_conjuncts<'a>(
+    source: &'a PropAst,
+    names: &[String],
+) -> Vec<(String, Option<&'a TypeAst>)> {
+    let mut conjuncts = Vec::new();
+    flatten_and(source, &mut conjuncts);
+    names
+        .iter()
+        .map(|name| {
+            let ty = conjuncts.iter().find_map(|conjunct| {
+                if let PropAst::TypeOf { expr, ty } = conjunct {
+                    if let ExprKindAst::Var(found) = &expr.kind {
+                        if found == name {
+                            return Some(ty);
+                        }
+                    }
+                }
+                None
+            });
+            (name.clone(), ty)
+        })
+        .collect()
+}
+
+fn flatten_and<'a>(prop: &'a PropAst, out: &mut Vec<&'a PropAst>) {
+    match prop {
+        PropAst::And(left, right) => {
+            flatten_and(left, out);
+            flatten_and(right, out);
+        }
+        _ => out.push(prop),
+    }
+}
+
 impl<'a> Lowerer<'a> {
     /// Carry `∴` / `∵` conclusions from the function body into the postcondition
     /// check. The body block truncates ordinary local facts when it ends; these
@@ -4305,8 +4342,40 @@ impl<'a> Lowerer<'a> {
         target: &PropAst,
         span: subl_ir::Span,
     ) -> ExprId {
+        // The witness binders live in the block prefix (`∃ s . …`), which the
+        // `PropAst` does not carry. Register them as locals *before* lowering
+        // the source: calls inside the proposition are lowered as expressions
+        // by `install_prop_call_facts`, so `mem(s, s)` needs `s` in scope.
+        let mut saved_witnesses: Vec<(String, Option<TypeId>)> = Vec::new();
+        for (name, ty) in witness_type_conjuncts(source, names) {
+            let resolved = ty.map(|ty| {
+                resolve_type_in(
+                    self.types,
+                    self.type_names,
+                    &self.current_module,
+                    &self.type_params_map,
+                    ty,
+                    self.diags,
+                )
+            });
+            saved_witnesses.push((
+                name.clone(),
+                self.locals
+                    .insert(name, resolved.unwrap_or(self.types.prim(Prim::Any))),
+            ));
+        }
         let source_body = self.prop_from_ast(source, span);
         let target_prop = self.prop_from_ast(target, span);
+        for (name, previous) in saved_witnesses {
+            match previous {
+                Some(ty) => {
+                    self.locals.insert(name, ty);
+                }
+                None => {
+                    self.locals.remove(&name);
+                }
+            }
+        }
         // Rebuild the full existential proposition for the source check:
         // names were parsed separately, so wrap the body back up.
         let mut source_prop = source_body.clone();
@@ -7173,6 +7242,18 @@ impl<'a> Lowerer<'a> {
                     self.check_post_body(branch, goals);
                     self.facts.truncate(facts_mark);
                 }
+            }
+            ExprKindAst::Do(inner) => {
+                // `fun f(): Null<post> = do { … }`: same statement flow as the
+                // legacy block body (SINGLE-EXPR D-S8).
+                self.check_post_body(inner, goals);
+            }
+            ExprKindAst::ExistsElim { target, .. } => {
+                // `{ ∃x . P => Q }` (SINGLE-EXPR §7.1): the block lowering has
+                // already verified the source and proved Q, so Q is available
+                // to discharge the postcondition, like a proved `∴` statement.
+                let target = self.prop_from_ast(target, body.span);
+                self.facts.push(target);
             }
             ExprKindAst::Block(stmts) => {
                 let facts_mark = self.facts.len();

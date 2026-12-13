@@ -16,12 +16,10 @@ fun sepSchema(a: Set, p: Set): Null<(∃ s. (s : Set) ∧
 }
 
 // Integration with existential elimination: the schema proves the source
-// existential, `obtain` introduces the witness, and the block re-exists it.
+// existential, `∃ s . … => …` introduces the witness, and the block re-exists it.
 @theorem
-fun sepObtain(a: Set, p: Set): Null<(∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))> {
-    obtain s from (∃ z. (z : Set) ∧ ∀ x. (x : Set) → (mem(x, z) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))) proving (∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))) with {
-        ∃ t = s . (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True))
-    }
+fun sepObtain(a: Set, p: Set): Null<(∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))> = {
+    ∃ s . (s : Set) ∧ ∀ x. (x : Set) → (mem(x, s) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)) => (∃ t. (t : Set) ∧ ∀ x. (x : Set) → (mem(x, t) = True ↔ (mem(x, a) = True ∧ mem(x, p) = True)))
 }
 
 fun main(): IO[Null] = do {

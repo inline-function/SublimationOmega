@@ -31,9 +31,7 @@ fun approxBase(): Null<(∃ h. (h : Set) ∧ myP(myZero(), h) = True)> {
 fun approxStep(n: Set)<(n : Set) ∧ myMem(n, myOmega()) = True ∧
         (∃ h. (h : Set) ∧ myP(n, h) = True)>:
     Null<(∃ h. (h : Set) ∧ myP(mySuccSet(n), h) = True)> {
-    obtain h from (∃ z. (z : Set) ∧ myP(n, z) = True) proving (∃ h2. (h2 : Set) ∧ myP(mySuccSet(n), h2) = True) with {
-        ∃ h2 = myStep(h) . (h2 : Set) ∧ myP(mySuccSet(n), h2) = True
-    }
+    { ∃ h . (h : Set) ∧ myP(n, h) = True => (∃ h2. (h2 : Set) ∧ myP(mySuccSet(n), h2) = True) }
 }
 
 @theorem

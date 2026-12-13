@@ -2,11 +2,7 @@
 @opaque fun mem(a: Set, b: Set): Bool
 
 @theorem
-fun bad(): Null<True> {
-    obtain x from (True) proving (True) with {
-        axiom True
-    }
-}
+fun bad(): Null<True> = { ∃ x . (True) => (True) }
 
 fun main(): IO[Null] = do {
     print("bad")

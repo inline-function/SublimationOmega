@@ -4,10 +4,8 @@
 axiom ∃ s. (s : Set) ∧ mem(s, s) = True
 
 @theorem
-fun useObtain(): Null<∃ t. (t : Set) ∧ mem(t, t) = True> {
-    obtain s from (∃ x. (x : Set) ∧ mem(x, x) = True) proving (∃ t. (t : Set) ∧ mem(t, t) = True) with {
-        ∃ t = s . (t : Set) ∧ mem(t, t) = True
-    }
+fun useObtain(): Null<∃ t. (t : Set) ∧ mem(t, t) = True> = {
+    ∃ s . (s : Set) ∧ mem(s, s) = True => (∃ t. (t : Set) ∧ mem(t, t) = True)
 }
 
 fun main(): IO[Null] = do {
