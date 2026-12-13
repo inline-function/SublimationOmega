@@ -9,3 +9,4 @@ tests/conformance/cases/*/out/
 stdlib-tmp.txt
 *.log
 .DS_Storecrates/*/target/
+tests/conformance/cases/*/out
