@@ -8,4 +8,4 @@ formal/proofs/.lake/
 tests/conformance/cases/*/out/
 stdlib-tmp.txt
 *.log
-.DS_Store
+.DS_Storecrates/*/target/

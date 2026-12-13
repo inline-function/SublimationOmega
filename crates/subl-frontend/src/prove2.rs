@@ -64,6 +64,7 @@ pub struct FailureInfo {
 // tests. Each one snapshots the session inputs once and then runs the search
 // against an explicit `ProofCtx`; the search itself reads no global state.
 
+#[allow(clippy::type_complexity)]
 struct Session {
     defs: std::sync::Mutex<std::sync::Arc<BTreeMap<String, (Vec<String>, Term)>>>,
     nat_returning: std::sync::Mutex<std::sync::Arc<BTreeSet<String>>>,
@@ -291,10 +292,6 @@ fn rewrite_by_definition(fact: &Prop, lhs: &Term, rhs: &Term) -> Option<(Prop, V
         .collect();
     Some((rewritten, premises))
 }
-
-/// A hard bound on proof-search work. It is reset before each top-level goal so
-/// a missing fact produces a diagnostic instead of a hang.
-// Step limit comes from `crate::config` so it can be raised per project.
 
 /// Cheap syntactic gate: does the fact set contain arithmetic at all?
 fn facts_have_arithmetic(facts: &[Prop]) -> bool {
@@ -3220,6 +3217,7 @@ fn fact_apply_v2_deadline(
     true
 }
 
+#[allow(clippy::only_used_in_recursion)]
 fn bind_metavars_from_facts(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -3463,8 +3461,7 @@ fn premise_holds_v2(
         // at an `Int` term must fail. Discharge it only from ground type facts
         // (never from the quantified fact being applied).
         PropKind::TypeOf { term, ty } => {
-            let ok = ctx.term_has_type_in_with(Some(types), facts, term, *ty, ctx.facts);
-            ok
+            ctx.term_has_type_in_with(Some(types), facts, term, *ty, ctx.facts)
         }
         _ => {
             facts.iter().any(|fact| {
@@ -3534,15 +3531,9 @@ fn fact_instance_matches_with(
             }
         }
     } else {
-        loop {
-            match &peeled.kind {
-                PropKind::Forall { name, body, .. } => {
-                    binders.push(name.clone());
-                    let next = body.as_ref().clone();
-                    peeled = next;
-                }
-                _ => break,
-            }
+        while let PropKind::Forall { name, body, .. } = &peeled.kind {
+            binders.push(name.clone());
+            peeled = body.as_ref().clone();
         }
         loop {
             match &peeled.kind {
@@ -3659,7 +3650,8 @@ fn fact_instance_matches_with(
                             // is a `Custom`, which no earlier proof could reach,
                             // so splitting the conjunction here is safe.
                             || (matches!(goal.kind, PropKind::Custom { .. })
-                                && premise_holds_v2(ctx, 
+                                && premise_holds_v2(
+                                    ctx,
                                     types,
                                     facts,
                                     &instantiated,
@@ -3672,7 +3664,8 @@ fn fact_instance_matches_with(
                             // helper lemmas with several typed parameters can be
                             // applied to an `∃` premise.
                             || (conjunction_of_types(&instantiated)
-                                && premise_holds_v2(ctx, 
+                                && premise_holds_v2(
+                                    ctx,
                                     types,
                                     facts,
                                     &instantiated,
@@ -4548,6 +4541,7 @@ fn constructor_terms_equal(lhs: &Term, rhs: &Term) -> Option<bool> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn congruent_terms(
     ctx: &ProofCtx<'_>,
     types: Option<&TypeTable>,
@@ -4603,7 +4597,7 @@ fn congruent_terms(
                 lhs: left,
                 rhs: right,
             },
-            span: span,
+            span,
         };
         base_facts
             .iter()
@@ -5403,15 +5397,15 @@ pub fn induct_prove_ctx(
                 let local = relevant_facts_for_ctx(ctx, facts, premise);
                 let premise_proved = prove_with_types(types, &local, premise, None, nat_ty)
                         || prove_with_types(types, facts, premise, None, nat_ty)
-                        || simp_prove_with_facts(&local, &premise)
-                        || simp_prove_with_facts(facts, &premise)
+                        || simp_prove_with_facts(&local, premise)
+                        || simp_prove_with_facts(facts, premise)
                         || instantiate_prove_budgeted_ctx(ctx, types, &local, premise, nat_ty, 512)
                         || instantiate_prove_budgeted_ctx(ctx, types, facts, premise, nat_ty, 512)
                         // Induction steps routinely reduce to a linear-arithmetic
                         // contradiction (`1 + len(t) = 0` over `Nat`); the search
                         // engines do not run the decision procedure, so try it here.
-                        || crate::prove::linarith_prove(&local, &premise, None, nat_ty)
-                        || crate::prove::linarith_prove(facts, &premise, None, nat_ty);
+                        || crate::prove::linarith_prove(&local, premise, None, nat_ty)
+                        || crate::prove::linarith_prove(facts, premise, None, nat_ty);
                 if trace {
                     eprintln!("[induct] premise proved={premise_proved} {premise:?}");
                 }
@@ -5430,7 +5424,7 @@ pub fn induct_prove_ctx(
     // this, `#induction` on a plain ADT goal could only succeed when a
     // schema axiom happened to be in scope.
     let _ = types;
-    let (domain, inner) = quantified_domain(body, name).unwrap_or((goal_ty_of(&goal), body));
+    let (domain, inner) = quantified_domain(body, name).unwrap_or((goal_ty_of(goal), body));
     induction_prove(ctx, types, facts, name, domain, inner, None, nat_ty, 0)
 }
 
@@ -5720,9 +5714,7 @@ fn case_values(
             ]);
         }
     }
-    let Some(def) = type_head_def_of(types, ty) else {
-        return None;
-    };
+    let def = type_head_def_of(types, ty)?;
     if seen.contains(&ty) && seen.len() > 1 {
         let variable = ctx.fresh_quantifier();
         let term = Term::Var(variable);
@@ -5731,12 +5723,8 @@ fn case_values(
     let mut constructors: Vec<(String, Vec<(String, TypeId)>)> = Vec::new();
     if let Some(union) = types.union_def(def) {
         for member in &union.members {
-            let Some(member_def) = type_head_def_of(types, *member) else {
-                return None;
-            };
-            let Some(constructor) = types.struct_def(member_def) else {
-                return None;
-            };
+            let member_def = type_head_def_of(types, *member)?;
+            let constructor = types.struct_def(member_def)?;
             constructors.push((
                 constructor.name.clone(),
                 constructor
@@ -6517,6 +6505,7 @@ fn induction_prove(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn nat_induction(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -7463,7 +7452,7 @@ fn prove_resolution_depth(
         Strategy::Backward => {
             engines::backward_engine_with_clauses(
                 theory_types,
-                &all_facts,
+                all_facts,
                 &all_fact_clauses,
                 &goal,
                 self_term,
@@ -7500,7 +7489,7 @@ fn prove_resolution_depth(
             }
             let backward = engines::backward_engine_with_clauses(
                 theory_types,
-                &all_facts,
+                all_facts,
                 &all_fact_clauses,
                 &goal,
                 self_term,
@@ -7730,10 +7719,8 @@ fn record_schema_pred(name: &str, args: &[Term], goal: &Prop, m: &mut SchemaMatc
     };
     if let Some((old_arg, old_body)) = m.preds.get(name) {
         let mut map = BTreeMap::new();
-        if let (Some(old), Some(new)) = (old_arg, &arg) {
-            if let Term::Var(v) = old {
-                map.insert(v.clone(), new.clone());
-            }
+        if let (Some(Term::Var(v)), Some(new)) = (old_arg, &arg) {
+            map.insert(v.clone(), new.clone());
         }
         let instantiated = subst_prop_with(old_body, &map);
         return prop_eq_ignore_span(&instantiated, goal);
@@ -8600,15 +8587,10 @@ fn inst_prove(
 fn leading_fact_binders(fact: &Prop) -> (Vec<(String, TypeId)>, Prop) {
     let mut binders = Vec::new();
     let mut current = fact.clone();
-    loop {
-        match current.kind {
-            PropKind::Forall { name, ty, body } => {
-                let domain = binder_domain(&body, &name).unwrap_or(ty);
-                binders.push((name, domain));
-                current = *body;
-            }
-            _ => break,
-        }
+    while let PropKind::Forall { name, ty, body } = current.kind {
+        let domain = binder_domain(&body, &name).unwrap_or(ty);
+        binders.push((name, domain));
+        current = *body;
     }
     (binders, current)
 }
@@ -8731,20 +8713,21 @@ fn match_fact_instantiation(
     // relation symbol as the goal, otherwise this attempt cannot match and
     // would only cost premise searches.
     fn head_key(prop: &Prop) -> Option<String> {
-        match &prop.kind {
-            PropKind::Rel {
-                op: RelOp::Eq,
-                lhs,
-                rhs: Term::Bool(true),
-            } => match lhs {
-                Term::App { func, .. } => match func.as_ref() {
-                    Term::Var(name) => Some(name.clone()),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        }
+        let PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs: Term::Bool(true),
+        } = &prop.kind
+        else {
+            return None;
+        };
+        let Term::App { func, .. } = lhs else {
+            return None;
+        };
+        let Term::Var(name) = func.as_ref() else {
+            return None;
+        };
+        Some(name.clone())
     }
     match (trailing_conclusion(fact), head_key(goal)) {
         (Some(conclusion), Some(goal_head)) => {
@@ -8911,6 +8894,7 @@ fn iff_directions(prop: &Prop) -> Option<(Prop, Prop)> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn match_fact_instantiation_impl(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -9518,7 +9502,7 @@ pub fn prove_with_strategy_ctx(
         format!(
             "{strategy:?}|{types_id}|{nat_ty:?}",
             types_id = types
-                .map(|t| crate::prover::cache::types_fingerprint(t))
+                .map(crate::prover::cache::types_fingerprint)
                 .unwrap_or(0)
         )
         .hash(&mut hasher);
@@ -9991,7 +9975,7 @@ mod tests {
         let mut fresh = 0u32;
         let mut fact_clauses = Vec::new();
         for fact in facts {
-            fact_clauses.extend(clausify_fact(&fact, &mut fresh));
+            fact_clauses.extend(clausify_fact(fact, &mut fresh));
         }
         let goal_clauses = clausify_goal(goal, &mut fresh);
         (fact_clauses, goal_clauses, fresh)

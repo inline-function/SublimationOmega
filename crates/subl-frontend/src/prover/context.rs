@@ -157,6 +157,7 @@ pub struct ProofCtx<'a> {
     /// Shared session memo (compatibility contexts only).
     pub shared_memo: Option<SharedMemo>,
     /// Owns the `defs`/`nat_returning` snapshots of a `shared` context.
+    #[allow(clippy::type_complexity)]
     leak_guard: Option<(
         std::sync::Arc<BTreeMap<String, (Vec<String>, Term)>>,
         std::sync::Arc<BTreeSet<String>>,
@@ -225,6 +226,7 @@ impl<'a> ProofCtx<'a> {
 
     /// Build a context that reads its budget from `shared` (compatibility
     /// sessions) instead of arming a fresh window.
+    #[allow(clippy::too_many_arguments)]
     pub fn shared(
         config: &'a ProverConfig,
         facts: &'a [Prop],

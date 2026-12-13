@@ -652,6 +652,7 @@ enum LookupResult {
     Ambiguous,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn lower(
     source_hash: [u8; 32],
     sources: Sources,
@@ -769,6 +770,7 @@ fn defset_pair_specialization(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn lower_inner(
     source_hash: [u8; 32],
     sources: Sources,
@@ -3099,7 +3101,7 @@ impl<'a> Lowerer<'a> {
             .facts
             .iter()
             .filter(|fact| !Self::prop_eq_ignore_span(fact, goal))
-            .map(|fact| Self::fact_key(fact))
+            .map(Self::fact_key)
             .collect();
         format!("{kind:?}|{:?}|{:?}", goal.kind, others)
     }
@@ -4044,10 +4046,8 @@ impl<'a> Lowerer<'a> {
                 if matches_ty || zero.is_none() {
                     zero = Some((info.def, info.ty));
                 }
-            } else if short == "Succ" && info.fields.len() == 1 {
-                if matches_ty || succ.is_none() {
-                    succ = Some((info.def, info.ty));
-                }
+            } else if short == "Succ" && info.fields.len() == 1 && (matches_ty || succ.is_none()) {
+                succ = Some((info.def, info.ty));
             }
         }
         let (zero_def, zero_ty) = zero?;
@@ -10954,18 +10954,13 @@ impl<'a> Lowerer<'a> {
                                         PropKind::Rel {
                                             op: RelOp::Eq,
                                             lhs,
-                                            rhs,
+                                            rhs: Term::Bool(val),
                                         } => {
-                                            if let Term::Bool(val) = rhs {
-                                                let key = format!("{lhs:?}");
-                                                if atoms
-                                                    .iter()
-                                                    .any(|(k, v)| k == &key && *v != *val)
-                                                {
-                                                    ok = true;
-                                                }
-                                                atoms.push((key, *val));
+                                            let key = format!("{lhs:?}");
+                                            if atoms.iter().any(|(k, v)| k == &key && *v != *val) {
+                                                ok = true;
                                             }
+                                            atoms.push((key, *val));
                                         }
                                         PropKind::Not(inner) => {
                                             if self
@@ -12941,7 +12936,7 @@ fn prop_of_ast(
                                         // call so the term matches facts
                                         // lowered from `f(args)` in any module.
                                         func: Box::new(Term::Var(resolve_term_name(
-                                            &name,
+                                            name,
                                             Some(names),
                                         ))),
                                         args: terms,
