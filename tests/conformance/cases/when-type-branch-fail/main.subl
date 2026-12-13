@@ -1,5 +1,5 @@
 fun bad(x: Nat): Str = when(x) {
-    is Nat :> {
+    is Nat -> do {
         ∴ x : Str
         "x"
     }

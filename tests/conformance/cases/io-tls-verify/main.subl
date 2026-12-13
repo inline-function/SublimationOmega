@@ -3,16 +3,16 @@ fun main(): IO[Null] = do {
     var key <- stdlib::readFile("../key.pem")
     var listening <- stdlib::listenTls("localhost", 0, cert, key)
     when(listening) {
-        is stdlib::Ok(server) :> {
+        is stdlib::Ok(server) -> do {
             var portResult <- stdlib::localPort(server)
             when(portResult) {
-                is stdlib::Ok(port) :> {
+                is stdlib::Ok(port) -> do {
                     var pairResult <- stdlib::par2Plain(
                         stdlib::acceptTcp(server),
                         stdlib::openTls("localhost", port, "")
                     )
                     when(pairResult) {
-                        is stdlib::Ok(pair) :> {
+                        is stdlib::Ok(pair) -> do {
                             var serverSide = pair.first
                             var clientSide = pair.second
                             when(clientSide) {
@@ -20,7 +20,7 @@ fun main(): IO[Null] = do {
                                 is stdlib::Err(e) -> print("verify-failed")
                             }
                             when(serverSide) {
-                                is stdlib::Ok(s) :> {
+                                is stdlib::Ok(s) -> do {
                                     var c <- stdlib::closeStream(s)
                                 }
                                 is stdlib::Err(e) -> print("accept-error")

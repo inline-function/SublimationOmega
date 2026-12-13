@@ -1,7 +1,7 @@
 struct Positive(n: Int)<n > 0>
 
 fun get(x: Positive): Int = when(x) {
-    is Positive(n) :> {
+    is Positive(n) -> do {
         ∴ n > 1
         n
     }

@@ -3,22 +3,22 @@ fun main(): IO[Null] = do {
     var key <- stdlib::readFile("../key.pem")
     var listening <- stdlib::listenTls("localhost", 0, cert, key)
     when(listening) {
-        is stdlib::Ok(server) :> {
+        is stdlib::Ok(server) -> do {
             var portResult <- stdlib::localPort(server)
             when(portResult) {
-                is stdlib::Ok(port) :> {
+                is stdlib::Ok(port) -> do {
                     var pairResult <- stdlib::par2Plain(
                         stdlib::acceptTcp(server),
                         stdlib::openTls("localhost", port, cert)
                     )
                     when(pairResult) {
-                        is stdlib::Ok(pair) :> {
+                        is stdlib::Ok(pair) -> do {
                             var accepted = pair.first
                             var client = pair.second
                             when(accepted) {
-                                is stdlib::Ok(serverStream) :> {
+                                is stdlib::Ok(serverStream) -> do {
                                     when(client) {
-                                        is stdlib::Ok(clientStream) :> {
+                                        is stdlib::Ok(clientStream) -> do {
                                             var wrote <- stdlib::writeChunk(clientStream, "secure")
                                             var read <- stdlib::readChunk(serverStream, 6)
                                             when(read) {

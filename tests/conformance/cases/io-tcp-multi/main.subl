@@ -1,10 +1,10 @@
 fun main(): IO[Null] = do {
     var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
-        is stdlib::Ok(server) :> {
+        is stdlib::Ok(server) -> do {
             var portResult <- stdlib::localPort(server)
             when(portResult) {
-                is stdlib::Ok(port) :> {
+                is stdlib::Ok(port) -> do {
                     var pairResult <- stdlib::par2(
                         stdlib::acceptTcpMany(server, 2),
                         stdlib::par2(
@@ -13,15 +13,15 @@ fun main(): IO[Null] = do {
                         )
                     )
                     when(pairResult) {
-                        is stdlib::Ok(pair) :> {
+                        is stdlib::Ok(pair) -> do {
                             var streams = pair.first
                             var clients = pair.second
                             var firstServer = stdlib::listGet(streams, 0)
                             var secondServer = stdlib::listGet(streams, 1)
                             when(firstServer) {
-                                is stdlib::Ok(s1) :> {
+                                is stdlib::Ok(s1) -> do {
                                     when(secondServer) {
-                                        is stdlib::Ok(s2) :> {
+                                        is stdlib::Ok(s2) -> do {
                                             var c1 <- stdlib::writeChunk(clients.first, "one")
                                             var r1 <- stdlib::readChunk(s1, 3)
                                             when(r1) {

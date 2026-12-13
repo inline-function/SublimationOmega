@@ -4,7 +4,7 @@ fun main(): IO[Null] = do {
 
     var values <- stdlib::par2(stdlib::ioOk(1), stdlib::ioOk("x"))
     when(values) {
-        is stdlib::Ok(pair) :> {
+        is stdlib::Ok(pair) -> do {
             print(toStr(pair.first))
             print(pair.second)
         }
@@ -16,7 +16,7 @@ fun main(): IO[Null] = do {
         stdlib::readFileResult("b.txt")
     )
     when(files) {
-        is stdlib::Ok(pair) :> {
+        is stdlib::Ok(pair) -> do {
             print(pair.first)
             print(pair.second)
         }

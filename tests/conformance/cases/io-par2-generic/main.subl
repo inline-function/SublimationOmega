@@ -1,7 +1,7 @@
 fun main(): IO[Null] = do {
     var ok <- stdlib::par2Plain(stdlib::ioPure(1), stdlib::ioPure("x"))
     when(ok) {
-        is stdlib::Ok(pair) :> {
+        is stdlib::Ok(pair) -> do {
             print(toStr(pair.first))
             print(pair.second)
         }

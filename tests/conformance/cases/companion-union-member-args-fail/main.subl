@@ -4,7 +4,7 @@ struct Right[B](b: B)
 type Mix[A, B] = Left[A, B] | Right[B]
 
 fun get(m: Mix[Nat, Str]): Nat = when(m) {
-    is Right(b) :> {
+    is Right(b) -> do {
         ∴ b : Nat
         0
     }

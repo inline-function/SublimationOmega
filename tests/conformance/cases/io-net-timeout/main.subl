@@ -1,10 +1,10 @@
 fun main(): IO[Null] = do {
     var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
-        is stdlib::Ok(server) :> {
+        is stdlib::Ok(server) -> do {
             var portResult <- stdlib::localPort(server)
             when(portResult) {
-                is stdlib::Ok(port) :> {
+                is stdlib::Ok(port) -> do {
                     var accepted <- stdlib::acceptTcpTimeout(server, 30)
                     when(accepted) {
                         is stdlib::Ok(s) -> print("unexpected")
@@ -16,7 +16,7 @@ fun main(): IO[Null] = do {
                         stdlib::openTlsTimeout("localhost", port, "", 60)
                     )
                     when(pairResult) {
-                        is stdlib::Ok(pair) :> {
+                        is stdlib::Ok(pair) -> do {
                             var serverSide = pair.first
                             var tlsSide = pair.second
                             when(tlsSide) {
@@ -24,7 +24,7 @@ fun main(): IO[Null] = do {
                                 is stdlib::Err(e) -> print(if (e == "timeout") "tls-timeout" else "tls-error")
                             }
                             when(serverSide) {
-                                is stdlib::Ok(s) :> {
+                                is stdlib::Ok(s) -> do {
                                     var c <- stdlib::closeStream(s)
                                 }
                                 is stdlib::Err(e) -> print("accept-error")

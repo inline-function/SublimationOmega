@@ -1,7 +1,7 @@
 fun main(): IO[Null] = do {
     var opened <- stdlib::openStdin()
     when(opened) {
-        is stdlib::Ok(s) :> {
+        is stdlib::Ok(s) -> do {
             var c1 <- stdlib::readChunk(s, 3)
             when(c1) {
                 is stdlib::Ok(ch) -> print(ch.data)

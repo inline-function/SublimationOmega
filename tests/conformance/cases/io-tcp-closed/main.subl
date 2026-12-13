@@ -1,7 +1,7 @@
 fun main(): IO[Null] = do {
     var listening <- stdlib::listenTcp("127.0.0.1", 0)
     when(listening) {
-        is stdlib::Ok(server) :> {
+        is stdlib::Ok(server) -> do {
             var closed <- stdlib::closeServer(server)
             var accepted <- stdlib::acceptTcp(server)
             when(accepted) {

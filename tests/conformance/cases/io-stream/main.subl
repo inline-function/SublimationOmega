@@ -1,7 +1,7 @@
 fun main(): IO[Null] = do {
     var opened <- stdlib::openWrite("stream.txt")
     when(opened) {
-        is stdlib::Ok(w) :> {
+        is stdlib::Ok(w) -> do {
             var w1 <- stdlib::writeChunk(w, "alpha")
             var w2 <- stdlib::writeChunk(w, "-")
             var w3 <- stdlib::writeChunk(w, "omega")
@@ -13,7 +13,7 @@ fun main(): IO[Null] = do {
 
     var read <- stdlib::openRead("stream.txt")
     when(read) {
-        is stdlib::Ok(s) :> {
+        is stdlib::Ok(s) -> do {
             var c1 <- stdlib::readChunk(s, 3)
             when(c1) {
                 is stdlib::Ok(ch) -> print(ch.data)

@@ -1,6 +1,6 @@
 fun printList(xs: stdlib::List[Nat]): IO[Null] = when(xs) {
     stdlib::Nil -> print("end")
-    is stdlib::Cons(h, t) :> {
+    is stdlib::Cons(h, t) -> do {
         do {
             print(toStr(h))
             printList(t)

@@ -1,7 +1,7 @@
 fun main(): IO[Null] {
     var conn <- stdlib::openTcp("invalid.invalid", 80)
     when(conn) {
-        is stdlib::Ok(s) :> {
+        is stdlib::Ok(s) -> do {
             var closed <- stdlib::closeStream(s)
             print("unexpected")
         }
