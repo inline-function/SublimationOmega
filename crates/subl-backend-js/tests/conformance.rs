@@ -32,6 +32,8 @@ fn conformance_cases() {
         .unwrap_or(4)
         .clamp(1, 8);
     let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let total = cases.len();
     let failures = Mutex::new(Vec::<String>::new());
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -40,8 +42,14 @@ fn conformance_cases() {
                 let Some(case) = cases.get(index) else {
                     break;
                 };
+                let case_name = case
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "<unknown>".to_string());
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_case(case)));
+                let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+                eprintln!("[conformance] {finished}/{total} done {case_name}");
                 if let Err(payload) = result {
                     let message = payload
                         .downcast_ref::<String>()
