@@ -34,6 +34,24 @@
   `container-filter-companion`、`companion-function-value`）、
   `examples/proofs/context-filter` 的 `check`。
 
+## 2026-12-14 单表达式语法审计 / single-expr audit
+
+对 SINGLE-EXPR.md §4–§9 的逐项探针（`/tmp/sx/probe1`）：**阶段一全部已实现且可用**
+—— `do`/`by`/绑定块 `{ a = 1, b = 2 => … }`、存在消去 `{ ∃ x . P => Q }`、
+类型层联合（`x : Nat | Int`）、多接收者 `fun A, B.f`（含 `self2`）、接收者
+函数类型 `T.(A) => C`（含别名）、三段式 `∵ F | p ∴ q`、四个新策略
+（`#contradiction`/`#split`/`#intro`/`#exact` 均通过正例探针）。
+
+阶段二首批迁移（commit `f0b7463`）：4 个 obtain 用例改写为新形式并全绿，
+其中 `obtain-not-exists` 保留期望错误码 `E-OBTAIN-NOT-EXISTS`。编译器侧修了两处：
+- `lower_exists_elim` 先把见证名注册为局部再 lowering 源命题（否则
+  `install_prop_call_facts` 把 `mem(s, s)` 当普通表达式 lowering、报
+  `E-UNBOUND-NAME`——绑定名在块前缀里、PropAst 不携带）。
+- `check_post_body` 增加 `Do`/`ExistsElim` 分支，使 `Null<post>` 体可用新形式。
+
+剩余：foundations/recur.subl 的 15 个重嵌套 obtain（规范明示须逐文件人工核）、
+`∵` 两段式 13 处、`:>` 55 处、块体函数与 `var`；阶段三删旧路径。
+
 ## 记录表 / Run Table
 
 | 时间 | 验证 | 结果 | 耗时/进度 | 产物 |
@@ -46,3 +64,6 @@
 | 2026-12-13 21:51 | probe `take`（去 axiom） | ok | 1s | `logs/probe-t-20261213-215142.log` |
 | 2026-12-13 21:53 | probe `take`（去 axiom） | ok | 1s | `logs/probe-t-20261213-215322.log` |
 | 2026-12-13 22:40 | conformance 全量 | timeout(2400s) | 完成 ? 例 | `logs/conformance-20261213-220056.log` |
+| 2026-12-14 00:23 | conformance 全量 | timeout(6000s) | 完成 ? 例 | `logs/conformance-20261213-224305.log` |
+| 2026-12-14 00:50 | 单表达式语法审计（do/by/绑定块/存在消去/联合/多接收者/三段式/4 新策略） | 全部已实现可用 | - | 见下 |
+| 2026-12-14 00:50 | obtain 迁移 4/4 conformance 用例（含期望失败用例） | ok（错误码不变） | - | commit `f0b7463` |
