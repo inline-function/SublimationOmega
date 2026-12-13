@@ -25,7 +25,10 @@
 > **2026-12-13 追加**：`prove_theory` 现在为作用域内每个 `Nat` 变量注入
 > `v >= 0`（此前只有蕴含前提引入的名字才会注入），容器归纳的 `Nil` 基例
 > （如 `listLength(listTake(Nil, count)) <= count`）因此闭合；
-> 16 条中可证仍为 12 条，无回归（`cargo test -p subl-frontend` 全绿）。
+> `structural_prove` 的 vacuous-premise 检查扩展到合取前提的每个合取项
+> （`(e ∈ Nil ∧ e ∈ $) → keep<e>` 的 `Nil` 情形因此闭合）。
+> 16 条中可证仍为 12 条（失败函数仍是 `filter` 的合取前提后件、`reverse`、
+> `take`、`drop` 四处），无回归（`cargo test -p subl-frontend` 全绿）。
 >
 > 已知性能回归：`target/mini2` 冷跑约 **1,151,239 ms**（基线约 20 s，~57×），
 > errors=0。用户已决定**暂不优化**，留给下一轮编译器重构。

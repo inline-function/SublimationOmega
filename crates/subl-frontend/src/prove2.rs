@@ -7103,6 +7103,18 @@ fn push_conjuncts(prop: &Prop, out: &mut Vec<Prop>) {
     }
 }
 
+/// Flattened leaf conjuncts of a (possibly nested) `And`: `a ∧ (b ∧ c)` yields
+/// `[a, b, c]`, a non-conjunction yields itself.
+fn conjunct_leaves(prop: &Prop, out: &mut Vec<Prop>) {
+    match &prop.kind {
+        PropKind::And(left, right) => {
+            conjunct_leaves(left, out);
+            conjunct_leaves(right, out);
+        }
+        _ => out.push(prop.clone()),
+    }
+}
+
 fn structural_prove(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -7148,12 +7160,17 @@ fn structural_prove(
             // vacuous. This is the common shape `f(x) = True` where `f(x)`
             // computes to `False` (e.g. `myCmpIsLt(Eq) = True`, or
             // `myBoolAnd(False, b) = True`).
-            if let PropKind::Rel {
-                op: RelOp::Eq,
-                lhs,
-                rhs,
-            } = &premise_value.kind
-            {
+            let mut conjuncts = Vec::new();
+            conjunct_leaves(&premise_value, &mut conjuncts);
+            for conjunct in &conjuncts {
+                let PropKind::Rel {
+                    op: RelOp::Eq,
+                    lhs,
+                    rhs,
+                } = &conjunct.kind
+                else {
+                    continue;
+                };
                 let value = bool_equality_value(ctx, lhs, rhs, facts);
                 if std::env::var_os("SUBL_INDUCT_TRACE").is_some() {
                     eprintln!("[induct]   vacuous-premise {lhs:?} = {rhs:?} => {value:?}");
