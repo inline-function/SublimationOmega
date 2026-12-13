@@ -44,6 +44,8 @@
 > errors=0。用户已决定**暂不优化**，留给下一轮编译器重构。
 >
 > 交接细节（代码地图、未验证清单、复现命令）见 `docs/spec/HANDOFF.md`。
+> 可复现验证的流水记录见 `docs/spec/proof-log.md`（`scripts/probe-stdlib.sh`、
+> `scripts/run-conformance.sh` 自动写入）。
 
 ## 已验证 / Verified
 
