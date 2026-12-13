@@ -7249,6 +7249,49 @@ fn bool_contradiction(facts: &[Prop]) -> bool {
     }
     false
 }
+/// Copy `facts` extended with `v >= 0` for every `Nat`-typed variable in
+/// scope. `Nat` cannot be negative, but the arithmetic backends only see that
+/// when an implication premise introduces the name themselves.
+fn nat_nonneg_facts(types: &TypeTable, facts: &[Prop], span: Span) -> Vec<Prop> {
+    let Some(nat_ty) = types.prim_id(Prim::Nat) else {
+        return facts.to_vec();
+    };
+    let mut out = facts.to_vec();
+    for fact in facts {
+        let PropKind::TypeOf {
+            term: Term::Var(name),
+            ty,
+        } = &fact.kind
+        else {
+            continue;
+        };
+        if *ty != nat_ty {
+            continue;
+        }
+        if out.iter().any(|existing| {
+            matches!(
+                &existing.kind,
+                PropKind::Rel {
+                    op: RelOp::Ge,
+                    lhs,
+                    rhs: Term::Nat(0),
+                } if *lhs == Term::Var(name.clone())
+            )
+        }) {
+            continue;
+        }
+        out.push(Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Ge,
+                lhs: Term::Var(name.clone()),
+                rhs: Term::Nat(0),
+            },
+            span,
+        });
+    }
+    out
+}
+
 /// Structural induction over a container-typed variable appearing free in
 /// the goal.
 ///
@@ -7475,6 +7518,12 @@ fn prove_theory(
     if type_prove(types, facts, goal) {
         return true;
     }
+    // `Nat` is non-negative by construction, but the arithmetic backends only
+    // learn that when an implication premise happens to introduce the name.
+    // Expose it once for every Nat-typed variable in scope so goals such as
+    // `listLength(listTake(Nil, count)) <= count` close.
+    let facts: Vec<Prop> = nat_nonneg_facts(types, facts, goal.span);
+    let facts = facts.as_slice();
     if quantifier_prove(ctx, types, facts, goal, self_term, nat_ty, 0) {
         return true;
     }
@@ -10103,6 +10152,35 @@ mod tests {
             kind: PropKind::Atom(name.to_string()),
             span: Span::new(FileId(0), 0, 0),
         }
+    }
+
+    #[test]
+    fn nat_nonneg_facts_exposes_nat_variables() {
+        // `count : Nat` in scope must yield the fact `count >= 0`, which the
+        // arithmetic backends need to close goals such as
+        // `listLength(listTake(Nil, count)) <= count`.
+        let types = TypeTable::default();
+        let nat_ty = types.prim_id(Prim::Nat).expect("default table has Nat");
+        let facts = vec![Prop {
+            kind: PropKind::TypeOf {
+                term: Term::Var("count".to_string()),
+                ty: nat_ty,
+            },
+            span: Span::new(FileId(0), 0, 0),
+        }];
+        let out = nat_nonneg_facts(&types, &facts, Span::new(FileId(0), 0, 0));
+        assert_eq!(out.len(), 2);
+        assert!(matches!(
+            &out[1].kind,
+            PropKind::Rel {
+                op: RelOp::Ge,
+                lhs: Term::Var(name),
+                rhs: Term::Nat(0),
+            } if name == "count"
+        ));
+        // Idempotent: a second pass must not duplicate the fact.
+        let again = nat_nonneg_facts(&types, &out, Span::new(FileId(0), 0, 0));
+        assert_eq!(again.len(), 2);
     }
 
     #[test]

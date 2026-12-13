@@ -15,10 +15,17 @@
 > 剩余需要新机制（均已在探针上定位到失败形态）：
 > - `reverse` 的两条成员后件：`listReverse` 走 `listReverseOnto(xs, acc)`
 >   accumulator，需要对**二元**辅助函数归纳（归纳假设要带 `acc` 参数）；
-> - `take`/`drop` 的 `listLength($) <= …`：递归长度的归纳 + 线性算术；
+> - `take`/`drop` 的 `listLength($) <= …`：已追到三处机制缺口
+>   （`adt_term_induction` 的归纳假设没有按自由参数泛化，`definitional` 的
+>   无假设早退路径绕过了 `if` 分支拆分，`if` 分支拆分不跟踪分支条件）；
 > - `map` 的 `f(x) ∈ $` 与 `filter` 的合取前提后件（`(e ∈ self ∧ e ∈ $) → keep<e>`）：
 >   需要命题等式分情况（`x == h` 与 `x ∈ t` 拆开各自证明）与合取前提的
 >   definitionally-false 检查。
+>
+> **2026-12-13 追加**：`prove_theory` 现在为作用域内每个 `Nat` 变量注入
+> `v >= 0`（此前只有蕴含前提引入的名字才会注入），容器归纳的 `Nil` 基例
+> （如 `listLength(listTake(Nil, count)) <= count`）因此闭合；
+> 16 条中可证仍为 12 条，无回归（`cargo test -p subl-frontend` 全绿）。
 >
 > 已知性能回归：`target/mini2` 冷跑约 **1,151,239 ms**（基线约 20 s，~57×），
 > errors=0。用户已决定**暂不优化**，留给下一轮编译器重构。
