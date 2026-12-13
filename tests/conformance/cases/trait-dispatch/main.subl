@@ -6,7 +6,7 @@ struct User(name: Str)
 
 fun describe(x: Show): Str = x.show()
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     fun User.show(): Str = self.name
     var u: Show = User("小明")
     print(describe(u))

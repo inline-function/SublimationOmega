@@ -6,7 +6,7 @@ fun boxMapNatStr(b: Box[Nat], f: (Nat) => Str): Box[Str] =
 fun fmap[F[_], A, B](map: (F[A], (A) => B) => F[B], fa: F[A], f: (A) => B): F[B] =
     map(fa, f)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var b = fmap(boxMapNatStr, Box(1), { n: Nat => toStr(n) })
     print(b.value)
 }

@@ -3,7 +3,7 @@ struct User(name: Str)
 fun User.show(): Str = "a"
 fun User.show(): Str = "b"
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var s = User("x").show()
     print("x")
 }

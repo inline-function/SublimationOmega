@@ -5,7 +5,7 @@ type Bool = True | False
 fun classify(b: Bool): Str =
     if (b == True) "true" else "false"
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var b: Bool = True
     if (b is True) {
         print(classify(b))

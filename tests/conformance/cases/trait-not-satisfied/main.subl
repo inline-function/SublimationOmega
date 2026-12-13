@@ -4,7 +4,7 @@ trait Show {
 
 struct Dog(name: Str)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var d: Show = Dog("dog")
     print("ok")
 }

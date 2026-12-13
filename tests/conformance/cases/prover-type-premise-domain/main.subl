@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     axiom ∀ x. (x : Nat) → x >= 0
     axiom n : Int
     #decide[n >= 0]

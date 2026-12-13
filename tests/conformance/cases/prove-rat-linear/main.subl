@@ -10,7 +10,7 @@ fun strictLess(x: Int, y: Int)<x < y>: Null {
 
 fun relayStrict(x: Int, y: Int)<x + 1 <= y>: Null = strictLess(x, y)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     relayScaled(1, 2)
     relayStrict(1, 2)
     print("ok")

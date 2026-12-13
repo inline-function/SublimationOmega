@@ -4,7 +4,7 @@ fun tag(x: Any): Any = x
 
 fun impossible(x: Nothing): Nat = 0
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var n: Nat = 1
     ∴ n : Int
     ∴ n : Rat

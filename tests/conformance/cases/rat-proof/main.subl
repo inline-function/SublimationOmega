@@ -8,7 +8,7 @@ fun ratHalf(x: Int)<x / 2.0 + 0.5 <= 1.0>: Null {
 
 fun relay(): Null = ratHalf(1)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ratSum()
     relay()
     print("ok")

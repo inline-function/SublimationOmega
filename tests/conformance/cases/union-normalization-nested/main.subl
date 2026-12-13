@@ -4,7 +4,7 @@ struct Yes
 struct No
 type Flag = Yes | No
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var flag: Flag = Yes
     var flag2: Flag = No
     var x = when(flag) {

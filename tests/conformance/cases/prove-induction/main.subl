@@ -2,7 +2,7 @@ fun doubleNonneg()<∀ n. (n : Nat) → 2 * n >= n>: Null {
     axiom True
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     doubleNonneg()
     print("ok")
 }

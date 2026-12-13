@@ -7,7 +7,7 @@ fun myLength[T](xs: MyList[T]): Nat = when(xs) {
     is Cons(h, t) -> 1 + myLength(t)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var xs: MyList[Nat] = Cons(1, Cons(2, Nil))
     ∴ myLength(xs) = 3
     print(toStr(myLength(xs)))

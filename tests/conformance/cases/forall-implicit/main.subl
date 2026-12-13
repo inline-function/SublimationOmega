@@ -2,7 +2,7 @@ fun identity[T](x: T): T = x
 
 fun applyTwice(g: forall [T] (T) => T, x: Nat): Nat = g(g(x))
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var f: (Nat) => Nat = identity
     print(toStr(f(1)))
 

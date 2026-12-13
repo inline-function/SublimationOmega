@@ -1,10 +1,10 @@
-fun slow(label: Str): IO[stdlib::Result[Str, Str]] {
+fun slow(label: Str): IO[stdlib::Result[Str, Str]]  = do {
     var value <- stdlib::ioDelay(200, label)
     print(label)
     stdlib::ioOk(value)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var actions: stdlib::List[IO[stdlib::Result[Str, Str]]] = stdlib::Cons(
         slow("late-a"),
         stdlib::Cons(slow("late-b"), stdlib::Nil)

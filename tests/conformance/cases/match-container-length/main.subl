@@ -12,7 +12,7 @@ fun myContains(xs: MyList[Nat], n: Nat): Bool = when(xs) {
     is Cons(h, t) -> if (h == n) True else myContains(t, n)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var xs: MyList[Nat] = Cons(1, Cons(2, Nil))
     ∴ myLength(xs) = 2
     ∴ myContains(xs, 2) = True

@@ -3,7 +3,7 @@ fun seven(x: Int): Int<x = 7> {
     7
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     axiom n : Int
     axiom seven<n>
     ∴ n = 7

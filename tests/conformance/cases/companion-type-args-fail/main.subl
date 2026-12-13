@@ -3,7 +3,7 @@ fun keep[T](x: T): T<x : T> {
     x
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var n: Nat = 1
     var y = keep[Nat](n)
     ∴ n : Str

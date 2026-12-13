@@ -2,6 +2,6 @@ fun broken(): = 1
 
 fun alsoBroken(): IO[Null] = print(
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     print("ok")
 }

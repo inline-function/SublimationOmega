@@ -2,7 +2,7 @@ fun tri(n: Nat): Nat = if (n == 0) 0 else n + tri(n - 1)
 
 fun p()<∀ n. (n : Nat) → tri(n) >= 0>: Null { axiom True }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     p()
     print("ok")
 }

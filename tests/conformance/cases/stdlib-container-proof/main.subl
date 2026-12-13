@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil))
     ∴ stdlib::listLength(xs) = 2
     var s: stdlib::NSet = stdlib::NSetCons(1, stdlib::NSetNil)

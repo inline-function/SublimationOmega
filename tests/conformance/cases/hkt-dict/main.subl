@@ -16,7 +16,7 @@ fun getTwice[F[_]: Unpack](a: F[Nat], b: F[Nat]): Nat =
 fun total[X, F[_]: Unpack](x: X, a: F[Nat], b: F[Nat]): Nat =
     getTwice(a, b)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     print(toStr(get(Box(7, 8))))
     print(toStr(get(Pair(7, 8))))
     print(toStr(total("t", Box(3, 4), Box(5, 6))))

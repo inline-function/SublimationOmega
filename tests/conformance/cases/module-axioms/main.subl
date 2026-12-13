@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     a::check()
     b::check()
     print("ok")

@@ -1,6 +1,6 @@
 fun p()<∀ n. (n : Nat) → n <= n * n>: Null { axiom True }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     p()
     print("ok")
 }

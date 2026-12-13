@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     #induction[∀ n. (n : Nat) → n + 0 = n]
     print("ok")
 }

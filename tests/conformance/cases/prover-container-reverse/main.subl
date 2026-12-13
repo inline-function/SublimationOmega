@@ -14,7 +14,7 @@ fun reverseOnto(xs: List, acc: List): List = when(xs) {
 
 fun reverse(xs: List): List = reverseOnto(xs, Nil)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ∴ ∀ xs. (xs : List) → ∀ acc. (acc : List) → listLength(reverseOnto(xs, acc)) = listLength(xs) + listLength(acc) ;
     ∴ ∀ xs. (xs : List) → listLength(reverse(xs)) = listLength(xs) ;
     print("ok")

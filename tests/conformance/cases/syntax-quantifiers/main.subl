@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     axiom ∀ a, b. (a : Nat) → (b : Nat) → a + b = b + a
     ∴ ∀ a, b. (a : Nat) → (b : Nat) → a + b = b + a;
     print("ok")

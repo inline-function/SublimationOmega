@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var conn <- stdlib::openTcp("invalid.invalid", 80)
     when(conn) {
         is stdlib::Ok(s) -> do {

@@ -1,6 +1,6 @@
 fun identity[T](x: T): T = x
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var f = identity[Nat]
     print(toStr(f(1)))
 }

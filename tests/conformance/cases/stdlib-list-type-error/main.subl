@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var xs: stdlib::List[Nat] = stdlib::Cons(1, stdlib::Nil)
     var bad = stdlib::listGet(xs, "zero")
     when(bad) {

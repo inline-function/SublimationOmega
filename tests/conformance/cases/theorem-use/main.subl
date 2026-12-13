@@ -3,7 +3,7 @@ fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
     axiom True
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     axiom n : Int
     axiom n > 0
     ∵ ∀ n. (n : Int) → n > 0 → n + n > 0 | n : Int, n > 0 ∴ n + n > 0

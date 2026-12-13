@@ -10,7 +10,7 @@ axiom Pow<r, sqrt2, two>
 axiom Rational<two>
 axiom ∀ x. (x : Real) → ¬Rational<x> → Irrational<x>
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     if [Rational<r>] {
         ∴ ∃ x. (x : Real) ∧ ∃ y. (y : Real) ∧ ∃ z. (z : Real) ∧ Irrational<x> ∧ Irrational<y> ∧ Pow<x, y, z> ∧ Rational<z>
     } else {

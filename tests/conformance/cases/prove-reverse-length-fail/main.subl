@@ -1,4 +1,4 @@
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ∴ ∀ xs. (xs : stdlib::List[Nat]) → stdlib::listLength(stdlib::listReverse(xs)) = stdlib::listLength(xs) ;
     print("ok")
 }

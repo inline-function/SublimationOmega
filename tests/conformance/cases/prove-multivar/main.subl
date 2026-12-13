@@ -11,7 +11,7 @@ fun relay(x: Nat, y: Nat)<x <= y>: Null {
     scaled(x, y)
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     relay(1, 2)
     print("ok")
 }

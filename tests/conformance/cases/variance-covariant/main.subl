@@ -2,7 +2,7 @@ struct Box[T](value: T)
 
 fun takeBoxInt(b: Box[Int]): Int = b.value
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var n: Nat = 7
     var boxed: Box[Nat] = Box(n)
     var widened: Box[Int] = boxed

@@ -27,6 +27,6 @@ fun mapLengthBound[T, U](): Null<
     ∀ xs. (xs : List[T]) → ∀ f. (f : (T) => U) → listLength(listMap(xs, f)) = listLength(xs)
 > {}
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     print("ok")
 }

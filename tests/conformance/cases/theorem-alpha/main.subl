@@ -3,7 +3,7 @@ fun refl(n: Int): Null<(n = n)> {
     axiom True
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ∴ (k = k)
     print("ok")
 }

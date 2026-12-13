@@ -3,7 +3,7 @@ fun selfOr[q](): Null<(q ∨ q)> {
     axiom q ∨ q
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ∴ (q ∨ q)
     print("ok")
 }

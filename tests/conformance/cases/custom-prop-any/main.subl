@@ -2,7 +2,7 @@ fun f(a: Any): <p<a>> {
     axiom p<a>
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     f(1)
     ∴ p<1>
     f("ok")

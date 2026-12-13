@@ -1,6 +1,6 @@
 fun safeDiv(a: Nat, b: Nat)<b ≠ 0>: Nat = a / b
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var x = 10
     var y = 2
     axiom y ≠ 0

@@ -1,4 +1,4 @@
-fun broken(): IO[Null] {
+fun broken(): IO[Null]  = do {
     var x: = 1
     print(
     var y = 2

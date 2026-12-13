@@ -2,7 +2,7 @@ fun blocky(n: Nat): Nat {
     n + 1
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     ∴ blocky(2) = 3
     print("x")
 }

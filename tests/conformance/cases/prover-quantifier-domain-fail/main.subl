@@ -2,6 +2,6 @@ fun bad(n: Int): Null<n >= 0> {
     axiom ∀ x. (x : Nat) → x >= 0
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     print("ok")
 }

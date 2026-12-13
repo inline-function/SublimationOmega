@@ -1,6 +1,6 @@
 struct Positive(n: Int)<n > 0>
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var n: Int = 1
     var p = Positive(n)
     ∴ n > 0

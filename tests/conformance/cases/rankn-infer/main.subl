@@ -15,7 +15,7 @@ fun consumer3(k: (forall [T] (T) => T) => Nat): Nat = k(identity)
 
 fun consumer4(k: ((forall [T] (T) => T) => Nat) => Nat): Nat = k(consumer2)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     print(toStr(boxed(constBox)))
     print(toStr(consumer4(consumer3)))
 

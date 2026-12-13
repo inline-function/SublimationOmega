@@ -1,6 +1,6 @@
 struct Box(value: Nat)
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     axiom n : Nat
     axiom n >= 0
     axiom ∀ a. (a : Nat) → a >= 0 → a * a >= 0

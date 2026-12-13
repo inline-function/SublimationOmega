@@ -3,7 +3,7 @@ fun seven(x: Int): Int<x = 7> {
     7
 }
 
-fun main(): IO[Null] {
+fun main(): IO[Null]  = do {
     var n: Int = 1
     ∴ n = 7
     print("x")
