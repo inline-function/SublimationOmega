@@ -7215,6 +7215,15 @@ impl<'a> Lowerer<'a> {
                 if !checked_term {
                     for goal in goals {
                         if !self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
+                            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
+                                eprintln!("[debug-facts] blk-goal={goal:?}");
+                                for (i, fact) in self.facts.iter().enumerate() {
+                                    let s = format!("{fact:?}");
+                                    if s.contains("filter") || s.contains("Filter") {
+                                        eprintln!("[debug-facts] {i}: {s}");
+                                    }
+                                }
+                            }
                             let mut diagnostic =
                                 Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                     .with_span(goal.span);
@@ -7246,6 +7255,15 @@ impl<'a> Lowerer<'a> {
                         Some(&term),
                         self.nat_ty,
                     ) {
+                        if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
+                            eprintln!("[debug-facts] expr-goal={goal:?} term={term:?}");
+                            for (i, fact) in self.facts.iter().enumerate() {
+                                let s = format!("{fact:?}");
+                                if s.contains("filter") || s.contains("Filter") {
+                                    eprintln!("[debug-facts] {i}: {s}");
+                                }
+                            }
+                        }
                         self.diags.push(
                             Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
                                 .with_span(goal.span),
@@ -9383,7 +9401,11 @@ impl<'a> Lowerer<'a> {
                 }
             }
             if let ExprKindAst::Lambda { .. } = &decl.value.kind {
-                let companion_name = decl.name.clone();
+                // Use the unique HIR name (e.g. `p#124`) as the companion name
+                // so it matches the term a call site resolves for this binding;
+                // the surface name `p` would never equal `resolve_term`'s
+                // internal name and the companion chain would break.
+                let companion_name = hir_name.clone();
                 self.register_lambda_companion(&decl.value, &companion_name, decl.span);
                 self.set_local_companion(&decl.name, companion_name);
             } else if let ExprKindAst::Var(source) = &decl.value.kind {
@@ -9391,10 +9413,10 @@ impl<'a> Lowerer<'a> {
                     .local_companion(source)
                     .or_else(|| self.resolve_sig(source).map(|sig| sig.root_key.clone()));
                 if let Some(companion) = companion {
-                    if companion != decl.name {
-                        self.register_companion_alias(&decl.name, &companion, decl.span);
+                    if companion != hir_name {
+                        self.register_companion_alias(&hir_name, &companion, decl.span);
                     }
-                    self.set_local_companion(&decl.name, companion);
+                    self.set_local_companion(&decl.name, hir_name.clone());
                 }
             }
         }
@@ -12816,6 +12838,9 @@ fn prop_of_ast(
             PropKind::TypeOf { term, ty }
         }
         PropAst::In { elem, set } => {
+            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() {
+                eprintln!("[debug-facts] PropAst::In names={}", names.is_some());
+            }
             let Some(elem_term) = term_of_ast_with(elem, names) else {
                 diags.push(Diagnostic::error("E-IN-UNSUPPORTED", "`∈` 左侧不是项").with_span(span));
                 return None;
@@ -12883,6 +12908,9 @@ fn prop_of_ast(
             });
         }
         PropAst::Custom { name, args } => {
+            if std::env::var_os("SUBL_DEBUG_FACTS").is_some() && name == "∈" {
+                eprintln!("[debug-facts] PropAst::Custom ∈ names={}", names.is_some());
+            }
             let mut terms = Vec::new();
             for arg in args {
                 let Some(term) = term_of_ast_with(arg, names) else {

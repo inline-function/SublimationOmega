@@ -6990,12 +6990,31 @@ fn substitute_function_values(prop: &Prop, definitions: &BTreeMap<String, Term>)
 }
 
 fn filter_companion_fact(premise: &Prop, definitions: &BTreeMap<String, Term>) -> Option<Prop> {
-    let PropKind::Custom { name, args } = &premise.kind else {
-        return None;
+    // Membership arrives in two shapes: the raw `Custom` atom (`e ∈ t`) and
+    // the lowered equality (`listMem(e, t) = True`). Accept both so the bridge
+    // keeps working after `∈` propositions are lowered to the membership
+    // function.
+    let args: Vec<Term> = match &premise.kind {
+        PropKind::Custom { name, args } if name == "∈" && args.len() == 2 => args.clone(),
+        PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs: Term::Bool(true),
+        } => {
+            let Term::App { func, args } = lhs else {
+                return None;
+            };
+            let Term::Var(callee) = func.as_ref() else {
+                return None;
+            };
+            let short = callee.rsplit('.').next().unwrap_or(callee);
+            if !matches!(short, "listMem" | "myMem") || args.len() != 2 {
+                return None;
+            }
+            args.clone()
+        }
+        _ => return None,
     };
-    if name != "∈" || args.len() != 2 {
-        return None;
-    }
     let Term::App {
         func,
         args: call_args,
@@ -7013,10 +7032,18 @@ fn filter_companion_fact(premise: &Prop, definitions: &BTreeMap<String, Term>) -
     let keep = call_args.last()?;
     let keep_name = match keep {
         Term::Var(keep_name) => keep_name.clone(),
-        Term::Lambda { .. } => definitions
-            .iter()
-            .find(|(_, value)| *value == keep)
-            .map(|(name, _)| name.clone())?,
+        Term::Lambda { .. } => {
+            // The lambda may already be inlined in the filter call (the shape
+            // produced by the companion injection since the single-expression
+            // refactor), so no function-value definition exists. Fall back to
+            // the name `register_lambda_companion` would have given it:
+            // `$` + the filter method's short name.
+            definitions
+                .iter()
+                .find(|(_, value)| *value == keep)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| format!("${short}"))
+        }
         _ => return None,
     };
     Some(Prop {
