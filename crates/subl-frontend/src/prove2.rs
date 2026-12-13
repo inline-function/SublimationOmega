@@ -6989,7 +6989,18 @@ fn substitute_function_values(prop: &Prop, definitions: &BTreeMap<String, Term>)
     }
 }
 
-fn filter_companion_fact(premise: &Prop, definitions: &BTreeMap<String, Term>) -> Option<Prop> {
+/// Candidate companion facts for a `e ∈ filter(xs, keep)` premise.
+///
+/// The companion registered for the lambda uses `$filter`, `$filterWith2`,
+/// … depending on the parameter position of the lambda, while the inlined
+/// lambda may also be recorded as a function-value definition. Emit every
+/// plausible name so the membership premise can bridge to whichever
+/// companion the lambda actually got.
+fn filter_companion_fact(
+    premise: &Prop,
+    definitions: &BTreeMap<String, Term>,
+    facts: &[Prop],
+) -> Vec<Prop> {
     // Membership arrives in two shapes: the raw `Custom` atom (`e ∈ t`) and
     // the lowered equality (`listMem(e, t) = True`). Accept both so the bridge
     // keeps working after `∈` propositions are lowered to the membership
@@ -7002,58 +7013,77 @@ fn filter_companion_fact(premise: &Prop, definitions: &BTreeMap<String, Term>) -
             rhs: Term::Bool(true),
         } => {
             let Term::App { func, args } = lhs else {
-                return None;
+                return Vec::new();
             };
             let Term::Var(callee) = func.as_ref() else {
-                return None;
+                return Vec::new();
             };
             let short = callee.rsplit('.').next().unwrap_or(callee);
             if !matches!(short, "listMem" | "myMem") || args.len() != 2 {
-                return None;
+                return Vec::new();
             }
             args.clone()
         }
-        _ => return None,
+        _ => return Vec::new(),
     };
     let Term::App {
         func,
         args: call_args,
     } = &args[1]
     else {
-        return None;
+        return Vec::new();
     };
     let Term::Var(callee) = func.as_ref() else {
-        return None;
+        return Vec::new();
     };
     let short = callee.rsplit('.').next().unwrap_or(callee);
     if !matches!(short, "filter" | "filterWith" | "listFilter") {
-        return None;
+        return Vec::new();
     }
-    let keep = call_args.last()?;
-    let keep_name = match keep {
-        Term::Var(keep_name) => keep_name.clone(),
+    let keep = call_args.last().unwrap_or(&Term::Null);
+    let mut names: Vec<String> = Vec::new();
+    match keep {
+        Term::Var(keep_name) => names.push(keep_name.clone()),
         Term::Lambda { .. } => {
-            // The lambda may already be inlined in the filter call (the shape
-            // produced by the companion injection since the single-expression
-            // refactor), so no function-value definition exists. Fall back to
-            // the name `register_lambda_companion` would have given it:
-            // `$` + the filter method's short name.
-            definitions
-                .iter()
-                .find(|(_, value)| *value == keep)
-                .map(|(name, _)| name.clone())
-                .unwrap_or_else(|| format!("${short}"))
+            // The lambda may be recorded as a function-value definition
+            // (companion named after the binder) or registered directly
+            // (`$filter`, `$filterWith2`, … by parameter position).
+            if let Some((name, _)) = definitions.iter().find(|(_, value)| *value == keep) {
+                names.push(name.clone());
+            }
+            names.push(format!("${short}"));
+            for index in 2..=4 {
+                names.push(format!("${short}{index}"));
+            }
+            // Companion facts registered by `register_lambda_companion` for
+            // this lambda: `∀b. $name(b) → body`.
+            let prefix = format!("${short}");
+            for fact in facts {
+                let PropKind::Forall { body, .. } = &fact.kind else {
+                    continue;
+                };
+                if let PropKind::Implies(companion_premise, _) = &body.kind {
+                    if let PropKind::Companion { name, args, .. } = &companion_premise.kind {
+                        if name.starts_with(&prefix) && args.len() == 1 && !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    }
+                }
+            }
         }
-        _ => return None,
-    };
-    Some(Prop {
-        kind: PropKind::Companion {
-            name: keep_name,
-            type_args: Vec::new(),
-            args: vec![args[0].clone()],
-        },
-        span: premise.span,
-    })
+        _ => {}
+    }
+    names
+        .into_iter()
+        .map(|name| Prop {
+            kind: PropKind::Companion {
+                name,
+                type_args: Vec::new(),
+                args: vec![args[0].clone()],
+            },
+            span: premise.span,
+        })
+        .collect()
 }
 
 /// Structural rules for compound goals whose leaves are theory atoms.
@@ -7150,9 +7180,11 @@ fn structural_prove(
             // Conjunction elimination: a step hypothesis such as
             // `P(n) ∧ P(Succ n)` supplies both conjuncts as separate facts.
             push_conjuncts(&premise_value, &mut local);
-            if let Some(companion) = filter_companion_fact(&premise_value, &definitions)
-                .or_else(|| filter_companion_fact(premise, &definitions))
-            {
+            let mut candidates = filter_companion_fact(&premise_value, &definitions, facts);
+            if candidates.is_empty() {
+                candidates = filter_companion_fact(premise, &definitions, facts);
+            }
+            for companion in candidates {
                 local.push(companion);
             }
             prove_side(
