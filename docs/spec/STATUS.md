@@ -4,8 +4,21 @@
 
 > ⚠ **v1.0 候选，不是 v1.0 正式版。**
 > M1 的 6 个方法契约（`filter/map/append/reverse/take/drop`）共 16 条后件
-> **全部仍是体内 `axiom`，没有证明**；`first/last/get` 有意没有契约。
-> 原因：证明器缺少 ADT 归纳/分类。源码处已加 `UNPROVEN` 注释。
+> 目前仍是体内 `axiom`（治理上按未证明处理）；`first/last/get` 有意没有契约。
+>
+> **2026-12-13 更新**：新增的 `adt_term_induction`（commit `3861a34`，
+> 对命题中容器类型变量做结构归纳）已能在**去掉 axiom 的探针拷贝**上证明
+> 16 条中的 12 条以上（含 `append`/`filter`/`map` 的成员与 `keep<e>` 后件；
+> 复现：复制 `stdlib` 后删掉对应 `axiom` 行，`check` 一个挂载该拷贝的项目）。
+> stdlib 源码暂不动，因为剩余后件仍需要 axiom。
+>
+> 剩余需要新机制（均已在探针上定位到失败形态）：
+> - `reverse` 的两条成员后件：`listReverse` 走 `listReverseOnto(xs, acc)`
+>   accumulator，需要对**二元**辅助函数归纳（归纳假设要带 `acc` 参数）；
+> - `take`/`drop` 的 `listLength($) <= …`：递归长度的归纳 + 线性算术；
+> - `map` 的 `f(x) ∈ $` 与 `filter` 的合取前提后件（`(e ∈ self ∧ e ∈ $) → keep<e>`）：
+>   需要命题等式分情况（`x == h` 与 `x ∈ t` 拆开各自证明）与合取前提的
+>   definitionally-false 检查。
 >
 > 已知性能回归：`target/mini2` 冷跑约 **1,151,239 ms**（基线约 20 s，~57×），
 > errors=0。用户已决定**暂不优化**，留给下一轮编译器重构。
