@@ -1,18 +1,18 @@
 // ═══════════════════════════════════════════════════════════════════
 // ⚠ 文件状态 / FILE STATUS（v1.0 候选快照，2026-12）
 //
-// 本文件中的函数定义可用，但**容器方法契约尚未证明**：
-//   • `filter/map/append/reverse/take/drop` 的 6 个契约共 16 条后件全部是体内 `axiom`；
+// 本文件中的函数定义可用。容器方法契约的证明状态（2026-12-15）：
+//   • `filter`（4 条后件）与 `reverse`（2 条后件）已由证明器真正证明
+//     （见下方 `listFilterMem`、`listReverseMem` 等 `@theorem` 引理链）；
+//   • `map/append/take/drop` 的 4 个契约共 10 条后件仍是体内 `axiom`，未证明；
 //   • `first/last/get` 有意没有契约（依赖未证明的 L1–L5）。
-// 证明器缺少 ADT（List = Nil | Cons）归纳/分类，`∀`+蕴含目标无法闭合。
-// 详见 docs/spec/CONTAINERS.md 与 docs/spec/HANDOFF.md。
-// 这些后件在替换为真实证明前只能当作“待证假设”，不得用于健全性论证。
-// 注意：`subl-frontend axioms stdlib` 不会列出这 16 条（已知审计缺口）。
+// 这些 axiom 后件在替换为真实证明前只能当作“待证假设”，不得用于健全性论证。
+// 注意：`subl-frontend axioms stdlib` 不会列出这 10 条（已知审计缺口）。
 //
-// WARNING: the container method contracts in this file are UNPROVEN
-// (16 in-body `axiom` postconditions; `first/last/get` have no contracts).
-// The prover lacks ADT case/induction for `List`, so `∀`/implication goals
-// cannot be discharged. Treat them as assumptions, not theorems.
+// WARNING: 10 container method postconditions remain UNPROVEN in-body
+// `axiom`s (map/append/take/drop); filter/reverse are proven.
+// `first/last/get` have no contracts. Treat the axiomed posts as
+// assumptions, not theorems.
 // ═══════════════════════════════════════════════════════════════════
 
 struct Nil
@@ -178,22 +178,20 @@ fun listUpdateAt[T](xs: List[T], index: Nat, value: T): List[T] = when(xs) {
 //
 // ⚠ 状态：未验证 / UNPROVEN（v1.0 候选快照，2026-12）
 //
-// 下面 6 个方法契约、共 16 条后件全部由 `axiom` 断言，**没有任何证明**。
-// 原因：证明器当前没有 ADT（`List[T] = Nil | Cons[T]`）的归纳/分类，
-// `∀` + 蕴含形式的目标无法闭合（探针 target/m1a,m1b,m1c,m1g,m1i 全部失败）。
-// 详见 docs/spec/CONTAINERS.md 与 docs/spec/HANDOFF.md。
+// 其中 `filter`、`reverse` 两个契约已由证明器真实证明（无 `axiom`），
+// 依赖下方 `@theorem` 引理链；其余 4 个契约、共 10 条后件仍由 `axiom`
+// 断言，**没有任何证明**，只能当作“待证假设”。
+// 注意：`subl-frontend axioms stdlib` 看不到这 10 条（审计缺口，已知）。
 //
-// 在替换为真实证明之前：
-//   1. 这些后件只能当作“待证假设”，不得用于健全性论证；
-//   2. `subl-frontend axioms stdlib` 看不到这 16 条（审计缺口，已知）；
-//   3. 不要因为编译通过就认为契约成立。
-//
-// WARNING: UNPROVEN. All 16 postconditions below are asserted with `axiom`;
-// there is no proof. The prover lacks ADT case/induction for
-// `List[T] = Nil | Cons[T]`, so `∀`/implication goals cannot be discharged
-// (probes target/m1a,m1b,m1c,m1g,m1i all fail). Treat these as assumptions,
-// not theorems, until real proofs replace them. The `axioms` audit command
-// does not see these 16 in-body axioms (known governance gap).
+// WARNING: filter/reverse postconditions below are proven theorems;
+// the remaining 10 are in-body `axiom`s — treat them as assumptions,
+// not theorems, until real proofs replace them.
+
+@theorem
+fun listFilterMem[T](keep: (T) => Bool):
+    Null<∀ xs. (xs : List[T]) → ∀ e. (e : T) → (e ∈ listFilter(xs, keep)) → (e ∈ xs)> {
+    #auto[∀ xs. (xs : List[T]) → ∀ e. (e : T) → (e ∈ listFilter(xs, keep)) → (e ∈ xs)]
+}
 
 fun List[T].filter[T](keep: (T) => Bool): List[T]<
     ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
@@ -201,10 +199,6 @@ fun List[T].filter[T](keep: (T) => Bool): List[T]<
     ∀ e. (e : T) → ((e ∈ self) ∧ (e ∈ $)) → keep<e>,
     stdlib::listLength($) <= stdlib::listLength(self)
 > {
-    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
-    axiom (∀ e. (e : T) → (e ∈ $) → keep<e>)
-    axiom (∀ e. (e : T) → ((e ∈ self) ∧ (e ∈ $)) → keep<e>)
-    axiom (stdlib::listLength($) <= stdlib::listLength(self))
     listFilter(self, keep)
 }
 
@@ -228,12 +222,25 @@ fun List[T].append[T](other: List[T]): List[T]<
     listAppend(self, other)
 }
 
+@theorem
+fun listReverseOntoMemOf[T](e: T): Null<∀ xs. (xs : List[T]) → ∀ acc. (acc : List[T]) → (e ∈ acc → e ∈ listReverseOnto(xs, acc))> {
+    #auto[∀ xs. (xs : List[T]) → ∀ acc. (acc : List[T]) → (e ∈ acc → e ∈ listReverseOnto(xs, acc))]
+}
+
+@theorem
+fun listReverseMemOf[T](e: T): Null<∀ xs. (xs : List[T]) → (e ∈ xs → e ∈ listReverse(xs))> {
+    #auto[∀ xs. (xs : List[T]) → (e ∈ xs → e ∈ listReverse(xs))]
+}
+
+@theorem
+fun listReverseMem[T](e: T): Null<∀ xs. (xs : List[T]) → (e ∈ listReverse(xs) → e ∈ xs)> {
+    #auto[∀ xs. (xs : List[T]) → (e ∈ listReverse(xs) → e ∈ xs)]
+}
+
 fun List[T].reverse[T](): List[T]<
     ∀ e. (e : T) → (e ∈ $) → (e ∈ self),
     ∀ e. (e : T) → (e ∈ self) → (e ∈ $)
 > {
-    axiom (∀ e. (e : T) → (e ∈ $) → (e ∈ self))
-    axiom (∀ e. (e : T) → (e ∈ self) → (e ∈ $))
     listReverse(self)
 }
 

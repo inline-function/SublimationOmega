@@ -6835,6 +6835,11 @@ fn adt_induction(
     }
 
     for member in &union.members {
+        // Same step-window refill as `adt_term_induction`: earlier
+        // strategies may have exhausted the steps before this induction
+        // is reached, and `prove_resolution_depth` refuses to run at all
+        // on an expired step budget.
+        ctx.refill_budget();
         let Some(constructor_def) = type_head_def_of(types, *member) else {
             return false;
         };
@@ -6929,6 +6934,14 @@ fn prove_side(
     if structural_prove(ctx, types, facts, goal, self_term, nat_ty, depth + 1) {
         return true;
     }
+    // The fact-instance and structural attempts above consumed the step
+    // window; `prove_resolution_depth` refuses to run at all on an expired
+    // step budget, which would silently skip its lemma-application entry
+    // (the only route that rewrites the goal through later facts and tries
+    // published theorems). Refill the step window here — the wall-clock
+    // deadline still bounds total time, exactly as in the premise-split
+    // leaves, which refill before each `prove_side`.
+    ctx.refill_budget();
     // Quantifier/structural subgoals still benefit from definitional unfolding
     // and congruence (e.g. an induction step `P(Succ n)` is often just the
     // hypothesis `P(n)` under a constructor). The top-level `prove_with_types`
@@ -8639,6 +8652,46 @@ fn collect_match_scrutinees(term: &Term, out: &mut Vec<Term>) {
     }
 }
 
+/// Expand one level of "wrapper" applications in a proposition:
+/// functions whose definitional equation is a single application
+/// (`listReverse(xs) = listReverseOnto(xs, Nil)`). After expansion the
+/// driver-detection and recursive-call instantiation in
+/// `adt_term_induction` can see the function that actually matches on
+/// the inducted variable. Rewriting by a definitional equation from the
+/// fact set is sound.
+fn expand_wrapper_apps(ctx: &ProofCtx<'_>, facts: &[Prop], prop: &Prop) -> Prop {
+    let mut terms = Vec::new();
+    collect_prop_terms(prop, &mut terms);
+    let mut current = prop.clone();
+    for term in &terms {
+        let Term::App { func, args } = term else {
+            continue;
+        };
+        let Term::Var(callee) = func.as_ref() else {
+            continue;
+        };
+        if is_constructor_name(callee) {
+            continue;
+        }
+        let Some((formals, body)) = app_definition_equation(ctx, facts, callee, args.len())
+        else {
+            continue;
+        };
+        if !matches!(body, Term::App { .. }) {
+            continue;
+        }
+        let mut map = BTreeMap::new();
+        for (formal, arg) in formals.iter().zip(args.iter()) {
+            map.insert(formal.clone(), arg.clone());
+        }
+        let replacement = reduce_term(&subst_term_with(&body, &map), 0);
+        if replacement != *term {
+            current = rewrite_prop(&current, term, &replacement);
+        }
+    }
+    current
+}
+
 fn adt_term_induction(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -8686,9 +8739,12 @@ fn adt_term_induction(
     if candidates.is_empty() {
         return false;
     }
-    // Only split a variable the goal actually mentions.
+    // Only split a variable the goal actually mentions. Wrapper
+    // applications are expanded first so driver detection (and the
+    // goal terms used below) see the recursive callee.
+    let expanded_goal = expand_wrapper_apps(ctx, facts, goal);
     let mut goal_terms: Vec<Term> = Vec::new();
-    collect_prop_terms(goal, &mut goal_terms);
+    collect_prop_terms(&expanded_goal, &mut goal_terms);
     let goal_vars: BTreeSet<String> = goal_terms
         .iter()
         .filter_map(|term| match term {
@@ -8758,7 +8814,7 @@ fn adt_term_induction(
     }
     // `$` must expand consistently before the variable is substituted, so
     // that `self → Cons(h, t)` also rewrites inside the return term.
-    let expanded = subst_self(goal, self_term);
+    let expanded = expand_wrapper_apps(ctx, facts, &subst_self(goal, self_term));
     for member in &union.members {
         // Each constructor case gets a fresh step budget: the searches that
         // ran before this rule (quantifier unfolding, structural rules)
@@ -9063,6 +9119,97 @@ fn lemma_application(
         PropKind::Companion { name, .. } => Some(name.clone()),
         _ => None,
     };
+
+    // The fact set carries the definitional equations (`listReverseOnto(
+    // Cons(h,t), acc) = listReverseOnto(t, Cons(h, acc))`). A goal that is a
+    // few definitional steps away from a lemma's conclusion (e.g. the goal
+    // `e in listReverseOnto(Cons(h,t), acc)` versus the conclusion
+    // `e in listReverseOnto(t, Cons(h,acc))` of a published theorem) needs
+    // the same rewriting on the goal side as well, otherwise the match
+    // never fires. Unfold only inside the goal's arguments (2 steps),
+    // keeping the outer application head intact: full normalization would
+    // also unfold that head (`listMem`) into a `Match`/`If` and destroy
+    // the match. Rewriting with equations derived from facts is sound.
+    let mut rewritten_goals: Vec<Prop> = Vec::new();
+    {
+        let mut rules = Vec::new();
+        let mut fresh = 0u32;
+        for fact in facts {
+            collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+        }
+        if !rules.is_empty() {
+            if let PropKind::Rel { op, lhs, rhs } = &goal.kind {
+                if let Term::App { func, args } = lhs {
+                    let mut current_args = args.clone();
+                    for _ in 0..2 {
+                        let mut changed = false;
+                        for arg in current_args.iter_mut() {
+                            let mut next = arg.clone();
+                            for _ in 0..2 {
+                                match rewrite_once(ctx, &next, &rules, 0) {
+                                    Some(n) => {
+                                        next = reduce_term(&n, 0);
+                                    }
+                                    None => break,
+                                }
+                            }
+                            if next != *arg {
+                                *arg = next;
+                                changed = true;
+                            }
+                        }
+                        if !changed {
+                            break;
+                        }
+                        rewritten_goals.push(Prop {
+                            kind: PropKind::Rel {
+                                op: *op,
+                                lhs: Term::App {
+                                    func: func.clone(),
+                                    args: current_args.clone(),
+                                },
+                                rhs: rhs.clone(),
+                            },
+                            span: goal.span,
+                        });
+                    }
+                }
+            }
+            // Full normalization as a last-resort variant (both sides of a
+            // fact match may normalize to the same irreducible form).
+            let rewritten = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, goal, &rules));
+            if !prop_eq_ignore_span(&rewritten, goal)
+                && !rewritten_goals
+                    .iter()
+                    .any(|g| prop_eq_ignore_span(g, &rewritten))
+            {
+                rewritten_goals.push(rewritten);
+            }
+        }
+    }
+    if lemma_scan(ctx, types, facts, goal, &goal_head, depth, lemma_trace) {
+        return true;
+    }
+    for rg in &rewritten_goals {
+        if lemma_trace {
+            eprintln!("[lemma] rewritten goal={}", brief_prop(rg));
+        }
+        if lemma_scan(ctx, types, facts, rg, &goal_head, depth, lemma_trace) {
+            return true;
+        }
+    }
+    false
+}
+/// One pass of [`lemma_application`]'s fact scan, for a single goal shape.
+fn lemma_scan(
+    ctx: &ProofCtx<'_>,
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    goal_head: &Option<String>,
+    depth: usize,
+    lemma_trace: bool,
+) -> bool {
     for fact in facts.iter().rev() {
         if let Some(head) = &goal_head {
             if let Some(fact_head) = peeled_conclusion_head(fact) {
