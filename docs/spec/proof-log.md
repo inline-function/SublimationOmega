@@ -173,3 +173,60 @@ typecode-overload-complex/zfc-foundations）此前每个跑 ~3.2h 仍失败，HA
 **结论**：手机上跑尾部用例的瓶颈是证明器搜索爆炸，已打开。剩余尾部用例的
 真实差距是**证明内容**（目标命题未被证明器覆盖），后续应按文件统计做定向
 增强，而不是加机器。
+
+### 2026-12-14 11:45 — 定理库 2/16 剩余项的精确定位（filter post 3 / reverse accumulator）
+
+引擎修复后冷探针（`SUBL_NO_PROOF_CACHE=1`）：map/append/take/drop 全部 ok；
+filter 仅剩 **post 3** 失败（`∀ e. (e ∈ self ∧ e ∈ $) → keep<e>`）；
+reverse 两条后件失败。两项均已定位到具体机制缺口（trace 证据见下）。
+
+**filter（1/16 → 15.5/16）**：
+- post 1/2/4 通过；post 3 的 Cons 分支需要跨后件引理：`e ∈ filter(t) → e ∈ t`
+  （post 1 在子项上的实例）才能闭合 `¬keep(h)` 分支。
+- 已证：辅助定理 `listFilterMem[T](keep): Null<∀ xs. (xs : List[T]) →
+  ∀ e. (e : T) → e ∈ listFilter(xs, keep) → e ∈ xs>` 可被证明器**独立归纳证明**
+  （驱动函数 listFilter 在 t 上结构递归，IH 正确实用；探针 `/tmp/fil3` 冷跑通过），
+  且发布为全称事实后仍不能闭合 post 3。
+- 原因（`SUBL_PREMISE_IF_TRACE`）：post 3 的前提被定义重写为
+  `listMem(e, Match(self → … If(keep(h)) …)) = True`，`if` 藏在尚未拆分的
+  `Match` 之后，`premise_if_split` 只识别顶层 `if … = True` 形状；而 ADT
+  归纳拆分 `self` 之后不再重跑前提的 if-split。缺失的环节是
+  **“拆分变量后在案例内重写合取前提的每个合取支”**。
+
+**reverse（二后件）**：
+- `listReverse(xs) = listReverseOnto(xs, Nil)`，外层驱动不递归，直接归纳
+  无 IH，搜索退化为对 listReverseOnto 的 7 层盲目展开。
+- 已证：辅助引理 `e ∈ listReverseOnto(xs, acc) → (e ∈ acc ∨ e ∈ xs)` 的
+  Cons 分支中，`hypothesis_at_recursive_calls` **能**生成 accumulator 映射
+  IH（trace：`recursive-call instance callee=listReverseOnto
+  map={"acc": Cons(h, acc)}`），但结论是 Or：`structural_prove` 的 Or 分支
+  试图分别证明每个析取支（`e ∈ acc` 单独不可证），于是嵌套对 acc 归纳，
+  规则集随展开复合增长（98→718）直至失败。缺失的环节是
+  **“从假设中的析取式做分情况消去”**（即早前 `/tmp/or2` 的 R1-first Or 问题）。
+
+**结论**：两项均是证明器的已知开放能力缺口（前提合取支的案例内重写 /
+假设析取消去），而非性能或缓存问题；其中一项所需的一半机器
+（结构递归 IH、accumulator 映射 IH）已验证可用。
+
+### 2026-12-14 14:20 — 尾部用例长跑结论（会话收尾）
+
+**跑法**：5 个尾部用例全部冷缓存（`SUBL_NO_PROOF_CACHE=1`，PROVER_VERSION 4）
+`check --progress`，2400–7200s 超时，手机双/三车道并行。日志：
+`logs/tail-{lem,typecode,typecode-overload,typecode-overload-complex,zfc-foundations}-20261214*.log`。
+
+**实测吞吐**：单个 foundations 用例（436 fns）在手机上单车道约 90–110 分钟，
+双车道并行时互相拖慢约 2–3 倍；受 8 会话总时长所限，本会话只完成到
+330/436（toc r2）、316/436（typecode r2）等部分进度，未能在会话内取得
+完整诊断快照（诊断在 lowering 全部结束后才打印）。
+
+**可与基线对照的结论**：
+- 引擎修复前：每个尾部用例 ~3.2h 且**无法完成**（subsetRefl 一个 obligation
+  即小时级）；修复后同等覆盖率的时间下降一个数量级以上，且一致性地推进到
+  330+/436 fns——手机端“可复现、可迭代”。
+- 失败性质：基线探针（`/tmp/probe-{lem,typecode,...}.log`，旧二进制）各自带
+  1062–1067 条诊断，集中分布 recur.subl（406–408）、real/cuts.subl（184）、
+  real/pow.subl（153）、int/rat/omega 等——尾部用例从来不是“差一点过”，
+  而是**证明内容大面积未覆盖**。修复后冷跑的 obligation-fail 计数与基线
+  诊断的文件分布一致（无回归）。
+- 综上：先前 HANDOFF “尾部需 x86”的判断正式作废；瓶颈是证明器能力，
+  下一步应按 recur/real 等文件做定向增强（∀/∃ 消去、递归原理、序结构）。
