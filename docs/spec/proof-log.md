@@ -230,3 +230,33 @@ reverse 两条后件失败。两项均已定位到具体机制缺口（trace 证
   诊断的文件分布一致（无回归）。
 - 综上：先前 HANDOFF “尾部需 x86”的判断正式作废；瓶颈是证明器能力，
   下一步应按 recur/real 等文件做定向增强（∀/∃ 消去、递归原理、序结构）。
+| 2026-12-14 16:22 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-160249.log` |
+
+### 2026-12-14 16:25 — 攻关记录：reverse accumulator 的链条已逐一打通到"规则收集饿死"
+
+用户追问“证明不了吗”后的一次集中攻关，目标 reverse 二元 accumulator 后件。
+新增能力（`prove2.rs`，全部有 trace 证据、回归门禁 `logs/conformance-20261214-161209.log`
+378/384、0 失败）：
+
+1. **fmp 扫描窗口**：`forward_modus_ponens` 原先只扫最后 64 条事实，accumulator
+   IH 实例被挤在窗口外；放开为全量扫描（头集合过滤保留、项重写上限 32 条）。
+   修复后 trace 可见 fmp **成功导出** `e ∈ Cons(h,acc) ∨ e ∈ t`（accumulator
+   IH 的结论）。
+2. **析取假设的 ∨ 消去**：Or 目标的新机制——事实含 `A ∨ B` 时分别把 `A`/`B`
+   加入事实各证一次（嵌套深度上限 2）。
+3. **`f(args) = True` 事实的隐藏析取**：`if_fact_to_or` 把
+   `listMem(e, Cons(h,xs)) = True` 这类事实定义归约为 `e = h ∨ e ∈ xs` 供 2 消去；
+   期间修了 `term_has_app` 的一个实打实 bug（App 节点本身没被算进去）。
+4. fmp 推出的析取在分支证明失败后**保留进事实集**（此前被丢弃）。
+
+**仍未闭合 reverse 的原因（精确到行）**：机制 1–4 全部触发过（trace 里有 derived、
+elim split、rules=132），但深层上下文里 `collect_eq_rules` 一旦
+`ctx.budget_expired()`（墙钟**或步数**耗尽）就空手返回，重写退化为恒等，
+析取事实拿不出来。Or 分支的直证尝试先烧光步数；我加了 `refill_budget`
+缓解，但嵌套层仍会出现 rules=0。这是一个**系统性设计问题**——深层搜索里的
+重机制静默降级——不是单点 bug。
+
+**结论**：reverse 所需的推理链条（归纳拆分 → 前景归约 → accumulator IH 的 MP →
+析取消去 → 每个分支再分情况）每一环现在都能单独在 trace 里看到，缺的是让它们
+在预算约束下**稳定串联**。下一步应把 `collect_eq_rules` 的预算闸门改为“弱化”
+而非“放弃”，或把事实重写上移为一次性的 facts 预处理。

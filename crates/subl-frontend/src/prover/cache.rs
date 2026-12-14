@@ -34,7 +34,7 @@ use super::ProofTask;
 
 /// Semantic version of proof search. Increment whenever a change can alter
 /// which goals are proved (the persistent cache is invalidated by design).
-pub const PROVER_VERSION: u64 = 4;
+pub const PROVER_VERSION: u64 = 5;
 
 /// Header written at the top of the persistent cache file.
 pub const CACHE_HEADER: &str = "subl-proof-cache v2";

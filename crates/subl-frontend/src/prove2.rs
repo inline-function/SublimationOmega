@@ -23,6 +23,11 @@ thread_local! {
     /// Nesting depth of premise case splits (see `structural_prove`'s
     /// Implies arm). Guards against unbounded fact-set growth.
     static PREMISE_SPLIT_DEPTH: Cell<u32> = Cell::new(0);
+
+    /// Nesting depth of disjunction eliminations on hypothesis facts (the
+    /// `Or` arm of `structural_prove`). Each elimination branches the fact
+    /// set, so the nesting needs a small cap (measured blow-up otherwise).
+    static OR_ELIM_DEPTH: Cell<u32> = Cell::new(0);
 }
 
 use crate::lower::is_subtype;
@@ -7381,7 +7386,81 @@ fn structural_prove(
             if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
                 eprintln!("[or] left_ok={left_ok} try right {}", brief_prop(right));
             }
-            left_ok || prove_side(ctx, types, facts, right, self_term, nat_ty, depth + 1)
+            if left_ok || prove_side(ctx, types, facts, right, self_term, nat_ty, depth + 1) {
+                return true;
+            }
+            // Disjunction elimination on hypothesis facts: a fact `A ∨ B`
+            // closes the goal when it follows from each disjunct separately.
+            // The disjunction may be visible already (an `Or` fact, or one
+            // derived by modus ponens), or hidden inside a fact `f(args) = True`
+            // whose definition dispatches on a constructor: `listMem(e,
+            // Cons(h, xs)) = True` is definitionally `e = h ∨ e ∈ xs`.
+            let elim_depth = OR_ELIM_DEPTH.with(|cell| cell.get());
+            if elim_depth >= 2 {
+                return false;
+            }
+            // The direct disjunct attempts above consumed the step window;
+            // the rule collection below aborts on an expired budget, so
+            // re-arm the step counter before scanning the facts.
+            ctx.refill_budget();
+            let mut disjunctions: Vec<Prop> = Vec::new();
+            for fact in facts {
+                match &fact.kind {
+                    PropKind::Or(a, b) => {
+                        let prop = Prop {
+                            kind: PropKind::Or(a.clone(), b.clone()),
+                            span: fact.span,
+                        };
+                        disjunctions.push(prop);
+                    }
+                    _ => {
+                        if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                            eprintln!("[or] if-fact {}", brief_prop(fact));
+                        }
+                        if let Some(or_fact) = if_fact_to_or(ctx, facts, fact) {
+                            if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                                eprintln!("[or] if-fact => {}", brief_prop(&or_fact));
+                            }
+                            disjunctions.push(or_fact);
+                        }
+                    }
+                }
+            }
+            for prop in disjunctions {
+                let PropKind::Or(a, b) = &prop.kind else {
+                    continue;
+                };
+                if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                    eprintln!("[or] elim split on {}", brief_prop(&prop));
+                }
+                let mut with_a = facts.to_vec();
+                with_a.push((**a).clone());
+                let mut with_b = facts.to_vec();
+                with_b.push((**b).clone());
+                OR_ELIM_DEPTH.with(|cell| cell.set(elim_depth + 1));
+                let ok = prove_side(
+                    ctx,
+                    types,
+                    &with_a,
+                    goal,
+                    self_term,
+                    nat_ty,
+                    depth + 1,
+                ) && prove_side(
+                    ctx,
+                    types,
+                    &with_b,
+                    goal,
+                    self_term,
+                    nat_ty,
+                    depth + 1,
+                );
+                OR_ELIM_DEPTH.with(|cell| cell.set(elim_depth));
+                if ok {
+                    return true;
+                }
+            }
+            false
         }
         PropKind::Implies(premise, conclusion) => {
             if std::env::var_os("SUBL_FMP_TRACE").is_some() {
@@ -7498,6 +7577,9 @@ fn structural_prove(
                         ) {
                             return true;
                         }
+                        // The disjunction still belongs in the fact set: the
+                        // conclusion's own `Or` arm eliminates it by cases.
+                        local.push(derived);
                     } else {
                         local.push(derived);
                     }
@@ -8167,6 +8249,116 @@ fn premise_if_split(
     ))
 }
 
+/// A fact `t = True` where `t` definitionally reduces to `if c then a else b`
+/// hides a case analysis: the fact holds exactly when (`c` and `a = True`) or
+/// (`¬c` and `b = True`). When a branch is the literal `True` this is a plain
+/// disjunction — `listMem(e, Cons(h, xs)) = True` ⟺ `e = h ∨ e ∈ xs` — which
+/// the `Or` arm of `structural_prove` can split on. Returns the fact as an
+/// explicit `Or` proposition for that purpose.
+fn if_fact_to_or(ctx: &ProofCtx<'_>, facts: &[Prop], fact: &Prop) -> Option<Prop> {
+    let trace = std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some();
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &fact.kind
+    else {
+        return None;
+    };
+    if !matches!(rhs, Term::Bool(true)) {
+        return None;
+    }
+    // Only facts mentioning a function application can hide a conditional;
+    // skip the cheap atoms to keep the rewrite work bounded.
+    if !term_has_app(lhs) {
+        if trace {
+            eprintln!("[or] if-fact gate=app");
+        }
+        return None;
+    }
+    let mut rules = Vec::new();
+    let mut fresh = 0u32;
+    for fact in facts {
+        collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+    }
+    if trace {
+        eprintln!("[or] if-fact rules={}", rules.len());
+    }
+    let rewritten = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, fact, &rules));
+    if trace {
+        eprintln!("[or] if-fact rewritten={}", brief_prop(&rewritten));
+    }
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &rewritten.kind
+    else {
+        return None;
+    };
+    if !matches!(rhs, Term::Bool(true)) {
+        return None;
+    }
+    let (cond, then_term, else_term) = split_bool_if_term(lhs)?;
+    let cond_prop = term_as_assertion(&cond, fact.span);
+    let neg_cond = negate_assertion(&cond_prop);
+    let mk = |term: Term| Prop {
+        kind: PropKind::Rel {
+            op: RelOp::Eq,
+            lhs: term,
+            rhs: Term::Bool(true),
+        },
+        span: fact.span,
+    };
+    let or = |left: Prop, right: Prop| Prop {
+        kind: PropKind::Or(Box::new(left), Box::new(right)),
+        span: fact.span,
+    };
+    match (then_term, else_term) {
+        (Term::Bool(true), else_term) => Some(or(cond_prop, mk(else_term))),
+        (then_term, Term::Bool(true)) => Some(or(mk(then_term), neg_cond)),
+        (then_term, else_term) => Some(or(
+            Prop {
+                kind: PropKind::And(Box::new(cond_prop), Box::new(mk(then_term))),
+                span: fact.span,
+            },
+            Prop {
+                kind: PropKind::And(Box::new(neg_cond), Box::new(mk(else_term))),
+                span: fact.span,
+            },
+        )),
+    }
+}
+
+fn term_has_app(term: &Term) -> bool {
+    match term {
+        // The node itself is a function application; nested structure does
+        // not need to be inspected (`f(x, g(y))` already needs a def rule).
+        Term::App { .. } => true,
+        Term::Add(l, r) | Term::Sub(l, r) | Term::Mul(l, r) | Term::Div(l, r) => {
+            term_has_app(l) || term_has_app(r)
+        }
+        Term::Cmp { lhs, rhs, .. } => term_has_app(lhs) || term_has_app(rhs),
+        Term::Field { receiver, .. } => term_has_app(receiver),
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => term_has_app(cond) || term_has_app(then_branch) || term_has_app(else_branch),
+        Term::Lambda { body, .. } => term_has_app(body),
+        Term::Match { scrutinee, arms } => {
+            term_has_app(scrutinee)
+                || arms
+                    .iter()
+                    .any(|arm| {
+                        term_has_app(&arm.body)
+                            || arm.guard.as_ref().is_some_and(term_has_app)
+                    })
+        }
+        _ => false,
+    }
+}
+
 /// Reduce `if c then a else b` (possibly nested inside other terms) to the
 /// three parts, evaluating each branch once.
 fn split_bool_if_term(term: &Term) -> Option<(Term, Term, Term)> {
@@ -8241,8 +8433,12 @@ fn forward_modus_ponens(ctx: &ProofCtx<'_>, facts: &[Prop], premise: &Prop) -> V
     if std::env::var_os("SUBL_FMP_TRACE").is_some() {
         eprintln!("[fmp] premise={premise:?}\n[fmp] rewritten={rewritten_premise:?}");
     }
-    let scanned = facts.len().min(64);
-    for fact in facts.iter().rev().take(scanned) {
+    // Scan the fact list from the newest end. The head-set filter is cheap,
+    // so every fact can be considered; only the expensive term rewriting
+    // needs a cap. This matters when the fact set is large (published
+    // theorems): the hypothesis instance this premise needs may sit far back.
+    let mut rewrites = 0usize;
+    for fact in facts.iter().rev() {
         let PropKind::Implies(antecedent, conclusion) = &fact.kind else {
             continue;
         };
@@ -8251,6 +8447,10 @@ fn forward_modus_ponens(ctx: &ProofCtx<'_>, facts: &[Prop], premise: &Prop) -> V
         if antecedent_heads.is_disjoint(&premise_heads) {
             continue;
         }
+        if rewrites >= 32 {
+            break;
+        }
+        rewrites += 1;
         let rewritten_antecedent =
             reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, antecedent, &rules));
         if std::env::var_os("SUBL_FMP_TRACE").is_some() {
