@@ -1749,9 +1749,12 @@ struct EqRule {
 }
 
 fn collect_eq_rules(ctx: &ProofCtx<'_>, prop: &Prop, rules: &mut Vec<EqRule>, fresh: &mut u32) {
-    if ctx.budget_expired() {
-        return;
-    }
+    // Note: this collection deliberately does NOT abort on an expired
+    // budget. The deep search (ADT induction, premise splits) runs after the
+    // earlier strategies have consumed the step window, and aborting here
+    // silently disables all definitional rewriting exactly where it is
+    // needed most; the wall-clock deadline at each `prove_side` entry still
+    // bounds the total time.
     match &prop.kind {
         PropKind::Forall { name, body, .. } => {
             let marker = format!("__u{}", *fresh);
@@ -7674,7 +7677,13 @@ fn structural_prove(
                 // once (`e = h` from the membership leaf together with
                 // `keep(h)` from the filter-dispatch leaf).
                 let mut leaf_cases: Vec<(IfCase, IfCase)> = Vec::new();
+                // The per-leaf attempts above consumed the step window;
+                // refill so the rewrite machinery can produce the splits.
+                ctx.refill_budget();
                 for leaf in &premise_leaves {
+                    if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                        eprintln!("[premise-if] joint try leaf {}", brief_prop(leaf));
+                    }
                     if let Some(cases) = premise_if_split(ctx, facts, leaf) {
                         leaf_cases.push(cases);
                         if leaf_cases.len() == 2 {
@@ -8645,6 +8654,10 @@ fn adt_term_induction(
     let trace = std::env::var_os("SUBL_INDUCT_TRACE").is_some();
     // Candidate variables: known to inhabit a non-trivial union.
     let mut candidates: Vec<(String, TypeId)> = Vec::new();
+    // Constructor names of those unions: a constructor term pushed as a case
+    // fact (`TypeOf(Var("stdlib.Nil"), List[T])` after the Nil case) is a
+    // constant, not an inductable variable — splitting it regresses forever.
+    let mut ctor_names: BTreeSet<String> = BTreeSet::new();
     for fact in facts {
         let PropKind::TypeOf {
             term: Term::Var(name),
@@ -8659,6 +8672,13 @@ fn adt_term_induction(
         let Some(union) = types.union_def(def) else {
             continue;
         };
+        for member in &union.members {
+            if let Some(member_def) = type_head_def_of(types, *member) {
+                if let Some(constructor) = types.struct_def(member_def) {
+                    ctor_names.insert(constructor.name.clone());
+                }
+            }
+        }
         if union.members.len() >= 2 {
             candidates.push((name.clone(), *ty));
         }
@@ -8678,29 +8698,45 @@ fn adt_term_induction(
         .collect();
     let mut mentioned: Vec<(String, TypeId)> = candidates
         .into_iter()
-        .filter(|(name, _)| goal_vars.contains(name))
+        .filter(|(name, _)| goal_vars.contains(name) && !ctor_names.contains(name))
         .collect();
     if mentioned.is_empty() {
         return false;
     }
-    // Prefer the recursion driver: a variable that appears as an argument of
-    // a function application whose definition matches on that argument
-    // (`listReverseOnto(xs, acc)` matches on `xs`). Splitting a passive
-    // argument instead (`acc`) produces a case analysis the recursion never
-    // shrinks, so the induction never terminates usefully.
+    // Prefer the recursion driver: a variable that appears at the driver
+    // position of a function application whose definition matches on that
+    // position (`listReverseOnto(xs, acc)` matches on its first formal).
+    // The comparison must be positional: the goal's argument is often a
+    // fresh witness (`__qv2_0`) while the definition's match scrutinizes a
+    // source-level formal name (`xs`), so a name-based test never fires and
+    // a passive argument (`acc`) would be split instead.
+    // Splitting a passive argument produces a case analysis the recursion
+    // never shrinks, so the induction never terminates usefully.
     let is_driver = |name: &str| {
         goal_terms.iter().any(|term| match term {
             Term::App { func, args } => {
                 let Term::Var(callee) = func.as_ref() else {
                     return false;
                 };
-                let Some(body) = app_definition_body(ctx, facts, callee, args.len()) else {
+                let Some((formals, body)) = app_definition_equation(ctx, facts, callee, args.len())
+                else {
                     return false;
                 };
                 let mut match_subjects = Vec::new();
                 collect_match_scrutinees(&body, &mut match_subjects);
                 match_subjects.iter().any(|subject| {
-                    matches!(subject, Term::Var(subject_name) if subject_name == name)
+                    let Term::Var(subject_name) = subject else {
+                        return false;
+                    };
+                    formals
+                        .iter()
+                        .position(|formal| formal == subject_name)
+                        .is_some_and(|position| {
+                            matches!(
+                                args.get(position),
+                                Some(Term::Var(arg_name)) if arg_name == name
+                            )
+                        })
                 }) && args.iter().any(|arg| matches!(arg, Term::Var(arg_name) if arg_name == name))
             }
             _ => false,
@@ -8986,6 +9022,123 @@ fn prove_resolution_depth(
             facts.len()
         );
     }
+/// Direct lemma application: a quantified or implication fact whose
+/// instantiated conclusion matches the goal — an ADT-split induction
+/// hypothesis or a published helper theorem — reduces the goal to its
+/// premises, which are then discharged per conjunct. Premises are proven
+/// with `inst_prove` first, then recursively by lemma application, so a
+/// chain `h ∈ filter(t)` → (listFilterMem) → `h ∈ t` can close even when a
+/// single mechanism cannot. The nesting depth is capped; the wall-clock
+/// deadline still bounds the total time.
+fn lemma_application(
+    ctx: &ProofCtx<'_>,
+    types: &TypeTable,
+    facts: &[Prop],
+    goal: &Prop,
+    depth: usize,
+) -> bool {
+    if depth >= 6 || ctx.wall_budget_expired() {
+        return false;
+    }
+    let lemma_trace = std::env::var_os("SUBL_LEMMA_TRACE").is_some();
+    if lemma_trace {
+        eprintln!(
+            "[lemma] goal={} depth={depth} facts={}",
+            brief_prop(goal),
+            facts.len()
+        );
+    }
+    // Scan newest facts first: induction hypotheses and their accumulator
+    // instances land at the end of the case fact set, published theorems
+    // further back — the whole list is scanned, with a cheap conclusion-head
+    // prefilter keeping the expensive matching bounded.
+    let goal_head = match &goal.kind {
+        PropKind::Rel { op: RelOp::Eq, lhs, rhs: Term::Bool(true) } => match lhs {
+            Term::App { func, .. } => match func.as_ref() {
+                Term::Var(name) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        PropKind::Companion { name, .. } => Some(name.clone()),
+        _ => None,
+    };
+    for fact in facts.iter().rev() {
+        if let Some(head) = &goal_head {
+            if let Some(fact_head) = peeled_conclusion_head(fact) {
+                if &fact_head != head
+                    && fact_head.rsplit('.').next() != head.rsplit('.').next()
+                {
+                    continue;
+                }
+            }
+        }
+        // A binder-free implication fact (`P → Q`, the shape an ADT induction
+        // hypothesis takes once the outer `∀` has been peeled) applies
+        // directly when its conclusion matches the goal — the hypothesis's
+        // free variable is instantiated by the match.
+        if let PropKind::Implies(premise, conclusion) = &fact.kind {
+            let mut vars = BTreeSet::new();
+            collect_prop_vars(fact, &mut vars);
+            let mut subst = BTreeMap::new();
+            if !match_fact_prop(ctx, conclusion, goal, &vars, &mut subst) {
+                if lemma_trace {
+                    eprintln!(
+                        "[lemma] implies-fact no match: {} vs goal {}",
+                        brief_prop(conclusion),
+                        brief_prop(goal)
+                    );
+                }
+                continue;
+            }
+            if lemma_trace {
+                eprintln!(
+                    "[lemma] implies-fact MATCH: {} premises={}",
+                    brief_prop(conclusion),
+                    brief_prop(premise)
+                );
+            }
+            let premise = subst_prop_with(premise, &subst);
+            let mut conjuncts = Vec::new();
+            fn flatten(prop: &Prop, out: &mut Vec<Prop>) {
+                match &prop.kind {
+                    PropKind::And(left, right) => {
+                        flatten(left, out);
+                        flatten(right, out);
+                    }
+                    _ => out.push(prop.clone()),
+                }
+            }
+            flatten(&premise, &mut conjuncts);
+            let mut fuel = 64usize;
+            let mut all_ok = true;
+            for conjunct in &conjuncts {
+                if !inst_prove(ctx, types, facts, conjunct, depth + 1, &mut fuel)
+                    && !lemma_application(ctx, types, facts, conjunct, depth + 1)
+                {
+                    if lemma_trace {
+                        eprintln!("[lemma] conjunct FAIL: {}", brief_prop(conjunct));
+                    }
+                    all_ok = false;
+                    break;
+                }
+            }
+            if all_ok {
+                return true;
+            }
+            continue;
+        }
+        if !matches!(fact.kind, PropKind::Forall { .. }) {
+            continue;
+        }
+        let mut fuel = 32usize;
+        if match_fact_instantiation(ctx, types, facts, goal, fact, depth, &mut fuel) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Propositional equality with a shape bridge: `f<a>` written angle-bracket
 /// stays a `Companion` when `f` is a generic function parameter, while
 /// term-level rewrites (case splits, definitions) produce the equation
@@ -9080,6 +9233,20 @@ fn prop_eq_term(left: &Term, right: &Term) -> bool {
         .collect();
     if facts.iter().any(|fact| prop_eq_with_companion(facts.as_slice(), fact, &goal)) {
         return true;
+    }
+    // Direct lemma application (see `lemma_application`): the goal may match
+    // the conclusion of an induction hypothesis or a helper theorem, atomic
+    // goals of `Companion` shape never reach `structural_prove`'s Implies arm,
+    // so this entry is their only route to modus ponens.
+    if depth < 16 {
+        if let Some(types_ref) = types {
+            if lemma_application(ctx, types_ref, &facts, &goal, 0) {
+                if std::env::var_os("SUBL_PROOF_TRACE").is_some() {
+                    eprintln!("[prover2] lemma application proved");
+                }
+                return true;
+            }
+        }
     }
     // Re-check for a definitional falsehood after substituting variable
     // equalities: `a = True` plus `a = False` becomes `True = False`.

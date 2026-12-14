@@ -7217,6 +7217,23 @@ impl<'a> Lowerer<'a> {
             .collect()
     }
 
+    /// Flatten a nested conjunction into its conjuncts (depth-first, left to
+    /// right). A non-conjunction yields a single-element vector.
+    fn flatten_post_and(prop: &Prop) -> Vec<Prop> {
+        let mut out = Vec::new();
+        fn walk(prop: &Prop, out: &mut Vec<Prop>) {
+            match &prop.kind {
+                PropKind::And(a, b) => {
+                    walk(a, out);
+                    walk(b, out);
+                }
+                _ => out.push(prop.clone()),
+            }
+        }
+        walk(prop, &mut out);
+        out
+    }
+
     fn check_post_body(&mut self, body: &ExprAst, goals: &[Prop]) {
         if goals.is_empty() {
             return;
@@ -7323,18 +7340,43 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 if !checked_term {
+                    // Each postcondition that discharges here is a true
+                    // statement about this call, so it may serve as a lemma
+                    // for the remaining posts of the same contract. A
+                    // multi-post contract arrives as one nested conjunction;
+                    // split it so each conjunct can serve the rest. Injecting
+                    // only already-proven goals keeps this sound and lets
+                    // later posts build on earlier ones (e.g. `e ∈ $ → keep e`
+                    // discharging `(e ∈ self ∧ e ∈ $) → keep e`).
                     for goal in goals {
-                        if !self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
-                            let mut diagnostic =
-                                Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
-                                    .with_span(goal.span);
-                            if crate::config::fast() {
-                                diagnostic = diagnostic.note(
-                                    "`--fast` 只给每个义务很小的预算；若认为该命题可证，请去掉 `--fast` 或使用 `--unlimited`。",
-                                );
-                            }
-                            self.diags.push(diagnostic);
+                        if self.check_obligation(ObligationKind::Postcondition, goal.span, goal) {
+                            continue;
                         }
+                        let conjuncts = Self::flatten_post_and(goal);
+                        if conjuncts.len() > 1
+                            && conjuncts.iter().all(|c| {
+                                let ok = self.check_obligation(
+                                    ObligationKind::Postcondition,
+                                    c.span,
+                                    c,
+                                );
+                                if ok {
+                                    self.facts.push(c.clone());
+                                }
+                                ok
+                            })
+                        {
+                            continue;
+                        }
+                        let mut diagnostic =
+                            Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
+                                .with_span(goal.span);
+                        if crate::config::fast() {
+                            diagnostic = diagnostic.note(
+                                "`--fast` 只给每个义务很小的预算；若认为该命题可证，请去掉 `--fast` 或使用 `--unlimited`。",
+                            );
+                        }
+                        self.diags.push(diagnostic);
                     }
                 }
                 self.facts.truncate(facts_mark);
@@ -7347,8 +7389,13 @@ impl<'a> Lowerer<'a> {
                     );
                     return;
                 };
+                // Same proven-post injection as the block arm: a discharged
+                // post is a lemma for the remaining posts of this contract.
+                // A multi-post contract arrives as one nested conjunction;
+                // split it so each conjunct can serve the rest.
+                let facts_mark = self.facts.len();
                 for goal in goals {
-                    if !verify_goal(
+                    if verify_goal(
                         self.types,
                         self.certificates,
                         &self.facts,
@@ -7356,12 +7403,41 @@ impl<'a> Lowerer<'a> {
                         Some(&term),
                         self.nat_ty,
                     ) {
-                        self.diags.push(
-                            Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
-                                .with_span(goal.span),
+                        continue;
+                    }
+                    let conjuncts = Self::flatten_post_and(goal);
+                    if conjuncts.len() > 1
+                        && conjuncts.iter().all(|c| {
+                            let ok = verify_goal(
+                                self.types,
+                                self.certificates,
+                                &self.facts,
+                                c,
+                                Some(&term),
+                                self.nat_ty,
+                            );
+                            if ok {
+                                self.facts.push(c.clone());
+                            }
+                            ok
+                        })
+                    {
+                        continue;
+                    }
+                    if std::env::var_os("SUBL_POST_TRACE").is_some() {
+                        eprintln!(
+                            "[post] goal={:?} facts={} conjuncts={}",
+                            goal.kind,
+                            self.facts.len(),
+                            conjuncts.len()
                         );
                     }
+                    self.diags.push(
+                        Diagnostic::error("E-CANNOT-PROVE", "无法证明后件")
+                            .with_span(goal.span),
+                    );
                 }
+                self.facts.truncate(facts_mark);
             }
         }
     }

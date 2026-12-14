@@ -334,3 +334,74 @@ post 3 的前件经定义重写后形状是 `listMem(e, Match(if keep(h) …, ar
 成功缓存被后续门禁读到，造成假性回归（`prover-companion-bool-bridge-fail`
 mismatch）。bump 到 6 后门禁 `logs/conformance-20261214-190419.log`：
 **377/384、0 断言失败**。单测 67+ 全绿。
+
+---
+
+### 21:55 round 6 — filter post 3 闭合：兄弟 post 注入（PROVER_VERSION 7）
+
+**诊断**（决定性实验 `/tmp/minif` + `/tmp/miniproj`，mini-stdlib 复现）：
+- mini 复现忠实重现 post 3 失败（context 大小/预算无关）。
+- posts 1+2 单独可证（exit=0），加入 post 3 后失败——已证兄弟 post
+  （post 2 `e ∈ $ → keep<e>`）**没有**作为后续 post 的事实。
+- 进一步：整个 contract 被打成**一个嵌套 And 大目标**（`goals` 长度 1），
+  逐 goal 注入无效。
+
+**修复**（`crates/subl-frontend/src/lower.rs` `check_post_body`）：
+1. 新增 `flatten_post_and`：把嵌套 And 合同展平为合取支。
+2. 两个 goal 循环（Block 分支的 `check_obligation` 与 `_ =>` 的
+   `verify_goal`）改为两阶段：先整体尝试（行为完全不变）；整体失败时
+   按合取支逐个证明，**每条已证支立即压入事实**供后续支使用。
+   只注入已证命题，逻辑可靠。
+3. `obligation_key` 本就含完整事实表，注入改变 key，无陈旧缓存风险；
+   仍 bump `PROVER_VERSION` 6→7（`crates/subl-frontend/src/prover/cache.rs`）。
+
+**结果**（冷缓存 `SUBL_NO_PROOF_CACHE=1`）：
+- `/tmp/miniproj`（mini，posts 1–3）：exit=0 ✓
+- `/tmp/proj-f`（真实 stdlib，filter 全部 4 条 post 含 post 3 与长度 post）：
+  **exit=0 ✓ —— stdlib `filter` 契约首次完全证明**（此前从未闭合）。
+
+### 22:00 round 6（续）— reverse accumulator：广义 IH 的正确陈述
+
+- ontoMem（`e ∈ listReverseOnto(xs,acc) → e ∈ acc ∨ e ∈ xs`）失败：
+  归纳变量 `xs` 与累加器 `acc` 在定理里同为自由参数，adt_induction
+  无法对自由变量做结构归纳，得到的是固定 acc 的弱 IH（无用）。
+- 按归纳变量在外、累加器在内的量词序重述（`∀ xs. ∀ acc. ...`）
+  后 adt_induction 的 IH 理论上自动广义化，但证明仍未闭合：
+  大预算（60s/义务）在手机上 wall 超时（与门禁并发争 CPU）。
+  已证事实：revPost（`e ∈ listReverse(xs) → e ∈ xs`）单独可证。
+- 反向（`e ∈ xs → e ∈ listReverse(xs)`）仍缺累加器单调性/双向引理，
+  留待下一轮（见 trace `/tmp/rev8.log` 的 term-split 无 IH 分形展开）。
+| 2026-12-14 23:14 | conformance 全量 | timeout(5400s) | 完成 ? 例 | `logs/conformance-20261214-214413.log` |
+
+---
+
+### 23:55 round 7 — reverse accumulator：两个搜索缺陷修复，ontoMem2 证明
+
+`adt_term_induction`（自由容器变量的结构归纳）的两个缺陷：
+
+1. **驱动变量识别按名字而非位置**（`is_driver`）：定义方程的 match 审查的是
+   源级形参名（`xs`），而目标里的参数常是证明器见证变量（`__qv2_0`），
+   名字比较永不命中 → 排序失效，分裂了**被动参数** `acc`（累加器）而不是
+   递归驱动 `xs`，归纳永不收缩。改为按形式参数位置比对。
+   `hypothesis_at_recursive_calls` 本来就是位置式的，此前因分裂变量选错
+   而从不触发。
+2. **构造器被当变量分裂**：Nil 分支压入 `TypeOf(Var("stdlib.Nil"), List[T])`
+   后，Nil 成了“候选归纳变量”，自我分裂无限回归（trace 里
+   `term-split var=stdlib.Nil` 重复、eq-rules 指数增长）。改为排除联合类型
+   的构造器名。
+
+**结果**（冷缓存）：
+- `/tmp/minirproj`（mini reverse：Nil/Cons/listMem/listReverseOnto）：
+  ontoMem2 `∀ xs. ∀ acc. e ∈ reverseOnto(xs,acc) → (e ∈ acc ∨ e ∈ xs)`
+  **证明**（exit=0）。
+- `/tmp/rev2`（完整 probe-r stdlib，120s/义务预算）：ontoMem2 亦**证明**；
+  剩 reverse 方法 post（`e ∈ self ↔ e ∈ $` 通过 `listReverse`）未闭合，
+  需要累加器双向/单调性引理链（R: `e ∈ acc → e ∈ reverseOnto(xs,acc)`、
+  M: 单调性、L: `e ∈ xs → e ∈ reverseOnto(xs,acc)`），均已分析出自包含。
+- 小预算（8s 默认）下完整 stdlib 的 ontoMem2 会 wall 超时——手机上事实集
+  96 条 eq-rules 时单义务需要更大 `--budget-ms`。
+
+**单测注意**：`cases_splits_struct_fields` 在 `cargo test` 并行运行下偶发
+失败（证明器 wall 预算被并发测试挤占），`--test-threads=1` 下 24+67 全绿。
+这不是代码回归；并行 wall 预算敏感性是既有现象（Trace Heisenberg 的另一
+面）。
