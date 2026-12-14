@@ -7403,6 +7403,13 @@ fn structural_prove(
             // the rule collection below aborts on an expired budget, so
             // re-arm the step counter before scanning the facts.
             ctx.refill_budget();
+            // Collect the definitional rewrite rules once: the scan below
+            // re-checks every fact, and re-collecting per fact is quadratic.
+            let mut rules = Vec::new();
+            let mut fresh = 0u32;
+            for fact in facts {
+                collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+            }
             let mut disjunctions: Vec<Prop> = Vec::new();
             for fact in facts {
                 match &fact.kind {
@@ -7417,7 +7424,7 @@ fn structural_prove(
                         if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
                             eprintln!("[or] if-fact {}", brief_prop(fact));
                         }
-                        if let Some(or_fact) = if_fact_to_or(ctx, facts, fact) {
+                        if let Some(or_fact) = if_fact_to_or(ctx, &rules, fact) {
                             if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
                                 eprintln!("[or] if-fact => {}", brief_prop(&or_fact));
                             }
@@ -8254,8 +8261,9 @@ fn premise_if_split(
 /// (`¬c` and `b = True`). When a branch is the literal `True` this is a plain
 /// disjunction — `listMem(e, Cons(h, xs)) = True` ⟺ `e = h ∨ e ∈ xs` — which
 /// the `Or` arm of `structural_prove` can split on. Returns the fact as an
-/// explicit `Or` proposition for that purpose.
-fn if_fact_to_or(ctx: &ProofCtx<'_>, facts: &[Prop], fact: &Prop) -> Option<Prop> {
+/// explicit `Or` proposition for that purpose. The rewrite rules are
+/// collected once by the caller; re-collecting per fact is quadratic.
+fn if_fact_to_or(ctx: &ProofCtx<'_>, rules: &[EqRule], fact: &Prop) -> Option<Prop> {
     let trace = std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some();
     let PropKind::Rel {
         op: RelOp::Eq,
@@ -8271,20 +8279,9 @@ fn if_fact_to_or(ctx: &ProofCtx<'_>, facts: &[Prop], fact: &Prop) -> Option<Prop
     // Only facts mentioning a function application can hide a conditional;
     // skip the cheap atoms to keep the rewrite work bounded.
     if !term_has_app(lhs) {
-        if trace {
-            eprintln!("[or] if-fact gate=app");
-        }
         return None;
     }
-    let mut rules = Vec::new();
-    let mut fresh = 0u32;
-    for fact in facts {
-        collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
-    }
-    if trace {
-        eprintln!("[or] if-fact rules={}", rules.len());
-    }
-    let rewritten = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, fact, &rules));
+    let rewritten = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, fact, rules));
     if trace {
         eprintln!("[or] if-fact rewritten={}", brief_prop(&rewritten));
     }

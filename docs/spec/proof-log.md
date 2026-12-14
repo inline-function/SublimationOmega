@@ -260,3 +260,28 @@ elim split、rules=132），但深层上下文里 `collect_eq_rules` 一旦
 析取消去 → 每个分支再分情况）每一环现在都能单独在 trace 里看到，缺的是让它们
 在预算约束下**稳定串联**。下一步应把 `collect_eq_rules` 的预算闸门改为“弱化”
 而非“放弃”，或把事实重写上移为一次性的 facts 预处理。
+
+### 2026-12-14 16:45 — 第二轮攻关：规则收集一次性化，链条仍卡在预算串联
+
+目标 3（reverse accumulator）的继续：把 `structural_prove` Or 分支的
+`collect_eq_rules` 从“按事实重收”（O(n²) 且每收一次都可能被 `budget_expired`
+截断）改为**分支入口一次性收集后共享**（`if_fact_to_or(ctx, &rules, fact)`）。
+
+trace 结果：扫描确实执行（1290 条 if-fact 检查），但
+- 4 条事实发生重写，其中 2 条直接化成 `True = True`（规则集里混入了相等性事实，
+  `if e = h then True else …` 被提前求值），`split_bool_if_term` 拿不到 If；
+- `elim split` 不再触发——搜索路径因 refill 时机变化而走到别的分支，
+  derived 析取这次没落进被扫描的事实集。
+
+**判断**：当前逐机制打补丁的路线收益递减——每修一处，预算/步数的交互就把
+问题移到别处。reverse 需要的是**结构改造**：把“事实集的定义重写”变成
+进入每个证明分支前的一次性预处理（facts normalization pass），而不是在
+多个机制里各自临场重写、各自被预算闸门静默截断。这是一项 1–2 天规模的
+改动，超出本会话剩余预算。
+
+**本会话交付汇总**（全部已提交推送，`master` = `781f8b8` 及之前）：
+- `d0d11bb` backward 目标尺寸上限 + 克隆热点修复（证伪“需 x86”）；
+- `0ee9ff1` 尾部长跑结论与 2/16 定位；
+- `781f8b8` ∨ 消去 / 事实 if-归约 / fmp 全量扫描 / term_has_app 修复；
+- 本轮：规则一次性收集（若门禁通过则提交）。
+| 2026-12-14 16:52 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-163200.log` |
