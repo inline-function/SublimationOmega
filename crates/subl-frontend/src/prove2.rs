@@ -8404,6 +8404,37 @@ fn split_bool_if_term(term: &Term) -> Option<(Term, Term, Term)> {
             }
             None
         }
+        Term::Match { scrutinee, arms } => {
+            // A driver definition that dispatches on a constructor before
+            // its conditional (`listFilter(Cons(h, t), keep)` unfolds to
+            // `if keep(h) then … else …`) leaves the conditional as the
+            // match scrutinee after the surrounding atom is rewritten:
+            // `listMem(e, Match(if keep(h) then …, arms))`. Splitting that
+            // scrutinee and reducing each match exposes the top-level
+            // conditional of the enclosing atom.
+            if let Term::If {
+                cond,
+                then_branch,
+                else_branch,
+            } = scrutinee.as_ref()
+            {
+                let split_match = |replacement: &Term| {
+                    reduce_term(
+                        &Term::Match {
+                            scrutinee: Box::new(replacement.clone()),
+                            arms: arms.clone(),
+                        },
+                        0,
+                    )
+                };
+                return Some((
+                    (**cond).clone(),
+                    split_match(then_branch),
+                    split_match(else_branch),
+                ));
+            }
+            None
+        }
         _ => None,
     }
 }

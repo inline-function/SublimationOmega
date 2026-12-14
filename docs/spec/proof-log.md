@@ -285,3 +285,19 @@ trace 结果：扫描确实执行（1290 条 if-fact 检查），但
 - `781f8b8` ∨ 消去 / 事实 if-归约 / fmp 全量扫描 / term_has_app 修复；
 - 本轮：规则一次性收集（若门禁通过则提交）。
 | 2026-12-14 16:52 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-163200.log` |
+| 2026-12-14 17:24 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-170407.log` |
+
+### 2026-12-14 17:25 — 第三轮攻关：前提分情况新增 `Match{scrutinee: If}` 形
+
+direct 结果：`split_bool_if_term` 原先只处理 App 参数位的 `if`，而 filter
+post 3 的前件经定义重写后形状是 `listMem(e, Match(if keep(h) …, arms)) = True`
+——条件在 match 的 scrutinee 位。扩展后 `premise_if_split` 的既有管线自动获得
+该能力，trace 显示 filter post 3 的前件**成功分了 3 层情况**
+（keep(h) → e = h → …），分支形状与手推一致。
+
+**最后一英里仍未闭合**：`keep(h)` 分支下目标 `keep(e)` 已有事实
+`e = h ∧ keep(h)`，按 `prove_resolution_depth` 的 `subst_value_equalities_fixpoint`
+应当代入后命中事实，实测 `then_ok=false`——Companion 目标的变量相等性代入
+（或预算串联）又一次落空。结论与上轮一致：**各机制单独都能触发，串联仍不稳**。
+
+门禁 `logs/conformance-20261214-170407.log`：378/384、0 断言失败。
