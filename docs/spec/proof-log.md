@@ -405,3 +405,27 @@ mismatch）。bump 到 6 后门禁 `logs/conformance-20261214-190419.log`：
 失败（证明器 wall 预算被并发测试挤占），`--test-threads=1` 下 24+67 全绿。
 这不是代码回归；并行 wall 预算敏感性是既有现象（Trace Heisenberg 的另一
 面）。
+
+### 00:30 round 7 收口 — 反向归纳链分析（未闭合部分）
+
+**已闭合**（mini `/tmp/minirproj` + 完整 `/tmp/rev2`）：
+- ontoMem2（→方向，广义 IH）：mini 与完整 stdlib（120s/义务）均证明。
+- ontoMemR（`∀ xs. ∀ acc. e ∈ acc → e ∈ reverseOnto(xs,acc)`）：mini 证明。
+- stdlib `filter` 全契约：完整证明并已提交（5c5186b）。
+
+**仍未闭合**：reverse 方法 post（`e ∈ self ↔ e ∈ $` 经 `listReverse`）。
+需要的最后一步是**嵌套 Forall 事实的实例化深度**：
+- 目标 `e ∈ reverseOnto(t, Cons(h,acc))` 需要把已发布定理 R 实例化在
+  `(xs=t, acc=Cons(h,acc))` 上（R 的前提 `e ∈ Cons(h,acc)` 可由 `e = h` 重写
+  证明）。R 的两个量词被 `(x : T)` 类型前提隔开，`leading_fact_binders`
+  （非交错模式）只取第一个 `∀`，交错模式才取两个——当前激活路径未覆盖。
+- 佐证：把 R 改写为 binders 全前置（无类型前提）的版本，`∀ xs. ∀ acc.` 形式
+  本身引入类型化/搜索副作用，且 mini 事实集膨胀后连原本可证的 ontoMem2
+  都退化——证明器对事实集规模/顺序敏感（与 Trace Heisenberg 同源）。
+- 单 If 定理方案（两个方向共享 accumulator 实例 IH，理论上 e=h 情形由
+  IH-← 在 `Cons(h,acc)` 上的实例直接闭合）也未闭合：Iff 目标的搜索深度
+  超出当前引擎。
+
+**门禁**（v8、含全部改动）：`logs/conformance-20261214-235631.log`，
+379/384、0 断言失败（截至 00:30，剩余为 typecode / typecode-overload-complex /
+zfc-foundations 等已知超慢尾部用例）。
