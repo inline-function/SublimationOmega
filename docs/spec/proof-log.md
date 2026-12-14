@@ -547,3 +547,24 @@ stdlib 的 conformance 用例（新门禁 108/384 时已 32 例 mismatch）。
 
 ## 小结
 工业代码使用顺畅性概览：基本类型的线性/加/布尔命题证明器已能很好地支持；乘法交换律族与容器链式组合是证明器的能力缺口；在默认预算下，append/map 可直接作为契约使用，而 take/drop、head-mem 等仍需专项归纳引理或保留 axiom；事实污染是容器命题检查中的关键干扰项。
+
+## 2026-12-15 算术表达式解释器 / arithmetic expression interpreter
+
+- 目标 / goal：解释执行算术表达式并得到结果；程序经 emit + node **实际执行**
+  （`check` 只类型检查，不运行 IO）。
+- 程序 / how：`/tmp/arithmetic-interpreter/main.subl`（已拷贝到
+  `/sdcard/Download/DSH-Go/arithmetic-interpreter-main.subl`）。
+  输入以 token 序列内嵌（语言当前没有字符串扫描入口）；解析器为
+  `parseAtom`/`parseTerm`/`parseExpr`（优先级 `* /` 高于 `+ -`，fuel 递减保证终止），
+  求值为 `eval`；`Div` 分母为 0 时报 `divide by zero`。
+- 执行路径：项目目录 + `emit -o out.sir <dir>`（`compile_project` 读取 `.settings`
+  mount）→ `subl-backend-js build out.sir -o js` → `node js/main.mjs`。
+- 输出 / result（真实 stdout，见 `logs/interp-arith-20261215.log`）：
+  ```
+  (12 + 7) => 19
+  (20 - 5) => 15
+  (3 * 4) => 12
+  (20 / 5) => 4
+  ((12 + 7) * (20 - 5)) => 285
+  (1 / 0) => error: divide by zero
+  ```
