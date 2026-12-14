@@ -7667,6 +7667,86 @@ fn structural_prove(
                         return true;
                     }
                 }
+                // Joint case split over two premise leaves. The leaves are
+                // conjuncts, so the premise holds exactly in the Cartesian
+                // product of each leaf's two cases; per-leaf splits alone
+                // cannot close a goal that needs facts from both leaves at
+                // once (`e = h` from the membership leaf together with
+                // `keep(h)` from the filter-dispatch leaf).
+                let mut leaf_cases: Vec<(IfCase, IfCase)> = Vec::new();
+                for leaf in &premise_leaves {
+                    if let Some(cases) = premise_if_split(ctx, facts, leaf) {
+                        leaf_cases.push(cases);
+                        if leaf_cases.len() == 2 {
+                            break;
+                        }
+                    }
+                }
+                if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                    eprintln!("[premise-if] joint leaves={}", leaf_cases.len());
+                }
+                if leaf_cases.len() == 2 {
+                    let vacuous = |prop: &Prop| {                        if let PropKind::Rel {
+                            op: RelOp::Eq,
+                            lhs,
+                            rhs,
+                        } = &prop.kind
+                        {
+                            bool_equality_value(ctx, lhs, rhs, facts) == Some(false)
+                        } else {
+                            false
+                        }
+                    };
+                    PREMISE_SPLIT_DEPTH.with(|cell| cell.set(depth_now + 1));
+                    let mut all_ok = true;
+                    'combos: for first in 0..2usize {
+                        for second in 0..2usize {
+                            let one = if first == 0 {
+                                leaf_cases[0].0.clone()
+                            } else {
+                                leaf_cases[0].1.clone()
+                            };
+                            let two = if second == 0 {
+                                leaf_cases[1].0.clone()
+                            } else {
+                                leaf_cases[1].1.clone()
+                            };
+                            // A definitionally vacuous branch makes the whole
+                            // combination vacuous.
+                            if vacuous(&one.branch) || vacuous(&two.branch) {
+                                continue;
+                            }
+                            let mut combined = local.clone();
+                            combined.push(one.cond);
+                            combined.push(one.branch.clone());
+                            combined.push(two.cond);
+                            combined.push(two.branch.clone());
+                            ctx.refill_budget();
+                            let ok = prove_side(
+                                ctx,
+                                types,
+                                &combined,
+                                &conclusion_value,
+                                self_term,
+                                nat_ty,
+                                depth + 2,
+                            );
+                            if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                                eprintln!(
+                                    "[premise-if] joint case first={first} second={second} ok={ok}"
+                                );
+                            }
+                            if !ok {
+                                all_ok = false;
+                                break 'combos;
+                            }
+                        }
+                    }
+                    PREMISE_SPLIT_DEPTH.with(|cell| cell.set(depth_now));
+                    if all_ok {
+                        return true;
+                    }
+                }
             }
             let mut candidates = filter_companion_fact(&premise_value, &definitions, facts);
             if candidates.is_empty() {
@@ -8195,6 +8275,15 @@ fn collect_apps_of(term: &Term, callee: &str, out: &mut Vec<Vec<Term>>) {
 struct IfCase {
     cond: Prop,
     branch: Prop,
+}
+
+impl Clone for IfCase {
+    fn clone(&self) -> Self {
+        Self {
+            cond: self.cond.clone(),
+            branch: self.branch.clone(),
+        }
+    }
 }
 
 fn premise_if_split(
@@ -8897,7 +8986,81 @@ fn prove_resolution_depth(
             facts.len()
         );
     }
-    if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
+/// Propositional equality with a shape bridge: `f<a>` written angle-bracket
+/// stays a `Companion` when `f` is a generic function parameter, while
+/// term-level rewrites (case splits, definitions) produce the equation
+/// `f(a) = True`. The two denote the same proposition, so a fact of either
+/// shape closes a goal of the other.
+///
+/// The bridge only applies to *post-less* functions. A function with a
+/// contract gets a `Companion<args> → post` fact at each call, so its
+/// companion means "the call returned (and the post holds)", not the raw
+/// Boolean equation (`alwaysFalse<n>` with post `$ = False` must not match
+/// `alwaysFalse(n) = True` — see prover-companion-bool-bridge-fail).
+fn prop_eq_with_companion(facts: &[Prop], fact: &Prop, goal: &Prop) -> bool {
+    if prop_eq_ignore_span(fact, goal) {
+        return true;
+    }
+    let companion_vs_rel = |name: &str, args: &[Term], lhs: &Term, rhs: &Term| {
+        let Term::App {
+            func,
+            args: app_args,
+        } = lhs
+        else {
+            return false;
+        };
+        let Term::Var(func) = func.as_ref() else {
+            return false;
+        };
+        matches!(rhs, Term::Bool(true))
+            && func.rsplit('.').next().unwrap_or(func) == name.rsplit('.').next().unwrap_or(name)
+            && app_args.len() == args.len()
+            && app_args
+                .iter()
+                .zip(args.iter())
+                .all(|(left, right)| prop_eq_term(left, right))
+    };
+    // A companion with a contract implication in view is not the raw
+    // Boolean equation; do not bridge it.
+    let contracted = |name: &str| {
+        facts.iter().any(|probe| {
+            if let PropKind::Implies(antecedent, _) = &probe.kind {
+                if let PropKind::Companion {
+                    name: antecedent_name,
+                    ..
+                } = &antecedent.kind
+                {
+                    return antecedent_name.rsplit('.').next()
+                        == name.rsplit('.').next();
+                }
+            }
+            false
+        })
+    };
+    match (&goal.kind, &fact.kind) {
+        (PropKind::Companion { name, args, .. }, PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs,
+        }) => {
+            !contracted(name) && companion_vs_rel(name, args, lhs, rhs)
+        }
+        (PropKind::Rel {
+            op: RelOp::Eq,
+            lhs,
+            rhs,
+        }, PropKind::Companion { name, args, .. }) => {
+            !contracted(name) && companion_vs_rel(name, args, lhs, rhs)
+        }
+        _ => false,
+    }
+}
+
+fn prop_eq_term(left: &Term, right: &Term) -> bool {
+    left == right
+}
+
+    if facts.iter().any(|fact| prop_eq_with_companion(facts.as_slice(), fact, &goal)) {
         return true;
     }
     // Ex falso from a fact that is a definitional falsehood (e.g. an assumed
@@ -8915,7 +9078,7 @@ fn prove_resolution_depth(
         .iter()
         .map(|fact| subst_value_equalities_fixpoint(fact, &equalities))
         .collect();
-    if facts.iter().any(|fact| prop_eq_ignore_span(fact, &goal)) {
+    if facts.iter().any(|fact| prop_eq_with_companion(facts.as_slice(), fact, &goal)) {
         return true;
     }
     // Re-check for a definitional falsehood after substituting variable

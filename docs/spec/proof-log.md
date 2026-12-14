@@ -301,3 +301,36 @@ post 3 的前件经定义重写后形状是 `listMem(e, Match(if keep(h) …, ar
 （或预算串联）又一次落空。结论与上轮一致：**各机制单独都能触发，串联仍不稳**。
 
 门禁 `logs/conformance-20261214-170407.log`：378/384、0 断言失败。
+| 2026-12-14 18:10 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-175053.log` |
+| 2026-12-14 18:37 | conformance 全量 | timeout(1200s) | 完成 ? 例 | `logs/conformance-20261214-181725.log` |
+| 2026-12-14 19:29 | conformance 全量 | timeout(1500s) | 完成 ? 例 | `logs/conformance-20261214-190419.log` |
+
+### 2026-12-14 19:30 — 第四轮：filter post 3 的第一分支被真正证明
+
+继续目标 3（filter Cons 命题级分支）。定位到前两轮失败的根因不是预算，而是
+**事实形状不积累**：单前提叶子分情况各自为政，组合不起来。
+
+新增（`prove2.rs`）：
+1. **联合分情况**（Implies 分支）：对至多两个可分前提叶子做笛卡尔积
+   （≤4 组合），每组把两个叶子的条件与分支事实同时加入事实集——
+   `e = h`（成员叶子）与 `keep(h)`（filter 派发叶子）第一次能同时出现。
+2. **Companion/方程桥接**（`prop_eq_with_companion`，用于
+   `prove_resolution_depth` 的两次事实扫描）：目标 `keep<e>`（Companion，
+   泛型参数无契约）与事实 `keep(e) = True`（Rel 方程）此前永不相等。
+3. **契约守卫**：当事实集中存在 `Companion<name> → post`（带契约的函数，
+   如 `alwaysFalse` 带 `$ = False`）时禁止桥接——保证
+   `prover-companion-bool-bridge-fail` 用例的语义不变。
+4. 修了 `IfCase` 缺 `Clone` 的小问题。
+
+**结果**（trace 证据 `/tmp/fil16.log`）：
+- `[premise-if] joint case first=0 second=0 ok=true`——filter post 3 的
+  **第一个分支被证明器真正证明了**（联合分情况 + 桥接 + 变量代入串联成功）。
+- 仍未闭合：组合 (0,1)（`e = h ∧ ¬keep(h)`）需要矛盾链
+  （`h ∈ filter(t)` → listFilterMem → IH → 与 ¬keep(h) 矛盾 → ex falso），
+  而 MP 机制只活在 `structural_prove` 的 Implies 分支里，Companion 目标
+  用不上——这是下一轮的明确目标。
+
+**回归教训**：加桥接时没 bump `PROVER_VERSION`，旧二进制（无守卫版）写入的
+成功缓存被后续门禁读到，造成假性回归（`prover-companion-bool-bridge-fail`
+mismatch）。bump 到 6 后门禁 `logs/conformance-20261214-190419.log`：
+**377/384、0 断言失败**。单测 67+ 全绿。
