@@ -13,10 +13,17 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
-use subl_ir::{Prim, Prop, PropKind, RelOp, Span, Term, Type, TypeId, TypeTable};
+use subl_ir::{Prim, Prop, PropKind, RelOp, Span, Term, TermPattern, Type, TypeId, TypeTable};
+
+thread_local! {
+    /// Nesting depth of premise case splits (see `structural_prove`'s
+    /// Implies arm). Guards against unbounded fact-set growth.
+    static PREMISE_SPLIT_DEPTH: Cell<u32> = Cell::new(0);
+}
 
 use crate::lower::is_subtype;
 use crate::prove::{
@@ -2578,6 +2585,15 @@ fn replace_first_if(term: &Term, use_then: bool) -> Option<Term> {
 }
 
 fn split_first_if_prop(prop: &Prop) -> Option<(Prop, Prop)> {
+    split_first_if_prop_cond(prop).map(|(_, then_goal, else_goal)| (then_goal, else_goal))
+}
+
+/// Split a goal mentioning `if c then a else b`: each branch must hold under
+/// its guard. The caller gets the guard so it can assume `c` for the then
+/// branch and `¬c` for the else branch — without the guard facts the split
+/// demands both branches unconditionally, which is sound but far too weak
+/// (`if (e == h) True else mem(e, t) = True` would need `mem(e, t)` outright).
+fn split_first_if_prop_cond(prop: &Prop) -> Option<(Term, Prop, Prop)> {
     let PropKind::Rel { op, lhs, rhs } = &prop.kind else {
         return None;
     };
@@ -2585,17 +2601,186 @@ fn split_first_if_prop(prop: &Prop) -> Option<(Prop, Prop)> {
         kind: PropKind::Rel { op: *op, lhs, rhs },
         span: prop.span,
     };
-    if let Some(lhs_then) = replace_first_if(lhs, true) {
-        if let Some(lhs_else) = replace_first_if(lhs, false) {
-            return Some((make(lhs_then, rhs.clone()), make(lhs_else, rhs.clone())));
+    if let Some((cond, lhs_then)) = replace_first_if_cond(lhs, true) {
+        if let Some((_, lhs_else)) = replace_first_if_cond(lhs, false) {
+            return Some((cond, make(lhs_then, rhs.clone()), make(lhs_else, rhs.clone())));
         }
     }
-    if let Some(rhs_then) = replace_first_if(rhs, true) {
-        if let Some(rhs_else) = replace_first_if(rhs, false) {
-            return Some((make(lhs.clone(), rhs_then), make(lhs.clone(), rhs_else)));
+    if let Some((cond, rhs_then)) = replace_first_if_cond(rhs, true) {
+        if let Some((_, rhs_else)) = replace_first_if_cond(rhs, false) {
+            return Some((cond, make(lhs.clone(), rhs_then), make(lhs.clone(), rhs_else)));
         }
     }
     None
+}
+
+/// Like `replace_first_if`, but also reports the guard of the branch it
+/// replaced.
+fn replace_first_if_cond(term: &Term, use_then: bool) -> Option<(Term, Term)> {
+    match term {
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            let branch = if use_then { then_branch } else { else_branch };
+            Some(((**cond).clone(), reduce_term(branch, 0)))
+        }
+        Term::App { func, args } => {
+            if let Some((cond, func)) = replace_first_if_cond(func, use_then) {
+                return Some((
+                    cond,
+                    Term::App {
+                        func: Box::new(func),
+                        args: args.clone(),
+                    },
+                ));
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if let Some((cond, arg)) = replace_first_if_cond(arg, use_then) {
+                    let mut args = args.clone();
+                    args[index] = arg;
+                    return Some((
+                        cond,
+                        Term::App {
+                            func: func.clone(),
+                            args,
+                        },
+                    ));
+                }
+            }
+            None
+        }
+        Term::Add(left, right)
+        | Term::Sub(left, right)
+        | Term::Mul(left, right)
+        | Term::Div(left, right)
+        | Term::Cmp {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            if let Some((cond, left)) = replace_first_if_cond(left, use_then) {
+                let rebuilt = match term {
+                    Term::Add(_, right) => Term::Add(Box::new(left), right.clone()),
+                    Term::Sub(_, right) => Term::Sub(Box::new(left), right.clone()),
+                    Term::Mul(_, right) => Term::Mul(Box::new(left), right.clone()),
+                    Term::Div(_, right) => Term::Div(Box::new(left), right.clone()),
+                    Term::Cmp { op, rhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: Box::new(left),
+                        rhs: rhs.clone(),
+                    },
+                    _ => unreachable!(),
+                };
+                return Some((cond, rebuilt));
+            }
+            if let Some((cond, right)) = replace_first_if_cond(right, use_then) {
+                let rebuilt = match term {
+                    Term::Add(left, _) => Term::Add(left.clone(), Box::new(right)),
+                    Term::Sub(left, _) => Term::Sub(left.clone(), Box::new(right)),
+                    Term::Mul(left, _) => Term::Mul(left.clone(), Box::new(right)),
+                    Term::Div(left, _) => Term::Div(left.clone(), Box::new(right)),
+                    Term::Cmp { op, lhs, .. } => Term::Cmp {
+                        op: *op,
+                        lhs: lhs.clone(),
+                        rhs: Box::new(right),
+                    },
+                    _ => unreachable!(),
+                };
+                return Some((cond, rebuilt));
+            }
+            None
+        }
+        Term::Match { scrutinee, arms } => {
+            if let Some((cond, scrutinee)) = replace_first_if_cond(scrutinee, use_then) {
+                return Some((
+                    cond,
+                    Term::Match {
+                        scrutinee: Box::new(scrutinee),
+                        arms: arms.clone(),
+                    },
+                ));
+            }
+            for (index, arm) in arms.iter().enumerate() {
+                if let Some((cond, body)) = replace_first_if_cond(&arm.body, use_then) {
+                    let mut arms = arms.clone();
+                    arms[index].body = body;
+                    return Some((
+                        cond,
+                        Term::Match {
+                            scrutinee: scrutinee.clone(),
+                            arms,
+                        },
+                    ));
+                }
+            }
+            None
+        }
+        Term::Lambda {
+            params,
+            body,
+            ..
+        } => replace_first_if_cond(body, use_then).map(|(cond, body)| {
+            (
+                cond,
+                Term::Lambda {
+                    params: params.clone(),
+                    body: Box::new(body),
+                },
+            )
+        }),
+        _ => None,
+    }
+}
+
+/// Reflect a Boolean term into the proposition it asserts (`e == h` becomes
+/// the relation, a general Boolean-valued term becomes `t = True`).
+fn term_as_assertion(term: &Term, span: Span) -> Prop {
+    match term {
+        Term::Cmp { op, lhs, rhs } => Prop {
+            kind: PropKind::Rel {
+                op: *op,
+                lhs: (**lhs).clone(),
+                rhs: (**rhs).clone(),
+            },
+            span,
+        },
+        Term::Bool(true) => Prop {
+            kind: PropKind::True,
+            span,
+        },
+        Term::Bool(false) => Prop {
+            kind: PropKind::False,
+            span,
+        },
+        _ => Prop {
+            kind: PropKind::Rel {
+                op: RelOp::Eq,
+                lhs: term.clone(),
+                rhs: Term::Bool(true),
+            },
+            span,
+        },
+    }
+}
+
+fn negate_assertion(prop: &Prop) -> Prop {
+    match &prop.kind {
+        PropKind::True => Prop {
+            kind: PropKind::False,
+            span: prop.span,
+        },
+        PropKind::False => Prop {
+            kind: PropKind::True,
+            span: prop.span,
+        },
+        PropKind::Not(inner) => (**inner).clone(),
+        _ => Prop {
+            kind: PropKind::Not(Box::new(prop.clone())),
+            span: prop.span,
+        },
+    }
 }
 
 fn collect_term_heads(ctx: &ProofCtx<'_>, term: &Term, out: &mut BTreeSet<String>) {
@@ -4152,6 +4337,14 @@ fn definitional_prove_depth(
     if depth > 8 {
         return false;
     }
+    // Guard against fact-set explosion: nested implication peeling and
+    // constructor case analysis multiply the fact set (measured growth
+    // 320 → 2000 on unprovable membership goals), which starves every
+    // later subgoal of wall-clock budget. The stdlib context is ~350 facts,
+    // so this bound never binds ordinary obligations.
+    if facts.len() > 1200 {
+        return false;
+    }
     let trace = std::env::var_os("SUBL_DEF_TRACE").is_some();
     let PropKind::Rel { op, .. } = goal.kind else {
         return false;
@@ -4418,6 +4611,11 @@ fn definitional_prove_depth(
                 });
                 if is_false_equation(&rewritten_fact)
                     || prop_eq_ignore_span(&rewritten_fact, &rewritten)
+                    // A fact pushed in already-unfolded form (e.g. a premise's
+                    // if-split branch) may equal the goal's rewrite without
+                    // further rewriting; rewriting it again unfolds inner
+                    // calls the goal's rewrite left alone.
+                    || prop_eq_ignore_span(fact, &rewritten)
                 {
                     return true;
                 }
@@ -4446,9 +4644,18 @@ fn definitional_prove_depth(
     if checked {
         return true;
     }
-    if let Some((then_goal, else_goal)) = split_first_if_prop(&rewritten) {
-        return definitional_prove_depth(ctx, types, facts, &then_goal, depth + 1)
-            && definitional_prove_depth(ctx, types, facts, &else_goal, depth + 1);
+    if let Some((cond, then_goal, else_goal)) = split_first_if_prop_cond(&rewritten) {
+        // Assume the guard for the then branch and its negation for the else
+        // branch: `if (e == h) True else mem(e, t) = True` holds when each
+        // branch holds under its condition.
+        let cond_prop = term_as_assertion(&cond, goal.span);
+        let neg_cond = negate_assertion(&cond_prop);
+        let mut then_facts = facts.to_vec();
+        then_facts.push(cond_prop);
+        let mut else_facts = facts.to_vec();
+        else_facts.push(neg_cond);
+        return definitional_prove_depth(ctx, types, &then_facts, &then_goal, depth + 1)
+            && definitional_prove_depth(ctx, types, &else_facts, &else_goal, depth + 1);
     }
     false
 }
@@ -7163,10 +7370,23 @@ fn structural_prove(
                 && prove_side(ctx, types, facts, right, self_term, nat_ty, depth + 1)
         }
         PropKind::Or(left, right) => {
-            prove_side(ctx, types, facts, left, self_term, nat_ty, depth + 1)
-                || prove_side(ctx, types, facts, right, self_term, nat_ty, depth + 1)
+            // Each disjunct gets a fresh step budget: a hard first branch
+            // (searching facts that cannot close it) otherwise exhausts the
+            // window before the second branch — which may be trivial — runs.
+            ctx.refill_budget();
+            if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                eprintln!("[or] try left depth={depth} {}", brief_prop(left));
+            }
+            let left_ok = prove_side(ctx, types, facts, left, self_term, nat_ty, depth + 1);
+            if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                eprintln!("[or] left_ok={left_ok} try right {}", brief_prop(right));
+            }
+            left_ok || prove_side(ctx, types, facts, right, self_term, nat_ty, depth + 1)
         }
         PropKind::Implies(premise, conclusion) => {
+            if std::env::var_os("SUBL_FMP_TRACE").is_some() {
+                eprintln!("[fmp] implies-arm premise={}", brief_prop(premise));
+            }
             let mut local = facts.to_vec();
             let definitions = collect_function_value_definitions(facts);
             let premise_value = substitute_function_values(premise, &definitions);
@@ -7241,6 +7461,124 @@ fn structural_prove(
             // Conjunction elimination: a step hypothesis such as
             // `P(n) ∧ P(Succ n)` supplies both conjuncts as separate facts.
             push_conjuncts(&premise_value, &mut local);
+            let mut premise_leaves = Vec::new();
+            conjunct_leaves(&premise_value, &mut premise_leaves);
+            // One step of forward modus ponens: a visible implication fact
+            // (`IH: P(t, Cons(h, acc)) → Q`) discharges when the premise
+            // rewrites to the implication's antecedent (the recursion's
+            // accumulator shape). The derived conclusion is pushed as a fact;
+            // when it is a disjunction, the conclusion is proved under each
+            // disjunct (∨ elimination).
+            for leaf in &premise_leaves {
+                for derived in forward_modus_ponens(ctx, facts, leaf) {
+                    if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                        eprintln!("[fmp] derived={:?}", derived.kind);
+                    }
+                    if let PropKind::Or(left, right) = &derived.kind {
+                        let mut with_left = local.clone();
+                        with_left.push((**left).clone());
+                        let mut with_right = local.clone();
+                        with_right.push((**right).clone());
+                        if prove_side(
+                            ctx,
+                            types,
+                            &with_left,
+                            &conclusion_value,
+                            self_term,
+                            nat_ty,
+                            depth + 2,
+                        ) && prove_side(
+                            ctx,
+                            types,
+                            &with_right,
+                            &conclusion_value,
+                            self_term,
+                            nat_ty,
+                            depth + 2,
+                        ) {
+                            return true;
+                        }
+                    } else {
+                        local.push(derived);
+                    }
+                }
+            }
+            // A premise conjunct that unfolds into `if c then a else b = True`
+            // is a case split: the conclusion then holds under
+            // `c ∧ a = True` and under `¬c ∧ b = True`. This is the
+            // propositional branching the container postconditions need
+            // (`listFilter` dispatches on `keep(h)`, `listMem` on `e == h`).
+            // A vacuous branch (`a` computes to `False`) may still fail, so
+            // fall back to the ordinary paths instead of forcing both cases.
+            // Bound the nesting of premise case splits: each split adds guard
+            // and branch facts, and nested splits grow the fact set without
+            // bound (measured: thousands of facts, all budget consumed).
+            let depth_now = PREMISE_SPLIT_DEPTH.with(|cell| cell.get());
+            if depth_now < 2 {
+                for leaf in &premise_leaves {
+                    let Some((then_case, else_case)) = premise_if_split(ctx, facts, leaf) else {
+                        continue;
+                    };
+                    let mut with_then = local.clone();
+                    with_then.push(then_case.cond);
+                    with_then.push(then_case.branch.clone());
+                    let mut with_else = local.clone();
+                    with_else.push(else_case.cond);
+                    with_else.push(else_case.branch.clone());
+                    // A branch that computes to `False` (`listMem(e, Nil) = True`
+                    // under `count == 0`) makes the case definitionally vacuous.
+                    let vacuous = |prop: &Prop| {
+                        if let PropKind::Rel {
+                            op: RelOp::Eq,
+                            lhs,
+                            rhs,
+                        } = &prop.kind
+                        {
+                            bool_equality_value(ctx, lhs, rhs, facts) == Some(false)
+                        } else {
+                            false
+                        }
+                    };
+                    PREMISE_SPLIT_DEPTH.with(|cell| cell.set(depth_now + 1));
+                    ctx.refill_budget();
+                    let then_ok = vacuous(&then_case.branch)
+                        || prove_side(
+                            ctx,
+                            types,
+                            &with_then,
+                            &conclusion_value,
+                            self_term,
+                            nat_ty,
+                            depth + 1,
+                        );
+                    let else_ok = vacuous(&else_case.branch)
+                        || {
+                            ctx.refill_budget();
+                            prove_side(
+                                ctx,
+                                types,
+                                &with_else,
+                                &conclusion_value,
+                                self_term,
+                                nat_ty,
+                                depth + 1,
+                            )
+                        };
+                    PREMISE_SPLIT_DEPTH.with(|cell| cell.set(depth_now));
+                    if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+                        eprintln!(
+                            "[premise-if] case then_ok={then_ok} else_ok={else_ok} conclusion={}",
+                            theory_tag(&conclusion_value)
+                        );
+                        eprintln!("[premise-if] then-branch={:?}", then_case.branch.kind);
+                        eprintln!("[premise-if] else-branch={:?}", else_case.branch.kind);
+                        eprintln!("[premise-if] conclusion={:?}", conclusion_value.kind);
+                    }
+                    if then_ok && else_ok {
+                        return true;
+                    }
+                }
+            }
             let mut candidates = filter_companion_fact(&premise_value, &definitions, facts);
             if candidates.is_empty() {
                 candidates = filter_companion_fact(premise, &definitions, facts);
@@ -7489,6 +7827,492 @@ fn generalized_hypothesis(
 /// known type is a non-trivial union, case-splits it over the union's
 /// constructors, and for recursive fields contributes the induction
 /// hypothesis (the same goal under the recursive field).
+///
+/// The formal parameter names and right-hand side of a function's
+/// definitional equation, when one is visible in the fact set
+/// (`∀x. f(x) = body`). Used to tell recursion drivers from passive
+/// arguments (the body of `listReverseOnto` matches on its first argument,
+/// so that argument is the driver).
+fn app_definition_equation(
+    ctx: &ProofCtx<'_>,
+    facts: &[Prop],
+    callee: &str,
+    arity: usize,
+) -> Option<(Vec<String>, Term)> {
+    let mut rules = Vec::new();
+    let mut fresh = 0u32;
+    for fact in facts {
+        collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+    }
+    for rule in &rules {
+        if let Term::App { func, args } = &rule.lhs {
+            if matches!(func.as_ref(), Term::Var(name) if name == callee) && args.len() == arity {
+                let formals = args
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        Term::Var(name) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if formals.len() == args.len() {
+                    return Some((formals, rule.rhs.clone()));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn app_definition_body(
+    ctx: &ProofCtx<'_>,
+    facts: &[Prop],
+    callee: &str,
+    arity: usize,
+) -> Option<Term> {
+    app_definition_equation(ctx, facts, callee, arity).map(|(_, body)| body)
+}
+
+/// Instantiate an induction hypothesis at the arguments the recursion
+/// actually uses. Given a goal `P(xs, acc)` inducted as `xs → Cons(h, t)`,
+/// the hypothesis is `P(t, acc)`. A recursion like
+/// `listReverseOnto(Cons(h, t), acc) = listReverseOnto(t, Cons(h, acc))`
+/// needs the hypothesis at `(t, Cons(h, acc))` instead: the accumulator
+/// changed. This function unfolds the driver function's definition at the
+/// constructor case, finds the recursive calls inside, and returns the
+/// hypothesis substituted under each call's argument mapping.
+fn hypothesis_at_recursive_calls(
+    ctx: &ProofCtx<'_>,
+    facts: &[Prop],
+    expanded: &Prop,
+    hypothesis: &Prop,
+    name: &str,
+    constructor_term: Term,
+) -> Vec<Prop> {
+    let trace = std::env::var_os("SUBL_INDUCT_TRACE").is_some();
+    // Driver apps in the goal: `f(args)` where `f`'s definition matches on
+    // the inducted variable and that argument position holds the variable.
+    let mut goal_terms = Vec::new();
+    collect_prop_terms(expanded, &mut goal_terms);
+    let mut drivers: Vec<(&str, usize, Vec<Term>, Vec<String>, Term)> = Vec::new();
+    for term in &goal_terms {
+        let Term::App { func, args } = term else {
+            continue;
+        };
+        let Term::Var(callee) = func.as_ref() else {
+            continue;
+        };
+        let Some((formals, body)) = app_definition_equation(ctx, facts, callee, args.len()) else {
+            continue;
+        };
+        let mut subjects = Vec::new();
+        collect_match_scrutinees(&body, &mut subjects);
+        // The match subject is one of the definition's formal parameters
+        // (possibly renamed by the eq-rule collector); the driver position is
+        // that formal's index, and the goal's argument there must be the
+        // inducted variable.
+        let mut driver_position = None;
+        for subject in &subjects {
+            let Term::Var(subject_name) = subject else {
+                continue;
+            };
+            if let Some(position) = formals.iter().position(|formal| formal == subject_name) {
+                if matches!(&args[position], Term::Var(arg_name) if arg_name == name) {
+                    driver_position = Some(position);
+                    break;
+                }
+            }
+        }
+        let Some(position) = driver_position else {
+            continue;
+        };
+        drivers.push((callee, position, args.clone(), formals, body));
+    }
+    let mut out = Vec::new();
+    // Names bound inside the hypothesis (`∀ e. …`) must never be remapped.
+    let mut bound = BTreeSet::new();
+    collect_bound_names(hypothesis, &mut bound);
+    for (callee, position, args, formals, body) in drivers {
+        // Instantiate the definition at this constructor case: non-driver
+        // formals map to the call's actuals, the driver formal maps to the
+        // constructor term `Cons(h, t)`.
+        let mut formal_map = BTreeMap::new();
+        for (index, formal) in formals.iter().enumerate() {
+            if index == position {
+                formal_map.insert(formal.clone(), constructor_term.clone());
+            } else {
+                formal_map.insert(formal.clone(), args[index].clone());
+            }
+        }
+        let instantiated = subst_term_with(&body, &formal_map);
+        // Reduce the outer `match driver { … }` at the constructor term so
+        // the pattern-bound names become this case's fresh field variables.
+        let unfolded = reduce_match_at(&instantiated, &constructor_term);
+        let Some(unfolded) = unfolded else {
+            continue;
+        };
+        // Collect the recursive calls inside the unfolded body and build the
+        // argument mapping for positions where the hypothesis's driver call
+        // uses a free variable but the recursive call uses another term.
+        let mut call_terms: Vec<Vec<Term>> = Vec::new();
+        collect_apps_of(&unfolded, callee, &mut call_terms);
+        let mut seen_maps: Vec<BTreeMap<String, Term>> = Vec::new();
+        for call_args in call_terms {
+            if call_args.len() != args.len() || call_args[position] == args[position] {
+                continue;
+            }
+            let mut map: BTreeMap<String, Term> = BTreeMap::new();
+            for (index, call_arg) in call_args.iter().enumerate() {
+                if index == position {
+                    continue;
+                }
+                let Some(Term::Var(var)) = args.get(index) else {
+                    continue;
+                };
+                if var == name || bound.contains(var) {
+                    continue;
+                }
+                if call_arg == &args[index] {
+                    continue;
+                }
+                // Accumulator shapes (`acc → Cons(h, acc)`) legitimately
+                // mention the variable they refine; only forbid a mapping
+                // that is exactly the variable itself (a no-op).
+                if call_arg == &Term::Var(var.clone()) {
+                    continue;
+                }
+                map.insert(var.clone(), call_arg.clone());
+            }
+            if map.is_empty() || seen_maps.contains(&map) {
+                continue;
+            }
+            seen_maps.push(map.clone());
+            if trace {
+                eprintln!("[induct] recursive-call instance callee={callee} map={map:?}");
+            }
+            out.push(subst_prop_with(hypothesis, &map));
+        }
+    }
+    out
+}
+
+/// Reduce a `match scrutinee { … }` whose scrutinee is the constructor term
+/// (built from this case's fresh field variables), substituting each pattern
+/// binding with the matching field. Only handles the outermost match, which
+/// is what the driver definitions use.
+fn reduce_match_at(term: &Term, scrutinee_expected: &Term) -> Option<Term> {
+    let Term::Match { scrutinee, arms } = term else {
+        return None;
+    };
+    if scrutinee.as_ref() != scrutinee_expected {
+        return None;
+    }
+    let head_name = |term: &Term| match term {
+        Term::App { func, .. } => match func.as_ref() {
+            Term::Var(name) => Some(name.rsplit('.').next().unwrap_or(name).to_string()),
+            _ => None,
+        },
+        Term::Var(name) => Some(name.rsplit('.').next().unwrap_or(name).to_string()),
+        _ => None,
+    };
+    for arm in arms {
+        match &arm.pattern {
+            TermPattern::Ctor { name, bindings } => {
+                let Term::App { args, .. } = scrutinee_expected else {
+                    continue;
+                };
+                let same_head = head_name(scrutinee_expected)
+                    .is_some_and(|head| head == name.rsplit('.').next().unwrap_or(name));
+                if !same_head || args.len() != bindings.len() {
+                    continue;
+                }
+                let mut map = BTreeMap::new();
+                for (binding, field) in bindings.iter().zip(args.iter()) {
+                    map.insert(binding.clone(), field.clone());
+                }
+                let body = subst_term_with(&arm.body, &map);
+                if let Some(guard) = &arm.guard {
+                    let guard = subst_term_with(guard, &map);
+                    if eval_bool(&reduce_term(&guard, 0)) == Some(false) {
+                        continue;
+                    }
+                }
+                return Some(reduce_term(&body, 0));
+            }
+            TermPattern::Bind(binding) => {
+                let mut map = BTreeMap::new();
+                map.insert(binding.clone(), (**scrutinee).clone());
+                return Some(reduce_term(&subst_term_with(&arm.body, &map), 0));
+            }
+            TermPattern::Wild => return Some(reduce_term(&arm.body, 0)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn collect_apps_of(term: &Term, callee: &str, out: &mut Vec<Vec<Term>>) {
+    match term {
+        Term::App { func, args } => {
+            if matches!(func.as_ref(), Term::Var(name) if name == callee) {
+                out.push(args.clone());
+            }
+            collect_apps_of(func, callee, out);
+            for arg in args {
+                collect_apps_of(arg, callee, out);
+            }
+        }
+        Term::Match { scrutinee, arms } => {
+            collect_apps_of(scrutinee, callee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_apps_of(guard, callee, out);
+                }
+                collect_apps_of(&arm.body, callee, out);
+            }
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_apps_of(cond, callee, out);
+            collect_apps_of(then_branch, callee, out);
+            collect_apps_of(else_branch, callee, out);
+        }
+        Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) | Term::Div(a, b) => {
+            collect_apps_of(a, callee, out);
+            collect_apps_of(b, callee, out);
+        }
+        Term::Cmp { lhs, rhs, .. } => {
+            collect_apps_of(lhs, callee, out);
+            collect_apps_of(rhs, callee, out);
+        }
+        Term::Field { receiver, .. } => collect_apps_of(receiver, callee, out),
+        Term::Lambda { body, .. } => collect_apps_of(body, callee, out),
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => {}
+    }
+}
+
+/// A Boolean equality premise whose left side unfolds into
+/// `if c then a else b`. Splitting it yields the two cases
+/// (`c ∧ a = True`, `¬c ∧ b = True`), each of which must imply the
+/// conclusion.
+struct IfCase {
+    cond: Prop,
+    branch: Prop,
+}
+
+fn premise_if_split(
+    ctx: &ProofCtx<'_>,
+    facts: &[Prop],
+    premise: &Prop,
+) -> Option<(IfCase, IfCase)> {
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &premise.kind
+    else {
+        return None;
+    };
+    if !matches!(rhs, Term::Bool(true)) {
+        return None;
+    }
+    let mut rules = Vec::new();
+    let mut fresh = 0u32;
+    for fact in facts {
+        collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+    }
+    let rewritten = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, premise, &rules));
+    if std::env::var_os("SUBL_PREMISE_IF_TRACE").is_some() {
+        eprintln!("[premise-if] premise={premise:?}\n[premise-if] rewritten={rewritten:?}");
+    }
+    let PropKind::Rel {
+        op: RelOp::Eq,
+        lhs,
+        rhs,
+    } = &rewritten.kind
+    else {
+        return None;
+    };
+    if !matches!(rhs, Term::Bool(true)) {
+        return None;
+    }
+    let (cond, then_term, else_term) = split_bool_if_term(lhs)?;
+    let cond_prop = term_as_assertion(&cond, premise.span);
+    let neg_cond = negate_assertion(&cond_prop);
+    let mk = |term: Term| Prop {
+        kind: PropKind::Rel {
+            op: RelOp::Eq,
+            lhs: term,
+            rhs: Term::Bool(true),
+        },
+        span: premise.span,
+    };
+    Some((
+        IfCase {
+            cond: cond_prop,
+            branch: mk(then_term),
+        },
+        IfCase {
+            cond: neg_cond,
+            branch: mk(else_term),
+        },
+    ))
+}
+
+/// Reduce `if c then a else b` (possibly nested inside other terms) to the
+/// three parts, evaluating each branch once.
+fn split_bool_if_term(term: &Term) -> Option<(Term, Term, Term)> {
+    match term {
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => Some((
+            (**cond).clone(),
+            reduce_term(then_branch, 0),
+            reduce_term(else_branch, 0),
+        )),
+        Term::App { func, args } => {
+            if let Some((cond, then_func, else_func)) = split_bool_if_term(func) {
+                return Some((
+                    cond,
+                    Term::App {
+                        func: Box::new(then_func),
+                        args: args.clone(),
+                    },
+                    Term::App {
+                        func: Box::new(else_func),
+                        args: args.clone(),
+                    },
+                ));
+            }
+            for (index, arg) in args.iter().enumerate() {
+                if let Some((cond, then_arg, else_arg)) = split_bool_if_term(arg) {
+                    let mut then_args = args.clone();
+                    then_args[index] = then_arg;
+                    let mut else_args = args.clone();
+                    else_args[index] = else_arg;
+                    return Some((
+                        cond,
+                        Term::App {
+                            func: func.clone(),
+                            args: then_args,
+                        },
+                        Term::App {
+                            func: func.clone(),
+                            args: else_args,
+                        },
+                    ));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// One step of forward modus ponens over the visible implication facts: if
+/// the premise (after definitional rewriting, so recursive calls unfold to
+/// the accumulator shape) equals an implication's antecedent, the
+/// implication's conclusion is derived. Only facts whose antecedent shares
+/// the premise's proposition heads are considered, which keeps the scan
+/// bounded in the ~350-fact stdlib context.
+fn forward_modus_ponens(ctx: &ProofCtx<'_>, facts: &[Prop], premise: &Prop) -> Vec<Prop> {
+    let mut out = Vec::new();
+    let mut rules = Vec::new();
+    let mut fresh = 0u32;
+    for fact in facts {
+        collect_eq_rules(ctx, fact, &mut rules, &mut fresh);
+    }
+    let mut premise_heads = BTreeSet::new();
+    collect_prop_heads(ctx, premise, &mut premise_heads);
+    if premise_heads.is_empty() {
+        return out;
+    }
+    let rewritten_premise = reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, premise, &rules));
+    if std::env::var_os("SUBL_FMP_TRACE").is_some() {
+        eprintln!("[fmp] premise={premise:?}\n[fmp] rewritten={rewritten_premise:?}");
+    }
+    let scanned = facts.len().min(64);
+    for fact in facts.iter().rev().take(scanned) {
+        let PropKind::Implies(antecedent, conclusion) = &fact.kind else {
+            continue;
+        };
+        let mut antecedent_heads = BTreeSet::new();
+        collect_prop_heads(ctx, antecedent, &mut antecedent_heads);
+        if antecedent_heads.is_disjoint(&premise_heads) {
+            continue;
+        }
+        let rewritten_antecedent =
+            reduce_rel_terms(ctx, &rewrite_rel_terms(ctx, antecedent, &rules));
+        if std::env::var_os("SUBL_FMP_TRACE").is_some() {
+            eprintln!("[fmp] antecedent={antecedent:?}\n[fmp] rewritten_ant={rewritten_antecedent:?}");
+        }
+        if prop_eq_ignore_span(&rewritten_antecedent, &rewritten_premise) {
+            out.push((**conclusion).clone());
+        }
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
+}
+
+fn collect_match_scrutinees(term: &Term, out: &mut Vec<Term>) {
+    match term {
+        Term::Match { scrutinee, arms } => {
+            out.push((**scrutinee).clone());
+            collect_match_scrutinees(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_match_scrutinees(guard, out);
+                }
+                collect_match_scrutinees(&arm.body, out);
+            }
+        }
+        Term::App { func, args } => {
+            collect_match_scrutinees(func, out);
+            for arg in args {
+                collect_match_scrutinees(arg, out);
+            }
+        }
+        Term::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            collect_match_scrutinees(cond, out);
+            collect_match_scrutinees(then_branch, out);
+            collect_match_scrutinees(else_branch, out);
+        }
+        Term::Add(a, b) | Term::Sub(a, b) | Term::Mul(a, b) | Term::Div(a, b) => {
+            collect_match_scrutinees(a, out);
+            collect_match_scrutinees(b, out);
+        }
+        Term::Cmp { lhs, rhs, .. } => {
+            collect_match_scrutinees(lhs, out);
+            collect_match_scrutinees(rhs, out);
+        }
+        Term::Field { receiver, .. } => collect_match_scrutinees(receiver, out),
+        Term::Lambda { body, .. } => collect_match_scrutinees(body, out),
+        Term::Nat(_)
+        | Term::Rat(_, _)
+        | Term::Str(_)
+        | Term::Bool(_)
+        | Term::Null
+        | Term::Var(_)
+        | Term::SelfValue => {}
+    }
+}
+
 fn adt_term_induction(
     ctx: &ProofCtx<'_>,
     types: &TypeTable,
@@ -7529,16 +8353,45 @@ fn adt_term_induction(
     let mut goal_terms: Vec<Term> = Vec::new();
     collect_prop_terms(goal, &mut goal_terms);
     let goal_vars: BTreeSet<String> = goal_terms
-        .into_iter()
+        .iter()
         .filter_map(|term| match term {
-            Term::Var(name) => Some(name),
+            Term::Var(name) => Some(name.clone()),
             _ => None,
         })
         .collect();
-    let Some((name, ty)) = candidates
+    let mut mentioned: Vec<(String, TypeId)> = candidates
         .into_iter()
-        .find(|(name, _)| goal_vars.contains(name))
-    else {
+        .filter(|(name, _)| goal_vars.contains(name))
+        .collect();
+    if mentioned.is_empty() {
+        return false;
+    }
+    // Prefer the recursion driver: a variable that appears as an argument of
+    // a function application whose definition matches on that argument
+    // (`listReverseOnto(xs, acc)` matches on `xs`). Splitting a passive
+    // argument instead (`acc`) produces a case analysis the recursion never
+    // shrinks, so the induction never terminates usefully.
+    let is_driver = |name: &str| {
+        goal_terms.iter().any(|term| match term {
+            Term::App { func, args } => {
+                let Term::Var(callee) = func.as_ref() else {
+                    return false;
+                };
+                let Some(body) = app_definition_body(ctx, facts, callee, args.len()) else {
+                    return false;
+                };
+                let mut match_subjects = Vec::new();
+                collect_match_scrutinees(&body, &mut match_subjects);
+                match_subjects.iter().any(|subject| {
+                    matches!(subject, Term::Var(subject_name) if subject_name == name)
+                }) && args.iter().any(|arg| matches!(arg, Term::Var(arg_name) if arg_name == name))
+            }
+            _ => false,
+        })
+    };
+    // Stable order keeps the trace reproducible; drivers first.
+    mentioned.sort_by_key(|(name, _)| !is_driver(name));
+    let Some((name, ty)) = mentioned.into_iter().next() else {
         return false;
     };
     let Some(def) = type_head_def_of(types, ty) else {
@@ -7568,6 +8421,7 @@ fn adt_term_induction(
         };
         let mut case_facts = facts.to_vec();
         let mut args = Vec::new();
+        let mut pending_recursive_hypotheses: Vec<Prop> = Vec::new();
         for field in &constructor.fields {
             let variable = ctx.fresh_quantifier();
             let term = Term::Var(variable);
@@ -7582,6 +8436,7 @@ fn adt_term_induction(
                 if let Some(generalized) = generalized_hypothesis(ctx, types, facts, &hypothesis) {
                     case_facts.push(generalized);
                 }
+                pending_recursive_hypotheses.push(hypothesis);
             }
             case_facts.push(type_fact(term.clone(), field.ty, goal.span));
             args.push(term);
@@ -7595,6 +8450,23 @@ fn adt_term_induction(
             }
         };
         case_facts.push(type_fact(constructor_term.clone(), ty, goal.span));
+        // A recursion may vary a non-numeric argument
+        // (`listReverseOnto(t, Cons(h, acc))` accumulates into `acc`), so the
+        // hypothesis must also be usable at the accumulator shape: locate the
+        // recursive call in the driver's unfolded definition and instantiate
+        // the hypothesis under the argument mapping it implies.
+        for hypothesis in &pending_recursive_hypotheses {
+            for instance in hypothesis_at_recursive_calls(
+                ctx,
+                facts,
+                &expanded,
+                hypothesis,
+                &name,
+                constructor_term.clone(),
+            ) {
+                case_facts.push(instance);
+            }
+        }
         // Assumed premises (pushed by `structural_prove` when it split an
         // implication) still mention the variable; rewrite them to this
         // constructor so a premise that is definitionally false here (e.g.

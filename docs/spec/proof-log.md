@@ -124,3 +124,52 @@ expect/oracle 逐文件验证（错例保留期望错误码）：
 **demo**：新增 `examples/lang-tour/`（语言速览），覆盖契约、联合类型+when 窄化、
 绑定块、容器契约桥、trait 见证、三段式 `∵`、存在消去块、`do` IO；check + emit +
 backend build + node 全链路跑通，stdout：`7 1 0 3 2 0 end 7 obtain ok`。
+| 2026-12-14 04:30 | probe `filter`（去 axiom） | UNPROVEN | 12s | `logs/probe-f-20261214-043043.log` |
+| 2026-12-14 04:31 | probe `map`（去 axiom） | ok | 8s | `logs/probe-m-20261214-043055.log` |
+| 2026-12-14 04:31 | probe `append`（去 axiom） | ok | 2s | `logs/probe-a-20261214-043103.log` |
+| 2026-12-14 04:33 | probe `reverse`（去 axiom） | UNPROVEN | 11s | `logs/probe-r-20261214-043334.log` |
+| 2026-12-14 05:58 | probe `map`（去 axiom） | UNPROVEN | 11s | `logs/probe-m-20261214-055846.log` |
+| 2026-12-14 08:02 | conformance 全量 | timeout(2700s) | 完成 ? 例 | `logs/conformance-20261214-071727.log` |
+| 2026-12-14 11:01 | conformance 全量 | timeout(3000s) | 完成 ? 例 | `logs/conformance-20261214-101109.log` |
+
+### 2026-12-14 11:05 — 尾部用例“需 x86”证伪：backward 引擎分形目标爆炸，已修复
+
+**证伪的命题**：conformance 尾部 6 用例（lem/typecode/typecode-overload/
+typecode-overload-complex/zfc-foundations）此前每个跑 ~3.2h 仍失败，HANDOFF.md
+推定“手机性能不足、需 x86”。**该推定错误**。
+
+**诊断**（trimmed-foundations 复现 + gdb 栈取样 + `--progress` 逐 obligation 计时）：
+- 挂点定位：`foundations.set.subsetRefl` 的 Postcondition(rel) 一个 obligation 就
+  跑小时级（默认 8000ms 预算被越过 ~10²–10³ 倍）。
+- 栈样例：`check_obligation → verify_goal_with_strategy → prove_with_types →
+  prove_resolution_depth → backward_engine_with_clauses → BackwardState::prove/
+  prove_atomic`，常驻内存 1.4–1.8GB。
+- `SUBL_PROOF_TRACE` 抓到根因：backward 搜索中目标与 Skolem 化公理合一后，
+  上一层目标被嵌入新的 Skolem 应用，**每层递归目标项翻倍**（`__sk208(__sk208(
+  …))` 分形嵌套，深度 9–12），巨大项被反复 clone/unify/`format!("{:?}")`。
+  这是组合爆炸，与 CPU 速度无关——x86 只是晚一点到同一个坑。
+
+**修复**（`crates/subl-frontend/src/prove2/engines.rs`）：
+1. 新增 `prop_size`/`goal_size_budget`：backward 目标尺寸上限 = 根目标×16+512、
+   硬上限 16KiB 项节点；`BackwardState::prove` 入口替换目标后超限即剪枝
+   （`max_goal_size` 随 Implies 子状态传播）。真实证明的子目标始终接近根
+   尺寸，被剪的只有分形增长。
+2. 去掉三处全量克隆热点：`prove_atomic_core` 的 `unit_facts.clone()`、
+   规则/结构规则的双重 clone、forward 引擎的 `units.clone()`，改为按索引惰性
+   克隆（`rename_*` 本来就返回 owned，原 clone 纯为绕借用检查）。
+3. `PROVER_VERSION` 3 → 4（搜索语义变化，旧缓存失效）。
+
+**验证**（全部冷缓存 `SUBL_NO_PROOF_CACHE=1`）：
+- trimmed-foundations（zfc+set 前 143 行+独立 main）：此前 600s 无输出；
+  修复后 ~50s 跑完，`subsetRefl` 小时级 → **2.6s 且证明成功**，全项目唯一
+  obligation-fail 就在 mySuccInjective 目标命题上。
+- `cargo test -p subl-frontend --release`：67+24+… 全绿。
+- 一致性门禁 `logs/conformance-20261214-101109.log`：**379/384 完成、0 失败**
+  （此前最佳 378 且耗时 2700s 超时；本次 5 分钟量级），无诊断漂移。
+- 基线对照：typecode 基线探针本身带 1062 条诊断（recur/cuts/pow/int/rat 等），
+  尾部用例并非“差一点过”，而是大面积未证；succSelfMem:18/19 等失败在基线
+  中同样存在（非本次回归）。
+
+**结论**：手机上跑尾部用例的瓶颈是证明器搜索爆炸，已打开。剩余尾部用例的
+真实差距是**证明内容**（目标命题未被证明器覆盖），后续应按文件统计做定向
+增强，而不是加机器。

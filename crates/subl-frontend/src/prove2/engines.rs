@@ -125,6 +125,42 @@ fn trace_enabled() -> bool {
     std::env::var_os("SUBL_PROOF_TRACE").is_some()
 }
 
+/// Term nodes contained in a proposition. Clauses are compared with string
+/// keys and unified structurally, so the search cost is linear in this size.
+fn prop_size(prop: &Prop) -> usize {
+    1 + match &prop.kind {
+        PropKind::Atom(_) | PropKind::True | PropKind::False => 0,
+        PropKind::Rel { lhs, rhs, .. } => super::term_size(lhs) + super::term_size(rhs),
+        PropKind::TypeOf { term, .. } => super::term_size(term),
+        PropKind::And(left, right)
+        | PropKind::Or(left, right)
+        | PropKind::Implies(left, right)
+        | PropKind::Iff(left, right) => prop_size(left) + prop_size(right),
+        PropKind::Not(inner) => prop_size(inner),
+        PropKind::Companion { args, .. } | PropKind::Custom { args, .. } => {
+            args.iter().map(super::term_size).sum::<usize>()
+        }
+        PropKind::Forall { body, .. }
+        | PropKind::Exists { body, .. }
+        | PropKind::ForallProp { body, .. }
+        | PropKind::ExistsProp { body, .. } => prop_size(body),
+    }
+}
+
+/// Upper bound on goal growth during one backward search. Unifying a goal
+/// against a Skolemised axiom can embed the previous goal inside a fresh
+/// Skolem application, so each recursion level doubles the goal size — an
+/// exponential blowup that turns one obligation into hours of term cloning.
+/// Real proofs keep subgoals close to the root goal's size, so a generous
+/// multiple of the root with a hard cap prunes only the fractal growth.
+fn goal_size_budget(root: &Prop) -> usize {
+    const HARD_CAP: usize = 1 << 14;
+    prop_size(root)
+        .saturating_mul(16)
+        .saturating_add(512)
+        .min(HARD_CAP)
+}
+
 fn atom_head_key(prop: &Prop) -> String {
     match &prop.kind {
         PropKind::Atom(name) => format!("atom:{name}"),
@@ -666,7 +702,9 @@ pub fn forward_engine(
         let current = closure[index].clone();
 
         // Unit propagation: each unit is a satellite against `current`.
-        for unit in units.clone() {
+        let unit_count = units.len();
+        for i in 0..unit_count {
+            let unit = units[i].clone();
             for resolvent in resolve(&current, &unit, fresh) {
                 report.inferences += 1;
                 if push_forward_clause(
@@ -946,6 +984,7 @@ fn backward_engine_impl(
     fresh: &mut u32,
 ) -> EngineReport {
     let mut state = BackwardState::new(types, facts, self_term, limits, *fresh, precomputed);
+    state.max_goal_size = goal_size_budget(goal);
     let mut subst = BTreeMap::new();
     let proved = state.prove(goal, &mut subst, 0);
     *fresh = state.fresh;
@@ -1149,6 +1188,7 @@ struct BackwardState<'a> {
     memo: BTreeMap<String, ()>,
     in_progress: BTreeSet<String>,
     self_term: Option<&'a Term>,
+    max_goal_size: usize,
 }
 
 impl<'a> BackwardState<'a> {
@@ -1176,6 +1216,7 @@ impl<'a> BackwardState<'a> {
             memo: BTreeMap::new(),
             in_progress: BTreeSet::new(),
             self_term,
+            max_goal_size: 1 << 14,
         };
         state.add_props(facts);
         match precomputed {
@@ -1275,6 +1316,9 @@ impl<'a> BackwardState<'a> {
             return false;
         }
         let goal = subst_prop_with(goal, subst);
+        if prop_size(&goal) > self.max_goal_size {
+            return false;
+        }
         if trace_enabled() {
             eprintln!("[backward] goal={:?} depth={depth}", goal.kind);
         }
@@ -1315,6 +1359,7 @@ impl<'a> BackwardState<'a> {
                 let mut extended = vec![left.as_ref().clone()];
                 extended.extend(self.facts.iter().cloned());
                 child.add_facts(&extended);
+                child.max_goal_size = self.max_goal_size;
                 let mut child_subst = subst.clone();
                 let proved = child.prove(right, &mut child_subst, depth + 1);
                 self.fresh = child.fresh;
@@ -1441,8 +1486,9 @@ impl<'a> BackwardState<'a> {
         depth: usize,
     ) -> bool {
         // Unit facts.
-        for fact in self.unit_facts.clone() {
-            let fact = rename_clause(&fact, &mut self.fresh);
+        let unit_count = self.unit_facts.len();
+        for i in 0..unit_count {
+            let fact = rename_clause(&self.unit_facts[i], &mut self.fresh);
             let literal = &fact.literals[0];
             let mut trial = subst.clone();
             if unify_prop(&literal.atom, goal, &mut trial) {
@@ -1458,8 +1504,7 @@ impl<'a> BackwardState<'a> {
             if self.steps > self.limits.max_steps {
                 return false;
             }
-            let rule = self.rules[index].clone();
-            let rule = rename_clause(&rule, &mut self.fresh);
+            let rule = rename_clause(&self.rules[index], &mut self.fresh);
             let Some(head) = rule.literals.iter().find(|literal| literal.positive) else {
                 continue;
             };
@@ -1498,8 +1543,7 @@ impl<'a> BackwardState<'a> {
             if self.steps > self.limits.max_steps {
                 return false;
             }
-            let rule = self.structured_rules[index].clone();
-            let rule = rename_rule(&rule, &mut self.fresh);
+            let rule = rename_rule(&self.structured_rules[index], &mut self.fresh);
             let mut trial = subst.clone();
             if !unify_prop(&rule.head, goal, &mut trial) {
                 continue;
