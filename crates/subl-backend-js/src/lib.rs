@@ -1,3 +1,38 @@
+//! JavaScript backend: lowers the typed HIR of a `.sir` package to ES modules.
+//!
+//! # What this crate does
+//!
+//! It is a *pure lowering pass*. It trusts the frontend completely: no type
+//! checking, no constraint solving, no witness search happens here. Every
+//! proof obligation was already discharged (or reported) before `emit` runs,
+//! so all proof-only constructs (`∴`, `∵`, `#strategies`, `axiom` statements,
+//! `@theorem` bodies) are erased to `null` in the output.
+//!
+//! # Emitted artifacts
+//!
+//! `emit(ir, out_dir)` writes two files:
+//!
+//! * `runtime.mjs` — [`RUNTIME`], a verbatim ES module with the IO thunk model
+//!   (`__io`), numeric helpers (`__num`, rat support `__ratFromDecimal`),
+//!   stringification (`__toStr`) and the host primitive registry (`__root`).
+//! * `main.mjs` — the program itself: imports of the runtime helpers, one JS
+//!   class per nominal struct/union, one JS function per lowered `FunDef`, and
+//!   (only when `header.entry` names a `main`) a final
+//!   `await __io.run(main());` so top-level await runs the IO action.
+//!
+//! # Naming
+//!
+//! Names are already mangled by the frontend (module-qualified symbols are
+//! turned into JS-safe identifiers there); this crate only runs [`sanitize`]
+//! as a final guard against JS reserved words (`default` -> `default_`).
+//!
+//! # Performance notes
+//!
+//! Emission runs on a dedicated thread with a 64 MiB stack: deeply nested
+//! programs (long `do` chains, nested binds) recurse deeply in `emit_expr`.
+//! `Then`/`Bind` IO chains are flattened iteratively instead of recursively,
+//! and self-tail-recursive pure functions are emitted as `while (true)` loops.
+
 use std::fs;
 use std::path::Path;
 

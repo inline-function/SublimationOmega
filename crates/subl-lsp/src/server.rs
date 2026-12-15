@@ -120,20 +120,27 @@ impl<R: BufRead, W: Write> Server<R, W> {
         }
     }
 
+    /// Sends a raw JSON-RPC message to the client (response or notification).
     fn send(&mut self, message: Message) -> io::Result<()> {
         transport::write_message(&mut self.writer, &message)
     }
 
+    /// Sends a JSON-RPC error response for request `id`.
     fn send_error(&mut self, id: Value, error: RpcError) -> io::Result<()> {
         self.send(Message::response_err(id, error))
     }
 
+    /// Issues a server-to-client request (currently only
+    /// `client/registerCapability` for dynamic registration).
     fn send_client_request(&mut self, method: &str, params: Value) -> io::Result<()> {
         self.next_request_id += 1;
         let id = json!(format!("subl-{}", self.next_request_id));
         self.send(Message::request(id, method, Some(params)))
     }
 
+    /// Whether the client asked for formatting on save, read from the
+    /// initialization options (`formatOnSave`, `subl.formatOnSave` or the
+    /// legacy `sublimation.formatOnSave`).
     fn format_on_save(&self) -> bool {
         self.config
             .get("formatOnSave")
