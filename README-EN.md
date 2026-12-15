@@ -1,6 +1,6 @@
 # Sublimation Omega
 
-[中文](README-ch.md) | [English](README-en.md)
+[中文](README-CH.md) | [English](README-EN.md)
 
 A language where guarantees live in the source and are checked by the compiler.
 The current compiler is written in Rust: the frontend packs source into a binary

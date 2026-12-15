@@ -3,7 +3,7 @@
 This directory is the maintainer-facing reference for the Sublimation Omega
 compiler. It was written from scratch from the Rust sources under `crates/`,
 the standard library under `stdlib/`, the conformance cases under
-`tests/conformance/`, and the top-level `README-ch.md` / `README-en.md`, and
+`tests/conformance/`, and the top-level `README-CH.md` / `README-EN.md`, and
 `foundations/README.md`. Every behavioural claim below was checked against
 the implementation (`grep`/direct reading) at the time of writing; where a
 published note and the source disagree, the source wins and the discrepancy

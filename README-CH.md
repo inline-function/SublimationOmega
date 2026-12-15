@@ -1,6 +1,6 @@
 # Sublimation Omega
 
-[中文](README-ch.md) | [English](README-en.md)
+[中文](README-CH.md) | [English](README-EN.md)
 
 一门“把保证写进代码、由编译器检查”的语言。当前编译器用 Rust 实现：前端把
 源码编译打包成二进制 IR（`.sir`），后端读取 IR 生成目标产物（目前是 JavaScript）。
