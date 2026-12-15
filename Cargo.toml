@@ -5,6 +5,8 @@ members = [
     "crates/subl-frontend",
     "crates/subl-backend-js",
     "crates/subl-lsp",
+    "crates/subl-backend-llvm",
+    "crates/subl-cli",
 ]
 
 [workspace.package]

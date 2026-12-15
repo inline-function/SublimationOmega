@@ -1,137 +1,109 @@
-# Modules and mounts
+# Modules
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/modules.md)
+[中文版](../../zh/language/modules.md) · [Getting started](../getting-started.md)
 
-> The code on this page was run from `target/wiki-verify/modules/` and `target/wiki-verify/script/`.
+## Directory = module
 
-## A directory is a module
+A project is a directory. The directory you pass to `emit` (or `check`)
+is compiled as a whole project. Subdirectories become submodules
+automatically, and files inside one directory can see each other.
 
-There is no `import`. A directory maps to a module, and the directory name is the module name:
-
-```text
-app/
-├─ .settings          # mount tool
-├─ main.subl          # root module
-└─ tool/
-   ├─ math.subl       # module tool
-   └─ deep/
-      ├─ more.subl    # module tool.deep
-      └─ util.subl    # module tool.deep
-```
-
-- Several `.subl` files in one directory belong to the same module.
-- Functions in the same module may be called by their bare names.
-- Other modules are called as `module::function`.
-- Nested modules use `tool::deep::triple`.
-
-## `.settings`
-
-Each line mounts something:
+Layout example:
 
 ```text
-mount tool
+myproj/
+  .settings          (mount lines, see below)
+  main.subl
+  tool/
+    math.subl
+    deep/
+      util.subl
 ```
 
-This mounts the `tool/` directory as module `tool`.
-
-A path may be given explicitly:
-
-```text
-mount stdlib ../../../stdlib
-```
-
-Paths are relative to the directory containing `.settings`.
-
-## Example
-
-`target/wiki-verify/modules/.settings`:
-
-```text
-mount tool
-```
-
-`tool/math.subl`:
+Refer to submodule items with `::` qualification:
 
 ```subl
-fun six(n: Nat): Nat = tool::deep::triple(n * 2)
+fun main(): IO[Null] = print(toStr(tool::six(2)))
 ```
 
-`tool/deep/more.subl`:
-
-```subl
-fun base(x: Nat): Nat = x + 1
-```
-
-`tool/deep/util.subl`:
+where `tool/math.subl` contains:
 
 ```subl
 fun triple(n: Nat): Nat = n * 3
-
-fun describe(x: Nat): Str = toStr(base(x) + triple(x))
+fun six(n: Nat): Nat = triple(n * 2)
 ```
 
-`main.subl`:
-
-```subl
-fun main(): IO[Null] = do {
-    print(toStr(tool::six(2)))
-    print(toStr(tool::deep::triple(3)))
-    print(tool::deep::describe(2))
-    var f = tool::deep::triple
-    print(toStr(f(5)))
-}
-```
-
-Expected output:
+Output:
 
 ```text
 12
-9
-9
-15
 ```
 
-`describe` calls `base` and `triple` directly. They live in different files but both belong to module `tool.deep`.
+Nesting works the same way: `tool::deep::triple(3)`.
 
-## Compile the whole project
+## `.settings` and `mount`
 
-A directory with `.settings` must be compiled as a project:
-
-```powershell
-cargo run -q -p subl-frontend -- check target/wiki-verify/modules
-cargo run -q -p subl-frontend -- emit target/wiki-verify/modules -o modules.sir
-```
-
-Passing only `main.subl` as a single file will not mount `tool::...`, so those names are unknown.
-
-## `.subs` scripts
-
-A `.subs` file accepts top-level statements:
-
-```subl
-print("script start")
-var x = 2 + 3
-print(toStr(x))
-```
-
-Compile and run:
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/script/main.subs -o script.sir
-cargo run -q -p subl-backend-js -- build script.sir -o script-dist
-node script-dist/main.mjs
-```
-
-Expected output:
+The project's `.settings` file declares mounts — external directories
+made available under a name:
 
 ```text
-script start
-5
+mount stdlib ../../stdlib
 ```
 
-`.subs` is convenient for small scripts; normal programs should still use `main` and modules.
+Mounting is how the standard library becomes `stdlib::listLength(...)`
+etc. Path is relative to the directory containing `.settings`. A mount
+without a second argument (`mount tool`) mounts the sibling directory
+of that name.
 
-## Verified
+**Important:** compile the *directory*, not a single file:
 
-- Probes: `target/wiki-verify/modules/` (with `.settings` and subdirectories), `target/wiki-verify/script/main.subs`
-- Commands are shown above; project output was `12 / 9 / 9 / 15`, script output was `script start / 5`.
+```sh
+cargo run -p subl-frontend -- emit myproj -o out.sir   # correct
+cargo run -p subl-frontend -- emit myproj/main.subl -o out.sir  # mounts ignored!
+```
+
+Emitting a single file compiles just that file with no project settings —
+`stdlib::...` and module qualifiers will be unknown
+(`E-NAME-UNKNOWN`). This is the most common first-day surprise.
+
+## Qualified names everywhere
+
+Modules qualify functions, types, constructors, and patterns alike:
+`stdlib::List[Nat]`, `stdlib::Cons(1, stdlib::Nil)`,
+`is stdlib::Ok(v) -> ...`.
+
+A plain `.` is for fields/methods on a value (`u.name`, `xs.filter`);
+`::` is for module qualification. Writing `stdlib.listLength` gives
+`E-QUALIFIED-DOT`.
+
+## Profiles and budgets in `.settings`
+
+Two more lines you may meet:
+
+```text
+profile kernel
+budget 8000
+steps 200000
+```
+
+- `profile kernel` restricts proof strategies in this module subtree
+  (no heavy search strategies like `#auto`/`#blast`) — see
+  [Proofs](proofs.md).
+- `budget`/`steps` set the prover's wall-clock/step budget for the
+  project (CLI flags of `check` override them).
+
+## Trusted stdlib and `@root`
+
+Only code mounted under the name `stdlib` is trusted to declare `@root`
+(host primitives). Declaring `@root` elsewhere fails with
+`E-ROOT-NOT-TRUSTED`. This is by design: it keeps host capabilities
+auditable. See the [standard library tour](../guides/standard-library.md).
+
+## Pitfalls
+
+- Emitting one file instead of the project directory (above).
+- Namespace qualified with `.` instead of `::` (`E-QUALIFIED-DOT`).
+- Duplicate top-level definitions across files in a mount:
+  `E-DUPLICATE-DEF`.
+- Referring to a submodule that isn't a subdirectory of the project
+  (or mounted): names simply won't resolve (`E-NAME-UNKNOWN`).

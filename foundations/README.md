@@ -275,7 +275,7 @@ prove_with_strategy
 
 这是**信任边界**：基础库里的证明不允许"碰运气搜索"，只能用可解释的局部策略；应用代码（`profile default`）才可以用 `#auto/#blast`。
 
-证明结果会写进 `target/.subl-proof-cache`，源码不变时第二次检查是亚秒级；改证明器要递增 `PROOF_CACHE_VERSION`（见 `docs/spec/CACHE.md`）。
+证明结果会写进 `target/.subl-proof-cache`，源码不变时第二次检查是亚秒级；改证明器要递增 `PROOF_CACHE_VERSION`（见 `lasatong/docs/spec/CACHE.md`）。
 
 ---
 
@@ -412,7 +412,7 @@ int / rat / real / parity 没有在健全模式下完整验证
 完整 conformance 套件未跑
 ```
 
-`docs/spec/STATUS.md` 记录了这个清单，以及当前唯一的能力缺口：
+`lasatong/docs/spec/STATUS.md` 记录了这个清单，以及当前唯一的能力缺口：
 **"结论后面还挂着 ∀"的公理（典型：子集消去 `a ⊆ b → ∀x. x∈a → x∈b`）**
 还没有便宜可靠的匹配路径，所以 `subsetMem / subsetTrans / interElim* / unionElim /
 并交的幂等·交换·结合·分配律` 这批常用定理还没进库。
@@ -441,7 +441,7 @@ int / rat / real / parity 没有在健全模式下完整验证
 不是。它是"具体/可判定目标"的决策过程，内部仍然是有限的实例化，不归纳、不猜新事实。
 
 **Q：为什么加一条注解/改一行注释也可能让证明变慢？**
-证明缓存的键包含源码；改了源码整体失效，会重证（见 `docs/spec/CACHE.md`）。另外失败搜索本身很贵——所以开发时用 `SUBL_PROOF_BUDGET_MS=800` 缩短预算。
+证明缓存的键包含源码；改了源码整体失效，会重证（见 `lasatong/docs/spec/CACHE.md`）。另外失败搜索本身很贵——所以开发时用 `SUBL_PROOF_BUDGET_MS=800` 缩短预算。
 
 **Q：`Null<P>` 里的 `Null` 是什么？**
 `Null` 是"没有值"的类型（类似 `Unit`），`Null<P>` 额外携带一条必须成立的后置条件 `P`。所以 `fun f(): Null<P>` = "调用我之后，`P` 成立"。
@@ -492,9 +492,9 @@ $env:SUBL_PROOF_BUDGET_MS = "800"
 
 想继续深入：
 
-- `docs/spec/grammar.ebnf` —— 完整语法
-- `docs/spec/PROVER.md` —— 证明器能证的形状清单
-- `docs/spec/STRATEGIES.md` —— 策略分层与 profile
-- `docs/spec/FOUNDATIONS.md` —— ZFC/类型码/ω 的设计取舍
-- `docs/spec/SOUNDNESS.md` —— 健全性修复记录（什么情况下**不能**信证明器）
-- `docs/spec/STATUS.md` —— 当前已验证/未验证清单
+- `lasatong/docs/spec/grammar.ebnf` —— 完整语法
+- `lasatong/docs/spec/PROVER.md` —— 证明器能证的形状清单
+- `lasatong/docs/spec/STRATEGIES.md` —— 策略分层与 profile
+- `lasatong/docs/spec/FOUNDATIONS.md` —— ZFC/类型码/ω 的设计取舍
+- `lasatong/docs/spec/SOUNDNESS.md` —— 健全性修复记录（什么情况下**不能**信证明器）
+- `lasatong/docs/spec/STATUS.md` —— 当前已验证/未验证清单

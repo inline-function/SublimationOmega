@@ -1,0 +1,31 @@
+// errors.subl - type error data and their human-readable messages.
+
+// Kinds of type error.
+struct Mismatch(left: Ty, right: Ty)
+struct OccursCheck(index: Nat, ty: Ty)
+struct UnknownVar(name: Str)
+struct NotAFunction(ty: Ty)
+struct OutOfFuel
+
+type TypeErrKind = Mismatch | OccursCheck | UnknownVar | NotAFunction | OutOfFuel
+
+// An error together with the source location that caused it.
+struct TypeError(kind: TypeErrKind, loc: Loc)
+
+// --- rendering ---------------------------------------------------------
+
+fun locText(l: Loc): Str =
+    stdlib::strConcat("line ", stdlib::strConcat(toStr(l.line),
+        stdlib::strConcat(":", stdlib::strConcat(toStr(l.col), ": "))))
+
+fun kindText(k: TypeErrKind): Str = when(k) {
+    is Mismatch(l, r) -> stdlib::strConcat("cannot unify ",
+        stdlib::strConcat(tyText(l), stdlib::strConcat(" with ", tyText(r))))
+    is OccursCheck(i, t) -> stdlib::strConcat("infinite type: ",
+        stdlib::strConcat(varName(i), stdlib::strConcat(" occurs in ", tyText(t))))
+    is UnknownVar(n) -> stdlib::strConcat("unbound variable ", n)
+    is NotAFunction(t) -> stdlib::strConcat("cannot apply a value of type ", tyText(t))
+    OutOfFuel -> "unification ran out of fuel (the types are too large)"
+}
+
+fun typeErrorText(e: TypeError): Str = stdlib::strConcat(locText(e.loc), kindText(e.kind))

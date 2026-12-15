@@ -1,0 +1,119 @@
+// pretty.subl - render types, schemes, substitutions and terms as text.
+
+// --- types -------------------------------------------------------------
+
+// Arrow types are right-associative and parenthesise on the left.
+fun tyText(t: Ty): Str = tyTextPrec(t, 0)
+
+fun tyTextPrec(t: Ty, prec: Nat): Str = when(t) {
+    is TyCon(n) -> n
+    is TyVar(i) -> varName(i)
+    is TyFun(a, b) :> {
+        var core = stdlib::strConcat(tyTextPrec(a, 1), stdlib::strConcat(" -> ", tyTextPrec(b, 0)))
+        if (prec > 0) parens(core) else core
+    }
+}
+
+fun parens(s: Str): Str = stdlib::strConcat("(", stdlib::strConcat(s, ")"))
+
+// --- schemes -----------------------------------------------------------
+
+fun varsText(xs: stdlib::List[Nat]): Str = when(xs) {
+    stdlib::Nil -> ""
+    is stdlib::Cons(h, t) :> {
+        var rest = varsText(t)
+        if (restIsEmpty(t)) varName(h) else stdlib::strConcat(varName(h), stdlib::strConcat(" ", rest))
+    }
+}
+
+fun restIsEmpty(xs: stdlib::List[Nat]): Bool = when(xs) {
+    stdlib::Nil -> True
+    is stdlib::Cons(_, _) -> False
+}
+
+fun schemeText(sc: Scheme): Str =
+    if (restIsEmpty(sc.vars)) {
+        tyText(sc.ty)
+    } else {
+        stdlib::strConcat("forall ", stdlib::strConcat(varsText(sc.vars), stdlib::strConcat(". ", tyText(sc.ty))))
+    }
+
+// --- substitutions -----------------------------------------------------
+
+fun isEmptySub(s: Sub): Bool = when(s) {
+    SubEmpty -> True
+    is SubCons(_, _) -> False
+}
+
+fun subEntryText(e: SubEntry): Str =
+    stdlib::strConcat(varName(e.name), stdlib::strConcat(" := ", tyText(e.ty)))
+
+fun subEntriesText(s: Sub): Str = when(s) {
+    SubEmpty -> ""
+    is SubCons(e, rest) :> {
+        var sep = if (isEmptySub(rest)) "" else ", "
+        stdlib::strConcat(subEntryText(e), stdlib::strConcat(sep, subEntriesText(rest)))
+    }
+}
+
+fun subText(s: Sub): Str = stdlib::strConcat("[", stdlib::strConcat(subEntriesText(s), "]"))
+
+// --- terms -------------------------------------------------------------
+
+fun arithText(op: ArithOp): Str = when(op) {
+    AddOp -> "+"
+    SubOp -> "-"
+    MulOp -> "*"
+    EqOp -> "=="
+}
+
+fun termText(t: Tm): Str = termTextPrec(t, 0)
+
+fun termTextPrec(t: Tm, prec: Nat): Str = when(t) {
+    is TmVar(_, x) -> x
+    is TmNatLit(_, n) -> toStr(n)
+    is TmBoolLit(_, b) -> toStr(b)
+    is TmLam(_, p, b) :> {
+        var core = stdlib::strConcat("\\", stdlib::strConcat(p, stdlib::strConcat(". ", termTextPrec(b, 0))))
+        if (prec > 0) parens(core) else core
+    }
+    is TmApp(_, f, a) :> {
+        // Application is left-associative: the callee needs no parentheses
+        // (prec 1), but the argument does whenever it is itself compound
+        // (prec 3), so `f (g x)` never prints as the misleading `f g x`.
+        var core = stdlib::strConcat(termTextPrec(f, 1), stdlib::strConcat(" ", termTextPrec(a, 3)))
+        if (prec > 2) parens(core) else core
+    }
+    is TmLet(_, n, v, b) :> {
+        var core = stdlib::strConcat("let ", stdlib::strConcat(n,
+            stdlib::strConcat(" = ", stdlib::strConcat(termTextPrec(v, 0),
+                stdlib::strConcat(" in ", termTextPrec(b, 0))))))
+        if (prec > 0) parens(core) else core
+    }
+    is TmIf(_, c, x, y) :> {
+        var core = stdlib::strConcat("if ", stdlib::strConcat(termTextPrec(c, 0),
+            stdlib::strConcat(" then ", stdlib::strConcat(termTextPrec(x, 0),
+                stdlib::strConcat(" else ", termTextPrec(y, 0))))))
+        if (prec > 0) parens(core) else core
+    }
+    is TmArith(_, op, l, r) :> {
+        var core = stdlib::strConcat(termTextPrec(l, 3),
+            stdlib::strConcat(stdlib::strConcat(" ", arithText(op)),
+                stdlib::strConcat(" ", termTextPrec(r, 3))))
+        if (prec > 2) parens(core) else core
+    }
+    is TmFix(_, n, b) :> {
+        var core = stdlib::strConcat("fix ", stdlib::strConcat(n, stdlib::strConcat(". ", termTextPrec(b, 0))))
+        if (prec > 0) parens(core) else core
+    }
+}
+
+// --- values ------------------------------------------------------------
+
+fun valueText(v: Value): Str = when(v) {
+    is VInt(n) -> toStr(n)
+    is VBool(b) -> toStr(b)
+    is VClo(_, _, _) -> "<function>"
+    is VRec(_, _, _, _) -> "<recursive function>"
+    is VErr(m) -> stdlib::strConcat("error: ", m)
+}

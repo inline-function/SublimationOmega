@@ -1,221 +1,167 @@
 # Types
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/types.md)
+[中文版](../../zh/language/types.md) · [Basics](basics.md) · [Pattern matching](pattern-matching.md)
 
-> The code on this page was run from `target/wiki-verify/types/`.
+Sublimation Omega is statically typed: every expression has a type known
+before the program runs. Think of types as *labels on boxes* — the
+compiler reads the labels and refuses to put an apple where a banana is
+expected.
 
-## Primitive types
+## The primitive types
 
 | Type | Meaning | Examples |
 |---|---|---|
-| `Nat` | natural number (non-negative) | `0`, `42` |
-| `Int` | integer | `3`, `0 - 7` |
-| `Rat` | rational | `1.5`, `3 / 2` |
-| `Str` | string | `"hello"` |
-| `Bool` | boolean | `True`, `False` |
-| `Null` | no useful result | result of `print("x")` |
-| `Any` | top type | use after `is` narrowing |
+| `Nat` | natural numbers | `0`, `42` |
+| `Int` | integers | `0 - 7` |
+| `Rat` | exact rationals | `3 / 2`, `1.5` |
+| `Str` | text | `"hello"` |
+| `Bool` | booleans | `True`, `False` |
+| `Null` | unit / no value | `Null` |
+| `Any` | top type (anything) | — |
+| `Nothing` | bottom type (no value) | — |
 
-Numbers widen: `Nat` fits in `Int`, and `Int` fits in `Rat`.
-
-```subl
-var i: Int = 3
-var r: Rat = i
-print(toStr(r))        // 3
-```
-
-The reverse direction needs an explicit conversion or narrowing; the compiler will not silently treat a `Rat` as a `Nat`.
+There is a natural subtyping chain `Nat <: Int <: Rat` ("a natural number
+*is* an integer"), so a `Nat` can be used where `Int` is expected. `Any`
+is the top type; `Nothing` is the bottom.
 
 ## Tuples
 
 ```subl
-var t = (1, "pair", True)
-var (n, s, b) = t
+var t = (3, "z")
+if (t is (n: Nat, s: Str)) { print(s) } else { print("no") }
 ```
 
-The type is written `(Nat, Str, Bool)`. Tuples can also be tested:
+A tuple type is written `(Nat, Str)`; a 3-tuple `(Nat, Str, Bool)` etc.
+Patterns on tuples must match the arity (`E-TUPLE-ARITY` otherwise).
+
+## Structs (records)
 
 ```subl
-print(toStr(t is (Nat, Str, Bool)))   // true
+struct User(name: Str, age: Nat)
+
+fun main(): IO[Null] = do {
+    var u = User("Ada", 36)
+    print(u.name)
+    print(toStr(u.age))
+}
 ```
 
-## Structs
+```text
+Ada
+36
+```
+
+`struct` declares a product type with named fields; `u.name` reads a field.
+Field names are checked (`E-UNKNOWN-FIELD` if wrong).
+
+## Unions (sum types)
 
 ```subl
-struct Point(x: Nat, y: Nat)
+struct Circle(radius: Nat)
+struct Rect(width: Nat, height: Nat)
+type Shape = Circle | Rect
 
-var p = Point(1, 2)
-print(toStr(p.x + p.y))   // 3
+fun area(s: Shape): Nat = when(s) {
+    is Circle(r) -> r * r * 3
+    is Rect(w, h) -> w * h
+}
 ```
 
-Fields are accessed with a dot. Structs are nominal: two structs with identical fields are still different types.
+A union lists alternatives; `when` matches which alternative a value is.
+The `is` pattern also binds fields (`is Circle(r)` binds `r = s.radius`).
+See [Pattern matching](pattern-matching.md).
 
-## Generic structs
+You can also build unions over the primitive-ish shapes of your own, e.g.
+an optional number:
 
 ```subl
-struct Box[T](value: T)
-
-var b = Box(42)          // T inferred as Nat
-var c = Box[Str]("hi")   // explicit type argument
+struct OptNone
+struct OptSome(value: Nat)
+type NatOpt = OptNone | OptSome
 ```
-
-## Unions (ADTs)
-
-Declare constructors, then combine them with `type`:
-
-```subl
-struct Some[T](value: T)
-struct None
-
-type Option[T] = Some[T] | None
-```
-
-An empty constructor is itself a value: write `None`, not `None()`.
-
-A plain enum:
-
-```subl
-struct Red
-struct Green
-struct Blue
-type Color = Red | Green | Blue
-```
-
-Unions may also contain primitive types:
-
-```subl
-type Value = Nat | Str | Bool
-```
-
-Handle them with `when` and `is`; see [Pattern matching](pattern-matching.md).
 
 ## Type aliases
 
 ```subl
-type MaybeNat = Option[Nat]
+type Name = Str
+
+var nm: Name = "Ada"      // same type as Str
 ```
 
-An alias does not create a new type; it names an existing one.
+Aliases are transparent names (and may be generic: `type Pair[A,B] = ...`).
+Cyclic aliases are rejected (`E-ALIAS-CYCLE`).
 
-## Recursive types
-
-Types may refer to themselves:
-
-```subl
-struct Nil
-struct Cons[T](head: T, tail: List[T])
-type List[T] = Nil | Cons[T]
-```
-
-The standard library's `List` is defined this way.
-
-## Type tests
+## Generics
 
 ```subl
-print(toStr(1 is Int))     // true
-print(toStr(1.5 is Rat))   // true
-```
-
-`is` produces a `Bool` in an expression. In `if` / `when` it also binds fields and narrows the type.
-
-## Type propositions
-
-In proofs you can state “this value has this type”:
-
-```subl
-var n: Nat = 1
-∴ n : Int
-∴ n : Any
-```
-
-This belongs to [Proof statements](proofs.md); it is not a runtime check.
-
-## Complete example
-
-```subl
-struct Point(x: Nat, y: Nat)
 struct Box[T](value: T)
-struct Some[T](value: T)
-struct None
 
-type Option[T] = Some[T] | None
-type MaybeNat = Option[Nat]
-
-type Color = Red | Green | Blue
-struct Red
-struct Green
-struct Blue
-
-type Value = Nat | Str | Bool
-
-fun unwrapOr(o: Option[Nat], d: Nat): Nat = when(o) {
-    is Some(v) -> v
-    None -> d
-}
-
-fun colorName(c: Color): Str = when(c) {
-    Red -> "red"
-    Green -> "green"
-    Blue -> "blue"
-}
-
-fun valueName(v: Value): Str = when(v) {
-    is Nat -> "nat"
-    is Str -> "str"
-    is Bool -> "bool"
-}
+fun unbox[T](b: Box[T]): T = b.value
 
 fun main(): IO[Null] = do {
-    var p = Point(1, 2)
-    print(toStr(p.x + p.y))
-
-    var box = Box(42)
-    print(toStr(box.value))
-
-    var a: Option[Nat] = Some(3)
-    var b: Option[Nat] = None
-    var c: MaybeNat = Some(9)
-    print(toStr(unwrapOr(a, 0)))
-    print(toStr(unwrapOr(b, 7)))
-    print(toStr(unwrapOr(c, 0)))
-
-    print(colorName(Green))
-    print(valueName(1))
-    print(valueName("s"))
-    print(valueName(True))
-
-    var i: Int = 3
-    var r: Rat = i
-    print(toStr(r))
-    print(toStr(1 is Int))
-    print(toStr(1.5 is Rat))
+    var b = Box[Nat](42)
+    print(toStr(unbox(b)))
+    var c = Box("hi")
+    print(unbox(c))
 }
 ```
 
-Expected output:
-
 ```text
-3
 42
-3
-7
-9
-green
-nat
-str
-bool
-3
-true
-true
+hi
 ```
 
-## Verified
+`[T]` introduces a type parameter; `Box[Nat]` instantiates it. The
+compiler usually infers type arguments (`Box("hi")`), but you can always
+write them explicitly with brackets.
 
-- Probe: `target/wiki-verify/types/main.subl`
-- Commands:
+## Function types
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/types -o target/wiki-verify/out/types.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/types.sir -o target/wiki-verify/out/types
-node target/wiki-verify/out/types/main.mjs
+A function value's type is written with the arrow:
+
+```subl
+(Nat) => Nat             // one parameter
+(Nat, Str) => Bool       // two parameters
+() => Nat                // no parameters
+(A) => IO[Result[B, Str]] // returns an IO action
 ```
+
+## IO types
+
+`IO[T]` is the type of an *action* that, when run, produces a `T`. It is
+covered in [Effects & IO](effects.md).
+
+## Contracts in types (refinements)
+
+A return type can carry a proposition about the result, written in angle
+brackets:
+
+```subl
+fun abs(n: Int): Int<$ >= 0> = if (n < 0) 0 - n else n
+```
+
+Here `$` means "the value this function returns". This is a
+refinement-style contract; see [Contracts](contracts.md).
+
+## Common type errors
+
+| Code | Meaning |
+|---|---|
+| `E-TYPE-MISMATCH` | two types don't line up (e.g. `if` branches, arguments) |
+| `E-UNKNOWN-FIELD` | struct has no such field |
+| `E-TYPE-UNKNOWN` | unknown type name |
+| `E-GENERIC-ARITY` | wrong number of type arguments |
+| `E-TUPLE-ARITY` | tuple pattern/type arity mismatch |
+| `E-UNION-MEMBER` | union member doesn't belong to the union |
+| `E-KIND-MISMATCH` | type-level mismatch (e.g. applying a non-generic type) |
+
+Full explanations in [Error codes](../guides/errors.md).
+
+## Limitations to know
+
+- Higher-kinded types (`F[_]`) are not supported: `E-HKT-UNSUPPORTED`.
+- Explicit `forall` / rank-N polymorphism is not supported:
+  `E-RANK-N-UNSUPPORTED`.
+- Generic inference is bidirectional: the expected type drives arguments
+  first. If inference fails you'll see `E-CANNOT-INFER` or
+  `E-LAMBDA-PARAM-TYPE`; annotate to help it.

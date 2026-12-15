@@ -1,224 +1,141 @@
-# Functions
+# Functions & lambdas
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/functions.md)
+[中文版](../../zh/language/functions.md) · [Basics](basics.md) · [Traits](traits.md)
 
-> The code on this page was run from `target/wiki-verify/functions/`.
-
-## Declaration
-
-Expression body:
+## Declaring functions
 
 ```subl
 fun add(a: Nat, b: Nat): Nat = a + b
 ```
 
-Block body:
-
-```subl
-fun describe(n: Nat): Str {
-    if (n == 0) { "zero" } else { "nonzero" }
-}
-```
-
-A block's value is its last expression. **There is no `return` statement**; put the result on the last line instead of writing `return x`.
-
-## Generics
-
-```subl
-fun identity[T](x: T): T = x
-
-print(identity("generic"))     // generic
-print(toStr(identity(42)))     // 42
-print(toStr(identity[Nat](7))) // 7, explicit type argument
-```
-
-Type parameters are normally inferred from arguments; explicit `[Nat]` is also accepted.
-
-## Function types and lambdas
-
-A function type is written `(params) => result`:
-
-```subl
-fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
-```
-
-A lambda is `{ params => expression }`:
-
-```subl
-print(toStr(applyTwice({ x => x + 1 }, 10))) // 12
-print(toStr(applyTwice({ x => x * 2 }, 10))) // 40
-```
-
-Parameters may be annotated:
-
-```subl
-{ a: Nat, b: Nat => a + b }
-```
-
-A zero-argument lambda is just `{ expression }`:
-
-```subl
-var zero: () => Nat = { 7 }
-print(toStr(zero()))   // 7
-```
-
-`$` is shorthand for the single parameter, when the expected function type is known:
-
-```subl
-print(toStr(Box(5).bump { $ + 1 }))  // 6
-```
-
-`_` is **not** a lambda parameter placeholder; `{ _ * 2 }` is an error. See [Current limitations](../guides/limitations.md).
-
-## Trailing lambdas
-
-Kotlin-style: when the last argument is a function, the lambda may be written after the parentheses:
-
-```subl
-Box(5).bump { $ + 1 }
-applyOne(3) { x => x + 1 }
-go { 42 }
-```
-
-Empty parentheses are also allowed:
-
-```subl
-go() { 7 }
-```
-
-## Receiver functions (extensions)
-
-```subl
-struct Box(value: Nat)
-
-fun Box.bump(f: (Nat) => Nat): Nat = f(self.value)
-fun Box.basePlus(base: Nat, f: (Nat, Nat) => Nat): Nat = f(base, self.value)
-```
-
-- `Box.` adds a method to type `Box`.
-- `self` is the receiver.
-- Call with dot syntax: `Box(5).bump { $ + 1 }`.
-- The relationship with traits is covered in [Traits and extensions](traits.md).
-
-## Local functions and recursion
-
-Functions may be defined inside a block and may call themselves:
+A function is name, parameters `(name: Type, ...)`, return type, and a
+body. The single-expression form `= expr` is most common; block bodies
+also exist:
 
 ```subl
 fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
-print(toStr(fact(5)))   // 120
+
+fun main(): IO[Null] = print(toStr(fact(5)))
 ```
 
-The compiler checks termination. `fun loop(n: Nat): Nat = loop(n)` reports `E-NOT-TERMINATING`.
-
-## Scope helpers: `with` / `apply` / `run`
-
-```subl
-var b2 = Box(3).apply { self.value + 1 }
-print(toStr(b2.value))                    // 3 (apply returns the receiver)
-
-print(toStr(with(Box(4)) { self.value })) // 4 (with returns the block value)
-print(toStr(7.run { self * 2 }))          // 14 (run returns the block value)
+```text
+120
 ```
 
-## Complete example
+Functions may be recursive (even mutually recursive), but every recursive
+call must *structurally decrease* — the compiler checks termination.
+A loop like `fun loop(n: Nat): Nat = loop(n)` is rejected with
+`E-NOT-TERMINATING` and a detailed note about which argument failed to
+decrease. Escape hatch: `@diverges` marks a function that may not
+terminate; it is only for IO-level loops (see [Effects](effects.md)).
+
+## Local functions
+
+Inside a `do` block you can declare functions that capture the local
+environment and can be recursive:
 
 ```subl
-struct Box(value: Nat)
-
-fun add(a: Nat, b: Nat): Nat = a + b
-
-fun describe(n: Nat): Str {
-    if (n == 0) { "zero" } else { "nonzero" }
-}
-
-fun identity[T](x: T): T = x
-
-fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
-
-fun go(f: () => Nat): Nat = f()
-
-fun applyOne(x: Nat, f: (Nat) => Nat): Nat = f(x)
-
-fun Box.bump(f: (Nat) => Nat): Nat = f(self.value)
-
-fun Box.basePlus(base: Nat, f: (Nat, Nat) => Nat): Nat = f(base, self.value)
-
 fun main(): IO[Null] = do {
-    print(toStr(add(2, 3)))
-    print(describe(0))
-    print(describe(5))
-    print(identity("generic"))
-    print(toStr(identity(42)))
-    print(toStr(applyTwice({ x => x + 1 }, 10)))
-    print(toStr(applyTwice({ x => x * 2 }, 10)))
-    print(toStr(identity[Nat](7)))
-    var zero: () => Nat = { 7 }
-    print(toStr(zero()))
-    print(toStr(Box(5).bump { $ + 1 }))
-    print(toStr(go { 42 }))
-    print(toStr(go() { 7 }))
-    print(toStr(applyOne(3) { x => x + 1 }))
-    print(toStr(Box(3).basePlus(10) { a: Nat, b: Nat => a + b }))
-    var b2 = Box(3).apply { self.value + 1 }
-    print(toStr(b2.value))
-    print(toStr(with(Box(4)) { self.value }))
-    print(toStr(7.run { self * 2 }))
-
     fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
     print(toStr(fact(5)))
 }
 ```
 
-Expected output:
-
 ```text
-5
-zero
-nonzero
-generic
-42
-12
-40
-7
-7
-6
-42
-7
-4
-13
-3
-4
-14
 120
 ```
 
-## Opaque functions
+## Lambdas
 
-`@opaque fun` declares an uninterpreted function symbol for proofs:
+A lambda `param => body` in braces:
 
 ```subl
-struct R(tag: Nat)
-@opaque fun myPow(a: R, b: R): R
+fun applyFn(f: (Nat) => Nat, x: Nat): Nat = f(x)
 
-axiom myPow(mySqrt2(), myTwo()) = myR()
+fun main(): IO[Null] = do {
+    var inc: (Nat) => Nat = { x => x + 1 }
+    print(toStr(inc(1)))
+    var add: (Nat, Nat) => Nat = { x, y => x + y }
+    print(toStr(add(2, 3)))
+    print(toStr(applyFn({ y => y + 1 }, 10)))
+    var zero: () => Nat = { 7 }
+    print(toStr(zero()))
+}
 ```
 
-- There is no body and the prover never unfolds it.
-- It may appear in axioms, theorems and terms.
-- Calling it at runtime throws; it is for proofs and modelling only.
-- Removing an axiom that mentions it must make dependent theorems fail.
-
-This is how `Pow` or abstract real numbers move from a concrete table to an
-uninterpreted symbol.
-
-## Verified
-
-- Probe: `target/wiki-verify/functions/main.subl`
-- Commands:
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/functions -o target/wiki-verify/out/functions.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/functions.sir -o target/wiki-verify/out/functions
-node target/wiki-verify/out/functions/main.mjs
+```text
+2
+5
+11
+7
 ```
+
+Forms to know:
+
+| Form | Meaning |
+|---|---|
+| `{ x => x + 1 }` | named one-parameter lambda (type inferred from context) |
+| `{ x, y => x + y }` | two parameters |
+| `{ 7 }` | evidence: zero-parameter lambda (or `$` when a one-parameter function is expected) |
+| `{ $ * 2 }` | implicit single parameter named `$` |
+| `{ x: Nat => x + 1 }` | explicit parameter type — helps the inferencer |
+
+Two practical notes:
+
+- Inference needs help sometimes. If a parameter type can't be inferred
+  you will get `E-LAMBDA-PARAM-TYPE` or `E-CANNOT-INFER`; annotate the
+  parameter or the variable (`var f: (Nat) => Nat = ...`).
+- Destructuring parameters (`{ (a, b) => ... }`) exists but is limited;
+  giving explicit types there is rejected (`E-DESTRUCTURE-TYPE`).
+
+## Trailing lambdas (method style)
+
+When a function takes a lambda, the lambda can trail after the call:
+
+```subl
+// xs is a stdlib List[Nat]; note the explicit types — they make
+// inference succeed reliably.
+var ys = xs.filter { x: Nat => x != 0 }
+var zs = xs.map { x: Nat => x * 2 }
+```
+
+With `xs = (0, 2, 3)` the lengths/sums print `2` and `10`.
+
+> Pitfall (verified): `xs.filter { $ != 0 }` on an *unannotated* list
+> fails with `E-DOLLAR-OUTSIDE-POST` / `E-CANNOT-INFER`. Annotate the
+> list (`var xs: stdlib::List[Nat] = ...`) or the lambda parameter.
+
+## Receiver blocks: `apply` / `run`
+
+Kotlin-style receiver blocks give you `self` inside the block:
+
+```subl
+struct Box(n: Nat)
+
+fun main(): IO[Null] = do {
+    var b = Box(3)
+    var c = b.apply { self.n }
+    print(toStr(c.n))
+    print(toStr(7.run { self * 2 }))
+}
+```
+
+```text
+3
+14
+```
+
+`apply` returns the receiver; `run` returns the block's value. Inside,
+`self` is the receiver.
+
+## Functions as values
+
+A function name used as a value denotes the function itself. Type
+arguments can be given explicitly: `stdlib::ioPure[Nat]`.
+
+## Pitfalls
+
+- **Duplicate parameter names** in one lambda: `E-DUPLICATE-BINDING`.
+- **Empty arrow** `{ => 1 }`: `E-LAMBDA-EMPTY-ARROW`.
+- **Calling something that isn't a function**: `E-NOT-CALLABLE`.
+- Mutual recursion must still terminate structurally on every cycle.

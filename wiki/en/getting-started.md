@@ -1,89 +1,123 @@
 # Getting started
 
-[Back to English Wiki](README.md) | [中文](../zh/getting-started.md)
+[中文版](../zh/getting-started.md) · [Wiki home](README.md)
 
-## Requirements
+## What you need
 
-- Rust **1.87** (`rustc --version` was 1.87.0 in verification)
-- Cargo (installed with Rust)
-- Node.js **24** (v24.21.0 in verification)
+- Rust 1.87 or newer (`cargo --version`)
+- Node.js 24 (`node --version`) — needed to *run* the generated JavaScript
+- A terminal. Commands below work the same in PowerShell, bash, or zsh.
 
-The current pipeline has three stages:
+You do **not** need any package installation step: the compiler is three
+crates in this repository, built with `cargo run`.
 
-```text
-.subl source ──subl-frontend──▶ .sir IR ──subl-backend-js──▶ ES modules ──node──▶ run
-```
+## Step 1: make a tiny project
 
-## Your first program
-
-`examples/hello.subl` contains one line:
+Create a directory, say `hello/`, with one file `main.subl`:
 
 ```subl
 fun main(): IO[Null] = print("hello")
 ```
 
+That is the whole program. Breakdown:
+
+- `fun main()` declares a function named `main` — the entry point.
+- `: IO[Null]` says "the result is an IO action that produces `Null`
+  (no useful value)".
+- `print("hello")` builds that action. Nothing has been printed yet;
+  printing happens when the runtime executes `main`'s result.
+
+## Step 2: compile (source → IR → JavaScript)
+
 From the repository root:
 
-```powershell
-cargo run -q -p subl-frontend -- check examples/hello.subl
-cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
-cargo run -q -p subl-backend-js -- build hello.sir -o dist
+```sh
+# 1. frontend: .subl -> binary IR (.sir)
+cargo run -p subl-frontend -- emit hello -o hello.sir
+
+# 2. JS backend: .sir -> ES modules in a folder
+cargo run -p subl-backend-js -- build hello.sir -o dist
+```
+
+Notes:
+
+- `emit` takes a **directory** (a project) or a single file. Use the
+  directory form whenever your program has more than one file, mounts the
+  standard library, or uses modules — a single file knows nothing about
+  `.settings`, so `stdlib::...` names will not resolve (see
+  [Modules](language/modules.md)).
+- The first `cargo run` builds the compiler; later runs are fast.
+- Optional: `emit ... --dump-ir hello.ir.txt` also writes a readable text
+  dump of the IR. And `dump hello.sir` prints that dump later.
+
+## Step 3: run
+
+```sh
 node dist/main.mjs
 ```
 
 Expected output:
 
 ```text
-ok: examples/hello.subl
-hello.sir
-dist
 hello
 ```
 
-> `check` type-checks only. `emit` writes a `.sir`. `build` turns the `.sir` into `dist/main.mjs` and a runtime module. Node runs the result.
+`dist/` contains `main.mjs` (your program) plus `runtime.mjs` (the small
+JS runtime that executes IO actions).
 
-## Project directories
+## Just type-checking (no code generation)
 
-A directory with a `.settings` file is compiled as a project and may mount the standard library or child modules:
-
-```text
-examples/calculator/
-├─ .settings        # mount stdlib ../../stdlib
-└─ main.subl
+```sh
+cargo run -p subl-frontend -- check hello
 ```
 
-Check and run the whole project:
+You should see `ok: hello`. `check` reports type errors, unprovable
+contracts, and non-termination problems without emitting anything.
+Use it while editing; use `emit` when you actually want to run.
 
-```powershell
-cargo run -q -p subl-frontend -- check examples/calculator
-cargo run -q -p subl-frontend -- emit examples/calculator -o calc.sir
-cargo run -q -p subl-backend-js -- build calc.sir -o calc-dist
-node calc-dist/main.mjs
+## Try functions right away
+
+```subl
+fun fib(n: Nat): Nat = if (n < 2) n else fib(n - 1) + fib(n - 2)
+
+fun main(): IO[Null] = print(toStr(fib(10)))
 ```
 
-Expected output (matches `examples/calculator/expected.txt`):
+Output:
 
 ```text
-13
-error
+55
+```
+
+- `toStr` is a built-in that turns any value into a `Str`.
+- `print` only accepts `Str` and returns an IO action.
+
+That's the whole loop. Next: [Basics](language/basics.md).
+
+## Script mode (`.subs`) — for quick experiments
+
+A `.subs` file needs no `main`: top-level statements run in order.
+
+```subl
+fun twice(n: Nat): Nat = n * 2
+
+var x = 2 + 3
+print(toStr(x))
+print(toStr(twice(x)))
+```
+
+```text
 5
+10
 ```
 
-Paths in `.settings` are relative to that directory. For example, `examples/calculator/.settings` contains:
+Compile it exactly like a `.subl` file. Handy for trying a snippet before
+turning it into a real program.
 
-```text
-mount stdlib ../../stdlib
-```
+## Common first-day hiccups
 
-## Where next
-
-- Syntax: [Basics](language/basics.md)
-- Functions: [Functions](language/functions.md)
-- Standard library: [Standard library](guides/standard-library.md)
-- Diagnostics: [Common errors](guides/errors.md)
-
-## Verified
-
-- Probes: `target/wiki-verify/hello/`, `target/wiki-verify/basics/`
-- The four commands above were executed; output matched this page.
-- Environment: `rustc 1.87.0`, `node v24.21.0`.
+| Symptom | Likely cause |
+|---|---|
+| `未知函数 stdlib.xxx` / `E-NAME-UNKNOWN` | You emitted a single file instead of the project directory, or the standard library is not mounted. See [Modules](language/modules.md). |
+| `node` says module not found | The backend step didn't run, or you ran `node` in the wrong folder. Run `node dist/main.mjs` from where `dist/` was created. |
+| Type error on `if` without `else` | An `if` without `else` must have `Null` branches — it is a statement-like construct. Give both branches a value to use it as an expression. |

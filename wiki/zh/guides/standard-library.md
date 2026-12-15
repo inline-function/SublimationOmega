@@ -1,252 +1,125 @@
-# 标准库
+# 标准库导览
 
-[返回中文 Wiki](../README.md) | [English](../../en/guides/standard-library.md)
+[English](../../en/guides/standard-library.md) · [模块](../language/modules.md) · [效果](../language/effects.md)
 
-> 本页只列本页探针实际跑过的函数。标准库源码在 [`stdlib/`](../../../stdlib/)。
-
-## 先挂载
+标准库位于仓库的 `stdlib/`（十二个 `.subl` 文件）。在项目的
+`.settings` 里挂载它：
 
 ```text
-mount stdlib ../../../stdlib
+mount stdlib ../../stdlib
 ```
 
-挂载名是 `stdlib`，所以调用写成 `stdlib::listLength`。挂载名换成别的，前缀也要换。
+然后就能用 `stdlib::listLength(...)`、`stdlib::fact(5)` 这样调用。
+验证挂载是否生效：编译**项目目录**（见[模块](../language/modules.md)）。
 
-## List
+> 这一页只列文件里真有的东西。先说一句诚实话：`list.subl` 头部明说
+> 有些容器后件（map/append/take/drop）目前靠体内 `axiom`，而
+> filter/reverse 是真证明的。把那些方法契约当假设，别当定理。
 
-```subl
-var xs: stdlib::List[Nat] = 1..5   // 两端都包含
-```
+## `core.subl`——宿主原语（`@root`）
 
-`1..5` 产生 5 个元素；`5..1` 是空表；`1..1` 只有一个元素。
+`Stream`、`Chunk`、`Server` 句柄，外加 53 个 `@root` 声明：
 
-| 函数 | 说明 | 实测 |
-|---|---|---|
-| `stdlib::listLength(xs)` | 长度 | `1..5` → `5` |
-| `stdlib::listSum(xs)` | 求和 | `1..5` → `15` |
-| `stdlib::listMap(xs, f)` | 映射 | `*2` 后求和 → `30` |
-| `stdlib::listFilter(xs, p)` | 过滤 | 去掉 2 后长度 → `4` |
-| `stdlib::listFold(xs, init, f)` | 折叠 | 求和 → `15` |
-| `stdlib::listGet(xs, i)` | 取下标，返回 `Result` | 下标 1 → `2`；99 → `Err` |
-| `stdlib::listSort(xs, before)` | 排序 | `3,1,2` → `1,2,3` |
+- 文本/数学/JSON：`strConcat`、`strLength`、`strCharAt`、`strUpper`、
+  `absInt`、`powNat`、`minNat`、`maxNat`、`hostDouble`、
+  `jsonGet`/`jsonAt`/`jsonToStr`
+- IO：`readLine`、`readFile`、`writeFile`、`readFileResult`、`writeFileResult`
+- 组合子：`ioPure`、`ioFail`、`ioOk`、`ioResultFail`、`par2`、
+  `par2Plain`、`par2Result`、`parAll`、`parMap`、`ioDelay`、`ioTimeout`、
+  `ioCancelAfter`、`ioScope`、`race2`、`raceAll`、`ioFinally`
+- 时钟/随机：`now`、`rand`
+- 流/网络：`openRead`/`openWrite`/`openStdin`、`openTcp`/`openTcpTimeout`、
+  `openTls`/`openTlsTimeout`、`listenTcp`/`listenTls`、
+  `acceptTcp`/`acceptTcpTimeout`、`acceptTcpMany`、`localPort`、
+  `closeServer`、`readChunk`、`writeChunk`、`closeStream`、`withStream`
 
-扩展方法（点号调用）：
+只有挂载名为 `stdlib` 的代码可声明 `@root`（否则 `E-ROOT-NOT-TRUSTED`）。
 
-```subl
-xs.map { x: Nat => x * 10 }
-xs.filter { x: Nat => x > 3 }
-xs.append(6..10)
-xs.reverse()
-xs.take(2)
-xs.drop(3)
-```
+## `list.subl`——`List[T]`
 
-> 泛型扩展方法有时需要给 lambda 参数标注类型（例：`{ x: Nat => ... }`），否则可能得到 `E-CANNOT-INFER`。
+链表：`Nil`、`Cons[T]`、类型 `List[T] = Nil | Cons[T]`，外加一个具体的
+`Nat` 链表 `NList`。
 
-构造子：`stdlib::Cons(head, tail)`、`stdlib::Nil`。
+函数：`listLength`、`listAppend`、`listMap`、`listFilter`、
+`listReverse`/`listReverseOnto`、`listRange`/`rangeFrom`/`range`、
+`listFold`、`listGet`、`listTake`、`listDrop`、`listSlice`、
+`listInsert`、`listSort`、`listIsEmpty`、`listHead`、`listTail`、
+`listLast`、`listConcat`、`listFlatMap`、`listAny`、`listAll`、
+`listElem`、`listSum`、`listRepeat`、`listZip`、`listUpdateAt`、
+`listMem`、`listNonEmpty`。
 
-## Option
+方法风格扩展（带契约）：`List[T].filter`、`.map`、`.append`、`.reverse`、
+`.take`、`.drop`、`.first`、`.last`、`.get`。
 
-```subl
-var o: stdlib::Option[Nat] = stdlib::some(7)
-var n: stdlib::Option[Nat] = stdlib::none[Nat]()
-```
+## `map.subl` / `set.subl`——关联表结构
 
-| 函数 | 实测 |
-|---|---|
-| `stdlib::optionGetOr(o, d)` | `7` / `0` |
-| `stdlib::optionIsSome(o)` | `true` |
-| `stdlib::optionIsNone(n)` | `true` |
-| `stdlib::optionMap(o, f)` | `7 + 1 = 8` |
-| `stdlib::optionToList(o)` | 求和 `7` |
+`Map[K,V]`（`MapNil`/`MapCons`）：`mapNew`、`mapInsert`、`mapHas`、
+`mapLookup`、`mapCount`、`mapDelete`、`mapKeys`、`mapValues`、
+`mapToList`、`mapFromList`；外加键值均为 `Nat` 的具体版 `NMap`。
+`Set[T]`（`SetNil`/`SetCons`）：`setNew`、`setHas`、`setInsert`、
+`setCount`、`setDelete`、`setToList`、`setFromList`、`setMerge`、
+`setIntersect`、`setDifference`；外加具体版 `NSet`。
 
-## Result
+注意 `eq` 参数：这些容器是结构式的，泛型相等要显式以
+`(K, K) => Bool` 传入。
 
-```subl
-var ok: stdlib::Result[Nat, Str] = stdlib::Ok(3)
-var err: stdlib::Result[Nat, Str] = stdlib::Err("bad")
-```
+## `optional.subl` / `result.subl`——`Option` 与 `Result`
 
-| 函数 | 实测 |
-|---|---|
-| `stdlib::resultGetOr(r, d)` | `3` / `0` |
-| `stdlib::resultIsOk(r)` | `true` |
-| `stdlib::resultIsErr(r)` | `true` |
-| `stdlib::resultMap(r, f)` | `3 * 5 = 15` |
+`Option[T] = NoValue | SomeValue[T]`：`some`、`none`、`optionGetOr`、
+`optionIsSome`/`optionIsNone`、`optionMap`、`optionAndThen`、
+`optionToList`。外加具体的 `NatOpt`。
 
-用 `when` 直接匹配也可以：
+`Result[T,E] = Ok[T] | Err[E]`：`resultGetOr`、`resultIsOk`/`resultIsErr`、
+`resultMap`、`resultMapErr`、`resultAndThen`；外加 `Pair`、`StrPair`
+和具体的 `NatResult`。
 
-```subl
-when(r) {
-    is stdlib::Ok(v) -> ...
-    is stdlib::Err(e) -> ...
-}
-```
+## `string.subl` / `math.subl`
 
-## Set
+字符串：`greet`、`shout`、`strIsEmpty`、`strRepeat`、`strConcatAll`、
+`strJoin`、`strSurround`（都建在 `core` 的根原语上）。
 
-```subl
-var eq = { a: Nat, b: Nat => a == b }
-var s = stdlib::setFromList(stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(1, stdlib::Nil))), eq)
-```
+`Nat` 上的数学（全程结构递归）：`sumTo`、`fact`、`fib`、互递归的
+`isEven`/`isOdd`、`modNat`、`gcd`、`natAbsDiff`、`clampNat`、`square`、
+`cube`、`triangle`（`(n*(n+1))/2`，在 `Nat` 上下文里整除所以正确）。
 
-| 函数 | 实测 |
-|---|---|
-| `stdlib::setFromList(xs, eq)` | `[1,2,1]` → 元素数 `2` |
-| `stdlib::setCount(s)` | `2` |
-| `stdlib::setHas(s, 2, eq)` | `true` |
+## `io.subl`——IO 循环
 
-## Map
+`repeatIO(n, step)`（会停机）、`forever(step)` 与
+`whileIO(init, cond, step)`——后两者标了 `@diverges`。
 
-```subl
-var m = stdlib::mapInsert(stdlib::mapNew[Str, Nat](), "a", 1, { a: Str, b: Str => a == b })
-var m2 = stdlib::mapInsert(m, "b", 2, { a: Str, b: Str => a == b })
-```
+## `traits.subl`、`theorems.subl`、`axioms.subl`
 
-| 函数 | 实测 |
-|---|---|
-| `stdlib::mapNew[K, V]()` | 空表 |
-| `stdlib::mapInsert(m, k, v, eq)` | 插入 |
-| `stdlib::mapLookup(m, k, d, eq)` | `"b"` → `2` |
-| `stdlib::mapCount(m)` | `2` |
+- `traits.subl`：`Show`、`Eq[T]`、`Ord[T]`。
+- `theorems.subl`：五条 `@theorem`——`addComm`、`addAssoc`、`addZero`、
+  `mulOne`、`mulZero`——每条都用 `#ring` 证明。
+- `axioms.subl`：两条演示用 `axiom`，`1 + 1 = 2` 与 `2 + 2 = 4`
+  （这就是 `subl-frontend axioms stdlib` 报出的数字：2）。
 
-## Math
-
-| 函数 | 实测 |
-|---|---|
-| `stdlib::fact(5)` | `120` |
-| `stdlib::gcd(12, 18)` | `6` |
-| `stdlib::fib(10)` | `55` |
-
-## String
-
-| 函数 | 实测 |
-|---|---|
-| `stdlib::strConcat("hello ", "omega")` | `hello omega` |
-| `stdlib::strLength("omega")` | `5` |
-| `stdlib::strUpper("omega")` | `OMEGA` |
-| `stdlib::strRepeat("ab", 3)` | `ababab` |
-| `stdlib::strJoin(xs, "-")` | `a-b` |
-
-## 完整例子
+## 小型导览（输出已实跑验证）
 
 ```subl
 fun main(): IO[Null] = do {
-    // List
-    var xs: stdlib::List[Nat] = 1..5
-    print(toStr(stdlib::listLength(xs)))
-    print(toStr(stdlib::listLength(5..1)))
-    print(toStr(stdlib::listLength(1..1)))
-    print(toStr(stdlib::listSum(xs)))
-    print(toStr(stdlib::listSum(stdlib::listMap(xs, { x: Nat => x * 2 }))))
-    print(toStr(stdlib::listLength(stdlib::listFilter(xs, { x: Nat => x != 2 }))))
-    print(toStr(stdlib::listSum(xs.map { x: Nat => x * 10 })))
-    print(toStr(stdlib::listLength(xs.filter { x: Nat => x > 3 })))
-    print(toStr(stdlib::listSum(xs.append(6..10))))
-    print(toStr(stdlib::listSum(xs.reverse())))
-    print(toStr(stdlib::listSum(xs.take(2))))
-    print(toStr(stdlib::listSum(xs.drop(3))))
-    print(toStr(stdlib::resultGetOr(stdlib::listGet(xs, 1), 0)))
-    print(toStr(stdlib::resultGetOr(stdlib::listGet(xs, 99), 0)))
-    print(toStr(stdlib::listFold(xs, 0, { acc: Nat, x: Nat => acc + x })))
-    var sorted = stdlib::listSort(
-        stdlib::Cons(3, stdlib::Cons(1, stdlib::Cons(2, stdlib::Nil))),
-        { a: Nat, b: Nat => a < b })
-    print(stdlib::strJoin(stdlib::listMap(sorted, { x: Nat => toStr(x) }), ","))
-
-    // Option
-    var o: stdlib::Option[Nat] = stdlib::some(7)
-    var n: stdlib::Option[Nat] = stdlib::none[Nat]()
-    print(toStr(stdlib::optionGetOr(o, 0)))
-    print(toStr(stdlib::optionGetOr(n, 0)))
-    print(toStr(stdlib::optionIsSome(o)))
-    print(toStr(stdlib::optionIsNone(n)))
-    print(toStr(stdlib::optionGetOr(stdlib::optionMap(o, { x: Nat => x + 1 }), 0)))
-    print(toStr(stdlib::listSum(stdlib::optionToList(o))))
-
-    // Result
-    var ok: stdlib::Result[Nat, Str] = stdlib::Ok(3)
-    var err: stdlib::Result[Nat, Str] = stdlib::Err("bad")
-    print(toStr(stdlib::resultGetOr(ok, 0)))
-    print(toStr(stdlib::resultGetOr(err, 0)))
-    print(toStr(stdlib::resultIsOk(ok)))
-    print(toStr(stdlib::resultIsErr(err)))
-    print(toStr(stdlib::resultGetOr(stdlib::resultMap(ok, { x: Nat => x * 5 }), 0)))
-
-    // Set / Map
-    var eq = { a: Nat, b: Nat => a == b }
-    var s = stdlib::setFromList(stdlib::Cons(1, stdlib::Cons(2, stdlib::Cons(1, stdlib::Nil))), eq)
-    print(toStr(stdlib::setCount(s)))
-    print(toStr(stdlib::setHas(s, 2, eq)))
-
-    var m = stdlib::mapInsert(stdlib::mapNew[Str, Nat](), "a", 1, { a: Str, b: Str => a == b })
-    var m2 = stdlib::mapInsert(m, "b", 2, { a: Str, b: Str => a == b })
-    print(toStr(stdlib::mapLookup(m2, "b", 0, { a: Str, b: Str => a == b })))
-    print(toStr(stdlib::mapCount(m2)))
-
-    // Math / String
+    print(toStr(stdlib::listLength(1..10)))
+    print(toStr(stdlib::listSum(1..10)))
+    print(stdlib::greet("Ada"))
     print(toStr(stdlib::fact(5)))
     print(toStr(stdlib::gcd(12, 18)))
-    print(toStr(stdlib::fib(10)))
-    print(stdlib::strConcat("hello ", "omega"))
-    print(toStr(stdlib::strLength("omega")))
-    print(stdlib::strUpper("omega"))
-    print(stdlib::strRepeat("ab", 3))
-    print(stdlib::strJoin(stdlib::Cons("a", stdlib::Cons("b", stdlib::Nil)), "-"))
 }
 ```
 
-预期输出：
-
 ```text
-5
-0
-1
-15
-30
-4
-150
-2
+10
 55
-15
-3
-9
-2
-0
-15
-1,2,3
-7
-0
-true
-true
-8
-7
-3
-0
-true
-true
-15
-2
-true
-2
-2
+Hello, Ada!
 120
 6
-55
-hello omega
-5
-OMEGA
-ababab
-a-b
 ```
 
-## 已验证
+Set/Map 速写（来自 conformance 用例）：
 
-- 探针：`target/wiki-verify/stdlib/`（含 `.settings`）
-- 命令：
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/stdlib -o target/wiki-verify/out/stdlib.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/stdlib.sir -o target/wiki-verify/out/stdlib
-node target/wiki-verify/out/stdlib/main.mjs
+```subl
+var s = stdlib::setAdd(stdlib::setAdd(stdlib::setEmpty(), 1), 2)
+print(toStr(stdlib::setSize(s)))              // 2
+var m = stdlib::mapPut(stdlib::mapPut(stdlib::mapEmpty(), 1, 10), 2, 20)
+print(toStr(stdlib::mapGet(m, 2, 0)))          // 20
 ```

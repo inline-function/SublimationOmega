@@ -1,0 +1,20 @@
+[package]
+name = "subl-backend-llvm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Sublimation Omega LLVM backend: .sir -> LLVM IR -> native executable"
+
+[[bin]]
+name = "subl-backend-llvm"
+path = "src/main.rs"
+
+[dependencies]
+subl-ir = { path = "../subl-ir" }
+clap.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+subl-frontend = { path = "../subl-frontend" }
+tempfile = "3"

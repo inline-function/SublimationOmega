@@ -1,251 +1,219 @@
-# Basics
+# Language basics
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/basics.md)
+[中文版](../../zh/language/basics.md) · [Types](types.md) · [Functions](functions.md)
 
-> The code on this page was run from `target/wiki-verify/basics/`; expected output is at the bottom.
+## Comments
 
-## Source files and entry point
+Two kinds, like many languages:
 
-- `.subl`: a normal source file. The top level holds `fun` / `struct` / `type` / `trait` / `axiom` declarations.
-- `.subs`: a script. Top-level statements are accepted and wrapped into `main` automatically.
-- Entry point:
+```subl
+// a one-line comment
+/* a block comment
+   spanning lines */
+```
+
+An unterminated block comment is a lexical error (`E-LEX-UNTERMINATED-COMMENT`).
+
+## Entry points
+
+`.subl` programs enter at `main`. `.subs` script files instead run their
+top-level statements in order (see [Getting started](../getting-started.md)).
 
 ```subl
 fun main(): IO[Null] = print("hello")
 ```
 
-`main` returns `IO[Null]`; `print` is itself an `IO` action.
+`main` must return an IO action; see [Effects](effects.md) for why.
 
-## Comments
+## Values and literals
 
-```subl
-// line comment
-/* block comment
-   may span lines */
-```
-
-## Values
-
-```subl
-0                 // Nat
-7                 // Nat
-1.5               // Rat (rational)
-"hello"           // Str
-True              // Bool
-False             // Bool
-(1, "pair", True) // a 3-tuple
-```
-
-`Int` can represent negative numbers, but there is no unary minus. Write `0 - 7`; see [Current limitations](../guides/limitations.md).
-
-### Strings
-
-Strings support escapes such as `\n` and `\t`.
-
-**Strings do not interpolate**: `"hello, $who"` prints the literal text `hello, $who`.
-
-```subl
-var who = "world"
-print(who)           // world
-print("hello, $who") // hello, $who
-```
-
-To concatenate strings, mount the standard library and use `strConcat`:
-
-```subl
-stdlib::strConcat("hello, ", who)
-```
-
-## Variables
-
-Variables are introduced with `var`. **There is no assignment statement**, so a binding cannot be reassigned:
-
-```subl
-var n = 1
-var m = n + 1
-print(toStr(m))   // 2
-```
-
-Writing `n = 2` is a syntax error (see [Current limitations](../guides/limitations.md)). To “update” a value, bind a new name or express the change with a recursive function.
-
-## Operators
-
-Supported:
-
-```text
-+  -  *  /       arithmetic
-== != < <= > >=  comparison
-&& ||            boolean and / or
-```
-
-There is no unary minus and no `%`:
-
-- Negative number: `0 - 7`
-- Remainder: `a - (a / b) * b` (in an integer context)
-
-### The result of `/`
-
-`/` produces a `Rat` by default:
-
-```subl
-print(toStr(7 / 2))       // 7/2
-print(toStr(3 / 2))       // 3/2
-```
-
-When the expected type is `Nat` or `Int`, integer division is used:
-
-```subl
-var a = 7
-var b = 2
-var q: Nat = a / b
-print(toStr(q))           // 3
-```
-
-`Rat` values print as fractions:
-
-```subl
-var r = 3.5
-var s = 1.25
-print(toStr(r + s))       // 19/4
-print(toStr(r / s))       // 14/5
-```
-
-## Conditionals
-
-`if` requires parentheses and both branches produce values:
-
-```subl
-var label = if (n == 0) "zero" else "nonzero"
-```
-
-Branches may also be blocks:
-
-```subl
-if (n == 0) {
-    print("zero")
-} else {
-    print("many")
-}
-```
-
-A block's value is its last expression.
-
-## Sequencing IO with `do`
-
-`print` is an `IO` action. Use `do { ... }` to sequence several actions:
-
-```subl
-fun main(): IO[Null] = do {
-    print("a")
-    print("b")
-}
-```
-
-Without `do`:
-
-```subl
-fun main(): IO[Null] {
-    print("a")
-    print("b")
-}
-```
-
-only the last `IO` action runs, so output is just `b`, and the compiler emits a `W-UNUSED-IO` warning. **That warning usually means a missing `do`.**
-
-## Complete example
-
-```subl
-// line comment
-/* block comment
-   may span lines */
-
-fun main(): IO[Null] = do {
-    var who = "world"
-    print(who)
-    print("hello, $who")          // $who is ordinary text here
-    print("a\tb\nc")
-
-    var n = 1
-    var m = n + 1
-    print(toStr(m))
-
-    var a = 7
-    var b = 2
-    print(toStr(a + b))
-    print(toStr(a - b))
-    print(toStr(a * b))
-    print(toStr(a / b))           // Rat by default: 7/2
-    var q: Nat = a / b
-    print(toStr(q))               // expected Nat: integer division 3
-    print(toStr(a == b))
-    print(toStr(a != b))
-    print(toStr(a > b && b > 0))
-    print(toStr(a == 7 || b == 7))
-
-    var r = 3.5
-    var s = 1.25
-    print(toStr(r + s))
-    print(toStr(r / s))
-    print(toStr(3 / 2))           // Rat by default
-
-    var t = (1, "pair", True)
-    print(toStr(t is (Nat, Str, Bool)))
-}
-```
-
-Expected output:
-
-```text
-world
-hello, $who
-a	b
-c
-2
-9
-5
-14
-7/2
-3
-false
-true
-true
-true
-19/4
-14/5
-3/2
-true
-```
-
-## Reserved words and operators
-
-These identifiers are keywords and cannot be used as variable, field or module
-names:
-
-```text
-fun struct type trait axiom theorem root impure mut var
-if else when do is with apply run return by
-forall exists True False Null
-```
-
-Common operators:
-
-| Operator | Meaning | Notes |
+| Kind | Examples | Notes |
 |---|---|---|
-| `+ - * /` | arithmetic | `/` defaults to `Rat`; annotate `Nat` for integer division |
-| `%` | modulo | `Nat` / `Int` only |
-| `-x` | unary minus | result is `Int`; a `Rat` operand stays `Rat` |
-| `!p` | logical negation | `p` must be `Bool` |
-| `s[i]` | string index | `i : Nat`, returns a one-character `Str`; requires stdlib |
-| `== != < <= > >=` | comparisons | |
-| `&& \|\|` | boolean connectives | never leave the operator alone at end of line |
+| `Nat` | `0`, `42` | natural numbers (0, 1, 2 …), arbitrary precision |
+| `Int` | `0 - 7` | integers; write negative numbers this way or as `0 - 7` in expressions |
+| `Rat` | `3 / 2`, `1.5` | exact rationals; `toStr(3 / 2)` is `"3/2"`, `toStr(1.5 + 0.5)` is `"2"` |
+| `Str` | `"hello"` | text; concatenate with the standard library's `strConcat` |
+| `Bool` | `True`, `False` | spelled with a capital — treat them as two tiny values |
+| `Null` | `Null` | "no value", like `()` |
+| Tuple | `(1, "a", True)` | a fixed-size bundle of values |
 
-## Verified
+Operators: arithmetic `+ - * /`, comparisons `== != < <= > >=`,
+and the logical `&&` `||` `!`. Proposition symbols `∧ ∨ ¬ → ∈`
+appear in contracts and proofs (see [Proofs](proofs.md)).
 
-- Probe: `target/wiki-verify/basics/main.subl`
-- Commands:
+One special feature: `/` is *context-sensitive*. With no expected type it
+produces a `Rat` (`3 / 2` is `3/2`). Where an `Int` or `Nat` is expected it
+does integer division instead:
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/basics -o target/wiki-verify/out/basics.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/basics.sir -o target/wiki-verify/out/basics
-node target/wiki-verify/out/basics/main.mjs
+```subl
+fun idiv(a: Int, b: Int): Int = a / b
+
+fun blockInteger(): Nat { 3 / 2 }
+fun blockRational(): Rat { 3 / 2 }
 ```
+
+`idiv(3, 2)` is `1`, `blockInteger()` is `1`, `blockRational()` is `3/2`.
+
+## `var` bindings and `do` blocks
+
+`var name = expr` introduces a local binding. Bindings are immutable —
+there is no assignment operator — but you may *shadow* a name by declaring
+it again; the new binding wins in its scope:
+
+```subl
+fun main(): IO[Null] = do {
+    var x = 1
+    var x = x + 1
+    print(toStr(x))
+}
+```
+
+```text
+2
+```
+
+A `do { ... }` block sequences statements and its value is the last
+expression. Without an explicit type, `var` just infers one:
+
+```subl
+fun main(): IO[Null] = do {
+    // one line comment
+    var x = 40 + 2
+    var y: Nat = x
+    print(toStr(y))
+    print(if (y == 42) "yes" else "no")
+    print(toStr(3 / 2))
+}
+```
+
+```text
+42
+yes
+3/2
+```
+
+Notes:
+
+- `var _ = value` is allowed and binds nothing you can refer to later.
+- Destructuring a tuple: `var (n, s) = (3, "z")` binds `n` and `s`.
+- In a `do` block, a bare expression statement is normally an IO action
+  like `print(...)`, executed in order. Plain values there are discarded —
+  that is fine, but be aware nothing happens to them.
+
+## `if` as an expression
+
+```subl
+if (cond) valueA else valueB
+```
+
+Both branches should produce values of a compatible type. Without `else`,
+an `if` is statement-like and its branches must be `Null`:
+
+```subl
+if (b is True) {
+    print("yes")
+} else {
+    print("no")
+}
+```
+
+## Printing
+
+- `print(s: Str): IO[Null]` — the two built-ins to know on day one are
+  `print` and `toStr`.
+- `toStr(x): Str` — pure conversion of any value to text.
+
+`print` does not print immediately: it *describes* printing. The runtime
+executes it because it (eventually) flows out of `main` inside a `do`
+block. Try printing inside a pure helper and passing the result around —
+the type checker will keep you honest: `print` results can only be used
+where `IO[Null]` is expected.
+
+## Ranges
+
+`1..10` is an inclusive-both-ends range producing `List[Nat]`
+(`1, 2, …, 10`); `5..1` is empty. It lowers to the standard library's
+`range`, so the standard library must be mounted — see
+[Modules](modules.md) and the [standard library tour](../guides/standard-library.md).
+
+## Pitfalls
+
+- **Strings don't use `+`.** Use `strConcat` from the mounted standard
+  library: `stdlib::strConcat("hi ", name)`.
+- **`var` is not mutation.** Re-declaring shadows the old name; code that
+  could see the old binding still sees the old value.
+- **Booleans are `True`/`False`**, capitalised. `true` is just an (unbound)
+  name.
+
+## Bindings at a glance
+
+The pieces shown throughout this page, collected. Every binding is
+**immutable**: a name is bound once and there is no assignment; "changing"
+a value means a new binding shadows the old name.
+
+| Form | Meaning | Example |
+|---|---|---|
+| `var x = e` | ordinary binding, inferred type | `var x = 40 + 2` |
+| `var x: T = e` | binding with a type annotation | `var y: Nat = x` |
+| `var _ = e` | discard (cannot be referenced later) | `var _ = 5` |
+| `var (a, b) = e` | tuple destructuring | `var (n, s) = (3, "z")` |
+| `var x <- io` | IO bind: run the action now, bind its result | `var line <- stdlib::readLine()` |
+| `is Ctor(a, b)` | pattern binding (only inside `if`/`when` branches) | `is Cons(h, t) -> h` |
+| `{ a = 1, b = 2 => body }` | sequential bindings in a block (BindBlock) | `{ a = 1, b = 2 => a + b }` |
+| `∃ a = 1 . P` | existential witness statement | `∃ x = 1 . x > 0` |
+
+### `var` and shadowing
+
+```subl
+fun main(): IO[Null] = do {
+    var x = 1
+    var x = x + 1
+    print(toStr(x))
+}
+```
+
+Prints `2`: the second `x` is a new binding visible only from there on.
+
+### Destructuring
+
+A tuple can be split in one step:
+
+```subl
+var (n, s) = (3, "z")
+```
+
+Pattern bindings (`is Cons(h, t)`, `is Point(x, y)`) are branch-local:
+
+```subl
+fun firstOf(xs: List[Nat]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, _) -> h
+}
+```
+
+`_` means "match but do not bind". Bindings are only allowed in an
+`if (...)` condition; outside one the compiler reports
+`E-IS-BINDINGS-OUTSIDE-IF`.
+
+### IO bind `<-`
+
+`var x <- action` requires `action` to be `IO[T]` (otherwise
+`E-IO-EXPECTED`), runs it, and binds the produced `T` to `x`. Compare:
+
+```subl
+var line <- stdlib::readLine()   // binds the string that was read
+var action = stdlib::readLine()  // binds the action itself; nothing runs yet
+```
+
+### Bindings inside a block (BindBlock)
+
+Inside a block you can write `{ a = 1, b = 2 => expr }`: bind `a` and `b` in
+order, then evaluate the expression:
+
+```subl
+fun useBindBlock(): Nat {
+    { a = 1, b = 2 => a + b }
+}
+```
+
+The result is `3`.

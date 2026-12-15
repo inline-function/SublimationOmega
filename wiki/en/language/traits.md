@@ -1,172 +1,118 @@
-# Traits and extensions
+# Traits & extensions
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/traits.md)
+[中文版](../../zh/language/traits.md) · [Functions](functions.md)
 
-> The code on this page was run from `target/wiki-verify/traits/`.
+A trait describes "operations a family of types share". Unlike many
+languages, Sublimation Omega has no `impl` blocks and no global instance
+table: a type satisfies a trait through **extension functions**, in a
+structural, lexically-scoped way — write the extension where it is
+visible, and that is enough.
 
-## A trait is a capability list
+## Declaring a trait
 
 ```subl
 trait Show {
     fun show(): Str
 }
-```
 
-A trait declares member signatures; it does not provide bodies.
+trait Eq[T] {
+    fun eq(other: T): Bool
+}
 
-## Implement with an extension function
-
-```subl
-struct User(name: Str, age: Nat)
-
-fun User.show(): Str = self.name
-```
-
-- No `impl` block is needed.
-- `fun User.show()` adds a method to `User`.
-- `self` is the receiver.
-- When a type provides every method a trait requires, it automatically satisfies the trait.
-
-## Traits as types
-
-```subl
-fun describe(x: Show): Str = x.show()
-```
-
-Passing a `User` implicitly upcasts it to `Show` and carries the matching implementation (the witness):
-
-```subl
-var u = User("Ada", 36)
-print(describe(u))   // Ada
-```
-
-A value may also be annotated with the trait type:
-
-```subl
-var shown: Show = User("Grace", 85)
-print(shown.show())  // Grace
-print(toStr(shown is Show))  // true
-```
-
-Call methods with dot syntax: `u.show()`. The current compiler does **not** recognize `show(u)` as a free function call.
-
-## Trait inheritance
-
-```subl
-trait Ranked: Show {
-    fun rank(): Nat
+trait Ord[T] {
+    fun compare(other: T): Int
 }
 ```
 
-`Ranked` extends `Show`. A type implementing `Ranked` must also implement `Show`:
+(These three are exactly the standard library's `traits.subl`.) Traits
+may take type parameters and may have parent traits.
+
+## Implementing a trait via extension
 
 ```subl
+struct User(name: Str)
+
 fun User.show(): Str = self.name
-fun User.rank(): Nat = 1
+```
+
+`fun User.show()` is an extension method: it adds a `show` member to
+`User`, and `self` inside refers to the receiver — the same `self`
+idea as `apply`/`run` in [Functions](functions.md).
+
+The same syntax adds ordinary operations to an existing type:
+
+```subl
+struct Box(value: Nat)
+
+fun Box.add(n: Nat): Nat = self.value + n
 ```
 
 ## Generic constraints
 
 ```subl
-fun rankedText[T: Ranked](x: T): Str =
-    stdlib::strConcat(x.show(), stdlib::strConcat("#", toStr(x.rank())))
-```
-
-- `[T: Ranked]` requires `T` to satisfy `Ranked`.
-- The body may call the parent trait's `show()` and this trait's `rank()`.
-- The call site supplies the witness automatically.
-
-If a type does not satisfy the constraint, the compiler reports `E-TRAIT-NOT-SATISFIED`:
-
-```subl
-struct Dog(name: Str)
-
 fun render[T: Show](x: T): Str = x.show()
 
-fun main(): IO[Null] = print(render(Dog("dog")))  // error
+fun main(): IO[Null] = print(render(User("Ada")))
 ```
 
-## Member contracts
-
-Trait members may carry pre/postconditions; implementations must be compatible:
-
-```subl
-trait Guarded {
-    fun checked(n: Nat)<n > 0>: Nat<n + 1 > 0>
-}
-
-struct GBox(value: Nat)
-fun GBox.checked(n: Nat)<n > 0>: Nat<n + 1 > 0> = n + 1
+```text
+Ada
 ```
 
-See [Contracts](contracts.md) for details.
+`[T: Show]` means "works for any `T` satisfying `Show`". At each call
+site the compiler builds a *witness* (a dictionary of the member
+implementations) and passes it along; if nothing satisfies the trait,
+you get `E-TRAIT-NOT-SATISFIED`.
 
-## Complete example
+Several constraints can be combined (e.g. `Show | Eq`), and the compiler
+collects multiple witnesses.
+
+## Using a trait as a type
+
+A trait name can appear in type position, meaning "some value satisfying
+this trait":
 
 ```subl
-struct User(name: Str, age: Nat)
-
-trait Show {
-    fun show(): Str
-}
-
-trait Ranked: Show {
-    fun rank(): Nat
-}
-
-fun User.show(): Str = self.name
-fun User.rank(): Nat = 1
-
-// Trait as a parameter type: the value carries a witness.
-fun describe(x: Show): Str = x.show()
-
-// Generic constraint: the witness is supplied at the call site.
-fun rankedText[T: Ranked](x: T): Str =
-    stdlib::strConcat(x.show(), stdlib::strConcat("#", toStr(x.rank())))
+trait Show { fun show(): Str }
+struct P(x: Nat, y: Nat)
+fun P.show(): Str = "P"
 
 fun main(): IO[Null] = do {
-    var u = User("Ada", 36)
-    var (name, age) = u
-    print(name)
-    print(toStr(age))
-
-    var shown: Show = User("Grace", 85)
-    print(shown.show())
-    print(u.show())
-    print(toStr(shown is Show))
-    print(describe(u))
-
-    print(rankedText(u))
-    print(rankedText(User("Bob", 1)))
+    var s: Show = P(4, 5)
+    if (s is Show) { print(s.show()) }
 }
 ```
 
-This example mounts the standard library (for `stdlib::strConcat`):
+```text
+P
+```
+
+Which concrete type was boxed up is hidden; at runtime the witness
+dictionary finds `show`.
+
+## Method-call syntax
+
+After defining an extension, call it with a dot:
+`User("小明").show()`.
+
+```subl
+fun User.show(): Str = self.name
+
+fun main(): IO[Null] = print(User("小明").show())
+```
 
 ```text
-mount stdlib ../../../stdlib
+小明
 ```
 
-Expected output:
+## Pitfalls
 
-```text
-Ada
-36
-Grace
-Ada
-true
-Ada
-Ada#1
-Bob#1
-```
-
-## Verified
-
-- Probe: `target/wiki-verify/traits/` (with `.settings`)
-- Commands:
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/traits -o target/wiki-verify/out/traits.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/traits.sir -o target/wiki-verify/out/traits
-node target/wiki-verify/out/traits/main.mjs
-```
+- **Duplicate extensions**: defining the same extension twice is
+  ambiguous — `E-AMBIGUOUS-EXTENSION`.
+- **Unsatisfied trait**: a missing constraint or member gives
+  `E-TRAIT-NOT-SATISFIED` / `E-TRAIT-MEMBER`.
+- **Unknown trait name**: `E-TRAIT-UNKNOWN`.
+- **Extension/member contract mismatch**: `E-WITNESS-CONTRACT`
+  (see [Contracts](contracts.md)).
+- There is no "default implementation" notion; to give default
+  behaviour, write a global extension on the trait type itself.

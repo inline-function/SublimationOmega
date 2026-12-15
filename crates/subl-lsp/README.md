@@ -25,6 +25,10 @@ framing errors go to stderr.
   preserved.
 - Navigation: hover, definition, type definition, references, document
   highlights, document symbols and workspace symbols.
+- Proof bindings: `axiom p`, `@theorem fun h`, `#simp[...]`, `∀ n. …` /
+  `∃ n. …` binders and `∃ x = e, … . prop` witnesses are resolved by
+  hover (binding info), go-to-definition (the declaration identifier) and
+  references (declaration plus usages).
 - Language features: completion (scope- and type-aware, including do-block
   IO ranking), signature help (functions, struct constructors and engine
   builtins `print`/`toStr`), rename + prepare rename (globals and scope-aware

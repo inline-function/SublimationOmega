@@ -1,0 +1,82 @@
+// syntax.subl - the object language's term AST.
+//
+// A term is a tagged union of nine constructors. Every node carries a source
+// location so that type errors can point at the offending sub-term.
+
+// A source position: 1-based line and column.
+struct Loc(line: Nat, col: Nat)
+
+// Term constructors.
+struct TmVar(loc: Loc, ident: Str)
+struct TmLam(loc: Loc, param: Str, body: Tm)
+struct TmApp(loc: Loc, fn: Tm, arg: Tm)
+struct TmIf(loc: Loc, cond: Tm, then_: Tm, else_: Tm)
+struct TmLet(loc: Loc, name: Str, value: Tm, body: Tm)
+struct TmArith(loc: Loc, op: ArithOp, left: Tm, right: Tm)
+struct TmFix(loc: Loc, name: Str, body: Tm)
+struct TmNatLit(loc: Loc, value: Nat)
+struct TmBoolLit(loc: Loc, value: Bool)
+
+// Arithmetic operators.
+struct AddOp
+struct SubOp
+struct MulOp
+struct EqOp
+
+type ArithOp = AddOp | SubOp | MulOp | EqOp
+
+// The term type.
+type Tm = TmVar | TmLam | TmApp | TmIf | TmLet | TmArith | TmFix | TmNatLit | TmBoolLit
+
+// --- smart constructors -----------------------------------------------
+//
+// The examples in main.subl are built by hand, so short constructors keep
+// them readable.
+
+fun at(line: Nat, col: Nat): Loc = Loc(line, col)
+
+fun varTm(loc: Loc, name: Str): Tm = TmVar(loc, name)
+
+fun lamTm(loc: Loc, param: Str, body: Tm): Tm = TmLam(loc, param, body)
+
+fun appTm(loc: Loc, fn: Tm, arg: Tm): Tm = TmApp(loc, fn, arg)
+
+fun ifTm(loc: Loc, cond: Tm, then_: Tm, else_: Tm): Tm = TmIf(loc, cond, then_, else_)
+
+fun letTm(loc: Loc, name: Str, value: Tm, body: Tm): Tm = TmLet(loc, name, value, body)
+
+fun arithTm(loc: Loc, op: ArithOp, left: Tm, right: Tm): Tm = TmArith(loc, op, left, right)
+
+fun fixTm(loc: Loc, name: Str, body: Tm): Tm = TmFix(loc, name, body)
+
+fun natTm(loc: Loc, n: Nat): Tm = TmNatLit(loc, n)
+
+fun boolTm(loc: Loc, b: Bool): Tm = TmBoolLit(loc, b)
+
+// --- structural measures ---------------------------------------------
+
+// Number of nodes in a term; used to seed evaluator fuel.
+fun termSize(t: Tm): Nat = when(t) {
+    is TmVar(_, _) -> 1
+    is TmLam(_, _, b) -> 1 + termSize(b)
+    is TmApp(_, f, a) -> 1 + termSize(f) + termSize(a)
+    is TmIf(_, c, x, y) -> 1 + termSize(c) + termSize(x) + termSize(y)
+    is TmLet(_, _, v, b) -> 1 + termSize(v) + termSize(b)
+    is TmArith(_, _, l, r) -> 1 + termSize(l) + termSize(r)
+    is TmFix(_, _, b) -> 1 + termSize(b)
+    is TmNatLit(_, _) -> 1
+    is TmBoolLit(_, _) -> 1
+}
+
+// The location attached to a term.
+fun termLoc(t: Tm): Loc = when(t) {
+    is TmVar(l, _) -> l
+    is TmLam(l, _, _) -> l
+    is TmApp(l, _, _) -> l
+    is TmIf(l, _, _, _) -> l
+    is TmLet(l, _, _, _) -> l
+    is TmArith(l, _, _, _) -> l
+    is TmFix(l, _, _) -> l
+    is TmNatLit(l, _) -> l
+    is TmBoolLit(l, _) -> l
+}

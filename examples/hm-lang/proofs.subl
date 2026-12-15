@@ -1,0 +1,101 @@
+// proofs.subl - @theorem lemmas about the HM implementation.
+//
+// Every lemma is discharged by the prover from the definitions alone: each
+// @theorem body contains a real strategy (`#auto` or `#induction`) that closes
+// the goal, never an assumed fact. They are the laws the inferencer relies on:
+// substitution identity, occurs-check behaviour, environment lookup/length and
+// the shape of quantified variable lists.
+//
+// `#induction` is used where the statement needs structural induction over an
+// ADT (the `Sub` list); everything else is definitional and closes with
+// `#auto`.
+
+// Applying the empty substitution to a type changes nothing.
+@theorem
+fun subApplyEmpty(): Null<∀ t. (t : Ty) → subApply(SubEmpty, t) = t> {
+    #auto[∀ t. (t : Ty) → subApply(SubEmpty, t) = t]
+}
+
+// A variable never occurs in a named type.
+@theorem
+fun occursCon(): Null<∀ n. (n : Nat) → ∀ c. (c : Str) → occurs(n, TyCon(c)) = False> {
+    #auto[∀ n. (n : Nat) → ∀ c. (c : Str) → occurs(n, TyCon(c)) = False]
+}
+
+// Consing an entry onto a substitution makes it one longer.
+@theorem
+fun subLengthCons(): Null<∀ e. (e : SubEntry) → ∀ s. (s : Sub) →
+        subLength(SubCons(e, s)) = subLength(s) + 1> {
+    #auto[∀ e. (e : SubEntry) → ∀ s. (s : Sub) → subLength(SubCons(e, s)) = subLength(s) + 1]
+}
+
+// Looking up the head binding of an environment finds it.
+@theorem
+fun envLookupCons(): Null<∀ env. (env : Env) → ∀ k. (k : Str) → ∀ sc. (sc : Scheme) →
+        envLookup(EnvCons(k, sc, env), k) = stdlib::SomeValue(sc)> {
+    #auto[∀ env. (env : Env) → ∀ k. (k : Str) → ∀ sc. (sc : Scheme) → envLookup(EnvCons(k, sc, env), k) = stdlib::SomeValue(sc)]
+}
+
+// Extending an environment makes it one longer.
+@theorem
+fun envLengthExtend(): Null<∀ env. (env : Env) → ∀ k. (k : Str) → ∀ sc. (sc : Scheme) →
+        envLength(envExtend(env, k, sc)) = envLength(env) + 1> {
+    #auto[∀ env. (env : Env) → ∀ k. (k : Str) → ∀ sc. (sc : Scheme) → envLength(envExtend(env, k, sc)) = envLength(env) + 1]
+}
+
+// The number of type variables is additive over arrows.
+@theorem
+fun tyVarCountArrow(): Null<∀ a. (a : Ty) → ∀ b. (b : Ty) →
+        tyVarCount(TyFun(a, b)) = tyVarCount(a) + tyVarCount(b)> {
+    #auto[∀ a. (a : Ty) → ∀ b. (b : Ty) → tyVarCount(TyFun(a, b)) = tyVarCount(a) + tyVarCount(b)]
+}
+
+// Membership in the empty list is always false.
+@theorem
+fun natListMemNil(): Null<∀ x. (x : Nat) → natListMem(x, stdlib::Nil) = False> {
+    #auto[∀ x. (x : Nat) → natListMem(x, stdlib::Nil) = False]
+}
+
+// Removing the empty set of variables from a substitution is the identity.
+@theorem
+fun subRemoveNil(): Null<∀ s. (s : Sub) → subRemove(s, stdlib::Nil) = s> {
+    #induction[∀ s. (s : Sub) → subRemove(s, stdlib::Nil) = s]
+}
+
+// Appending an empty substitution on the right is the identity.
+@theorem
+fun subAppendEmpty(): Null<∀ s. (s : Sub) → subAppend(s, SubEmpty) = s> {
+    #auto[∀ s. (s : Sub) → subAppend(s, SubEmpty) = s]
+}
+
+// A variable occurs in itself - simplified to direct equality with True.
+@theorem
+fun occursSelf(): Null<∀ n. (n : Nat) → occurs(n, TyVar(n)) = True> {
+    #auto[∀ n. (n : Nat) → occurs(n, TyVar(n)) = True]
+}
+
+// The singleton substitution resolves the variable it binds.
+@theorem
+fun subApplySingle(): Null<∀ i. (i : Nat) → ∀ t. (t : Ty) →
+        subApply(subSingle(i, t), TyVar(i)) = t> {
+    #auto[∀ i. (i : Nat) → ∀ t. (t : Ty) → subApply(subSingle(i, t), TyVar(i)) = t]
+}
+
+// Length is additive under append.
+@theorem
+fun subLengthAppend(): Null<∀ a. (a : Sub) → ∀ b. (b : Sub) →
+        subLength(subAppend(a, b)) = subLength(a) + subLength(b)> {
+    #induction[∀ a. (a : Sub) → ∀ b. (b : Sub) → subLength(subAppend(a, b)) = subLength(a) + subLength(b)]
+}
+
+// A variable type carries exactly one variable occurrence.
+@theorem
+fun tyVarCountVar(): Null<∀ i. (i : Nat) → tyVarCount(TyVar(i)) = 1> {
+    #auto[∀ i. (i : Nat) → tyVarCount(TyVar(i)) = 1]
+}
+
+// A literal term has size one.
+@theorem
+fun termSizeLit(): Null<∀ l. (l : Loc) → ∀ n. (n : Nat) → termSize(TmNatLit(l, n)) = 1> {
+    #auto[∀ l. (l : Loc) → ∀ n. (n : Nat) → termSize(TmNatLit(l, n)) = 1]
+}

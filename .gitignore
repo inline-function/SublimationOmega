@@ -10,3 +10,5 @@ stdlib-tmp.txt
 *.log
 .DS_Storecrates/*/target/
 tests/conformance/cases/*/out
+/lasatong
+crates/*/target/

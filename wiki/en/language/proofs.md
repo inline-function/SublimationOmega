@@ -1,350 +1,137 @@
-# Proof statements
+# Proofs (gentle introduction)
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/proofs.md)
+[中文版](../../zh/language/proofs.md) · [Contracts](contracts.md)
 
-> The code on this page was run from `target/wiki-verify/proofs/`.
+This page is for readers who have never written a proof. Good news:
+in Sublimation Omega most proofs are one line, and the compiler's
+prover does the fiddly steps for you. Think of the prover as a careful
+calculator for logic: you state what should be true, it checks.
 
-Sublimation Omega lets propositions live in source. The compiler tries to derive the conclusions you state from the facts in context, and reports an error when it cannot.
-
-> This page explains **usage only**, not the internal prover algorithms.
-
-## `axiom`: introduce facts
-
-```subl
-axiom p
-axiom p → q
-```
-
-`axiom` may appear inside a function (a local fact) or at the top level (a global fact):
+## The smallest proof: facts in, conclusion out
 
 ```subl
-axiom globalFact
-
-fun useGlobal(): Null {
-    ∴ globalFact
-}
-```
-
-## `∴`: assert a conclusion
-
-```subl
-axiom p
-axiom p → q
-∴ q
-```
-
-The compiler checks whether `q` follows from the current context (`axiom`s, branch facts, contract postconditions, …).
-
-## `∵ ... ∴ ...`: give premises
-
-Ordinary form:
-
-```subl
-∵ p ∴ q
-```
-
-For a theorem form, write the quantified theorem first, then its premises:
-
-```subl
-∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-  n : Int, n > 0
-∴ n + n > 0
-```
-
-> `∵ a, b ∴ c` with several ordinary facts is not currently treated as an implication chain. Split it into `∵ a ∴ b` then `∵ b ∴ c`, or use a quantified theorem form.
-
-## Notation
-
-| Syntax | Meaning |
-|---|---|
-| `→` | implication |
-| `∧` | and |
-| `∨` | or |
-| `¬` | not |
-| `↔` | if and only if |
-| `∀ n. ...` | for all n |
-| `∃ k. ...` | there exists k |
-| `x : T` | x has type T |
-| `a = b` / `a ≠ b` | equality / inequality |
-| `a <= b` / `a >= b` | ordering |
-| `e ∈ xs` | membership |
-
-Example:
-
-```subl
-fun structure(): Null {
-    axiom a ∧ b
-    ∴ a
-    ∴ a ∨ b
-    ∴ a → a
-}
-```
-
-## Quantifiers
-
-Universal instantiation:
-
-```subl
-axiom ∀ n. (n : Nat) → n >= 0
-∴ 3 >= 0
-```
-
-Existential witnesses can be found automatically:
-
-```subl
-∴ ∃ k. (k : Nat) ∧ k + 1 = 2
-```
-
-You can also supply witnesses explicitly. This is a **standalone proof
-statement**, so it must not be prefixed with `∴`:
-
-```subl
-∃ x = mySqrt2(), y = mySqrt2(), z = myR() .
-  myIrrational(x) = 1 ∧ myPow(x, y, z) = 1
-```
-
-Separate multiple bindings with commas; witness expressions may have any type,
-including user-defined types.
-
-## Type propositions
-
-```subl
-var n: Nat = 1
-∴ n : Int
-∴ n : Any
-```
-
-## Strategies
-
-Prefix a statement with `#strategy[proposition]`:
-
-```subl
-#simp[3 * 2 + 6 = 12]
-#linarith[1 + 1 = 2]
-#auto[p]
-#ring[2 * 2 = 4]
-#peano[∀ k. (k : Nat) → k + 0 = k]
-#cases[∀ b. (b : Bool) → b = True ∨ b = False]
-```
-
-All of these strategies are tested. A failure reports `E-STRATEGY-FAIL` with a next-step hint.
-
-- `#simp` performs literal evaluation and unfolds visible function definitions (including `when` arms), but does not eliminate quantifiers or run a general search.
-- `#peano` performs induction on built-in `Nat` and, for custom ADTs such as `type MyNat = Zero | Succ`, structural induction over constructors.
-- `#cases` splits ADTs and structs: `Bool` fields become `True` / `False`, and field-projection equations are added.
-
-## Predicate induction
-
-Property parameters can be applied to terms, so a generic induction principle
-can be declared:
-
-```subl
-struct Zero
-struct Succ(pred: MyNat)
-type MyNat = Zero | Succ
-
-fun myAdd(a: MyNat, b: MyNat): MyNat = when(a) {
-    Zero -> b
-    is Succ(p) -> Succ(myAdd(p, b))
-}
-
-axiom ∀@P. P(Zero) →
-    (∀ n. (n : MyNat) → P(n) → P(Succ(n))) →
-    ∀ n. (n : MyNat) → P(n)
-
-fun main(): IO[Null] {
-    #induct[∀ n. (n : MyNat) → myAdd(n, Zero) = n]
-    print("ok")
-}
-```
-
-`P(Zero)`, `P(n)` and `P(Succ(n))` are predicate-parameter applications.
-`#induct` instantiates `P(t)` with the goal's predicate, proves base and step,
-and then accepts the conclusion. Without a declared `∀@P` induction axiom,
-`#induct` fails.
-
-## Automatic induction
-
-Simple goals over `Nat` can be asserted directly; the compiler attempts induction:
-
-```subl
-axiom p
-∴ ∀ k. (k : Nat) → 2 * k >= k
-```
-
-## Proof-level branches
-
-### `if [P]`
-
-```subl
-axiom p
-if [p] {
-    axiom q
-} else {
-    axiom q
-}
-∴ q
-```
-
-### `when [P ∨ Q]`
-
-```subl
-axiom p
-when[p ∨ q] {
-    p -> { axiom r }
-    q -> { axiom r }
-}
-∴ r
-```
-
-Both branches establish `r`, so `r` holds after the split.
-
-## `@theorem`: register a theorem
-
-```subl
-@theorem
-fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
-    axiom True
-}
-```
-
-Once registered, reuse it through its quantified pre/post form:
-
-```subl
-axiom n : Int
-axiom n > 0
-∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-  n : Int, n > 0
-∴ n + n > 0
-```
-
-## When it fails
-
-```subl
-fun main(): IO[Null] {
-    ∴ 1 = 2
-    print("x")
-}
-```
-
-reports:
-
-```text
-Error[E-CANNOT-PROVE]: 无法证明 `∴` 后的结论
-```
-
-This is a compile-time proof failure, not a runtime exception. Add an `axiom`, split the step, or choose a suitable strategy.
-
-## Complete example
-
-```subl
-// A top-level axiom is global.
-axiom globalFact
-
-fun useGlobal(): Null {
-    ∴ globalFact
-}
-
-fun basic(): Null {
+fun main(): IO[Null] = do {
     axiom p
     axiom p → q
-    ∵ p ∴ q
-}
-
-fun structure(): Null {
-    axiom a ∧ b
-    ∴ a
-    ∴ a ∨ b
-    ∴ a → a
-}
-
-fun quantifiers(): Null {
-    axiom ∀ n. (n : Nat) → n >= 0
-    ∴ 3 >= 0
-    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
-}
-
-fun strategies(): Null {
-    axiom p
-    #simp[3 * 2 + 6 = 12]
-    #linarith[1 + 1 = 2]
-    #auto[p]
-    #ring[2 * 2 = 4]
-    #peano[∀ k. (k : Nat) → k + 0 = k]
-    #cases[∀ b. (b : Bool) → b = True ∨ b = False]
-    ∴ ∀ k. (k : Nat) → 2 * k >= k
-}
-
-fun typing(): Null {
-    var n: Nat = 1
-    ∴ n : Int
-    ∴ n : Any
-}
-
-fun branch(): Null {
-    axiom p
-    if [p] {
-        axiom q
-    } else {
-        axiom q
-    }
     ∴ q
-}
-
-fun split(): Null {
-    axiom p
-    when[p ∨ q] {
-        p -> { axiom r }
-        q -> { axiom r }
-    }
-    ∴ r
-}
-
-@theorem
-fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
-    axiom True
-}
-
-fun main(): IO[Null] = do {
-    basic()
-    useGlobal()
-    structure()
-    quantifiers()
-    strategies()
-    typing()
-    branch()
-    split()
-
-    axiom n : Int
-    axiom n > 0
-    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-      n : Int, n > 0
-    ∴ n + n > 0
-
-    axiom x : Int
-    axiom y : Int
-    axiom x <= y
-    axiom y <= x
-    ∴ x = y
-
     print("ok")
 }
 ```
-
-Expected output:
 
 ```text
 ok
 ```
 
-## Verified
+Read it as: "assume `p` … assume `p → q` … therefore `q`." The `∴`
+(thus/therefore) statement is an *obligation*: the compiler must not
+finish compiling until the prover derives `q` from the facts. If it
+can't, you get `E-CANNOT-PROVE`.
 
-- Probe: `target/wiki-verify/proofs/main.subl`
-- Notation probe: `target/wiki-verify/proofs-extra2/` (`¬`, `↔`, `∈`, `≠`)
-- Commands:
+You already met the other pieces:
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/proofs -o target/wiki-verify/out/proofs.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/proofs.sir -o target/wiki-verify/out/proofs
-node target/wiki-verify/out/proofs/main.mjs
+- `axiom P` — tells the prover "take P as a given fact". It is a promise
+  *you* make. `subl-frontend axioms <path>` lists top-level axioms so
+  promises stay visible. Use axioms sparingly and honestly.
+- `∴ P` — "prove P now, from the facts in scope". (`assert`-style.)
+
+## Theorems: proofs you package
+
+A `@theorem` function returns `Null<proposition>`: its whole job is
+that proposition, and it is erased at runtime (proofs don't execute).
+Strategies like `#ring` instruct the prover how to search:
+
+```subl
+@theorem
+fun addComm(a: Nat, b: Nat): Null<a + b = b + a> {
+    #ring[a + b = b + a]
+}
 ```
+
+`#ring` normalises ring expressions, so commutativity is one step.
+The standard library ships five such theorems in
+`stdlib/theorems.subl` (`addComm`, `addAssoc`, `addZero`, `mulOne`,
+`mulZero`).
+
+## Arithmetic contradictions (Farkas)
+
+Linear arithmetic goals are handled by a Farkas-style engine: it finds a
+non-negative combination of hypotheses that yields a contradiction.
+
+```subl
+fun impossible(x: Int, y: Int, z: Int)<x <= y ∧ y <= z ∧ z < x>: Nat<False> = 0
+```
+
+`x ≤ y ≤ z < x` cannot hold, so `<False>` (anything) follows. This
+pattern is how "these assumptions are inconsistent" goals are proved.
+
+## Quantifiers
+
+Propositions can quantify: `∀ n. (n : Nat) → n >= 0` ("for every natural
+`n`…"), `∃ k. …` ("there exists a `k` such that…"), and even unique
+existence `∃! x. …`. A common trick for universal goals is to state the
+goal as a contract and give a trivial `axiom True` body — the prover
+then does the induction/quantifier work:
+
+```subl
+fun doubleNonneg()<∀ n. (n : Nat) → 2 * n >= n>: Null {
+    axiom True
+}
+```
+
+## Strategy names
+
+Proof bodies use `#name[goal]` statements. The current registry
+(`crates/subl-frontend/src/strategy.rs`) has sixteen:
+
+| Strategy | Behaviour (short) |
+|---|---|
+| `#simp` | simplify / normalise |
+| `#rw` | rewrite with facts |
+| `#ring` | ring normalisation (commutative ring identities) |
+| `#linarith` | linear arithmetic |
+| `#omega` | integer/Nat arithmetic |
+| `#decide` | bounded decision procedure |
+| `#cases` | case split |
+| `#induction` | induction |
+| `#inst` | instantiate hypotheses |
+| `#apply` | apply a known implication |
+| `#contradiction` | derive a contradiction |
+| `#split` | split conjunctions |
+| `#intro` | introduce implication premises |
+| `#exact` | a fact matches exactly |
+| `#auto` | try the prover engines in sequence (default profile only) |
+| `#blast` | aggressive search (default profile only) |
+
+Profiles: a project (or a `.settings` in a subtree) can declare
+`profile kernel`. In kernel modules `#auto` and `#blast` are banned
+(`E-STRATEGY-NOT-IN-PROFILE`) — foundations code must say *which*
+strategy it used. Audit any project with `subl-frontend profiles <dir>`.
+
+## `prove`-style blocks and `exists`
+
+To prove an existential, supply a witness with an `∃ x = v . P` proof
+statement inside the block; to *use* one, `obtain` eliminates it,
+introducing a fresh name plus its property. Single-expression forms
+exist too: `{ p by { …proof… } => body }` proves `p` then evaluates
+`body` with `p` in scope.
+
+## What the prover refuses to do (today)
+
+- Non-linear arithmetic goals such as `n * n` identities with variable
+  exponents — `E-STRATEGY-FAIL` / `E-CANNOT-PROVE`.
+- Arbitrary induction over user recursive functions; some container
+  lemmas still rest on in-body `axiom`s (see `stdlib/list.subl` header
+  comment — the file is honest about which postconditions are proven
+  and which are assumed).
+- There is no proof *term* checked by a kernel: the prover answers
+  yes/no (with internal certificates). The Lean formalisation in
+  `formal/` models the core language semantics, not this search.
+
+## Beginner's checklist
+
+1. State the goal with `∴` or as a contract.
+2. Gather facts: `axiom`s, function contracts you've called, branch
+   conditions. The prover sees those automatically.
+3. If stuck, add a strategy hint (`#ring`, `#linarith`, `#auto`).
+4. If it still fails, shrink the goal — split it with `∧` or weaken it —
+   rather than adding stronger `axiom`s.

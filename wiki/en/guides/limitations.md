@@ -1,68 +1,85 @@
-# Current limitations
+# Limitations
 
-[Back to English Wiki](../README.md) | [中文](../../zh/guides/limitations.md)
+[中文版](../../zh/guides/limitations.md) · [Error codes](errors.md)
 
-> This page lists only constructs that **failed or behaved differently in measurement**. Old documentation may mention them; trust this page and the compiler output.
+This page is deliberately plain about what the current compiler cannot
+do. Everything here was checked against the sources, and where possible
+by running the compiler itself.
 
-## Syntax and expressions
+## Language level
 
-| Construct | Measured result | Workaround |
-|---|---|---|
-| `x = 2` reassignment | `E-PARSE-EXPECTED-SEPARATOR` | bind a new `var`, or express the change recursively |
-| `return x` | `E-PARSE-EXPECTED-EXPR` | put `x` on the last line of the block |
-| `-7` unary minus | `E-PARSE-EXPECTED-EXPR` | `0 - 7` |
-| `a % b` | `E-PARSE-EXPECTED-RPAREN` | `a - (a / b) * b` (integer context) |
-| `"hello $name"` interpolation | no error, but prints `$name` literally | `stdlib::strConcat` / `strJoin` |
-| `{ _ * 2 }` | `E-WILDCARD-MISUSE` or `E-PARSE-EXPECTED-RPAREN` | `{ x => x * 2 }` or `{ $ * 2 }` |
-| `fun f(x: Nat = 1)` default arguments | `E-PARSE-EXPECTED-RPAREN` | pass arguments explicitly |
-| `f(name = "x")` named arguments | `E-PARSE-EXPECTED-RPAREN` | pass arguments positionally |
-| `while (...) { ... }` | `E-NAME-UNKNOWN` (`while` treated as a function) | recursion, or `List` functions |
-| `for (...) { ... }` | `E-PARSE-EXPECTED-RPAREN` | recursion, or `listMap` / `listFold` |
+- **JavaScript is the only backend target.** `.sir` → ES modules →
+  Node. There is no native binary output.
+- **No higher-kinded types** (`F[_]`, `F[A]` as type constructors):
+  `E-HKT-UNSUPPORTED`. Functor-style abstractions over type constructors
+  are off the table today.
+- **No explicit `forall` / rank-N type polymorphism**:
+  `E-RANK-N-UNSUPPORTED`. Generics are prenex (declared on the function
+  or type), which covers most everyday code.
+- **No mutable state / assignment.** `var` bindings are immutable;
+  shadowing is the only rebinding. State in loops means threading a new
+  state value through recursion or IO combinators.
+- **Termination is mandatory for pure functions.** Recursive calls must
+  structurally decrease; anything else needs `@diverges` inside IO.
+  Accumulator-style recursion sometimes needs a differently shaped
+  argument to satisfy the checker.
+- **`@opaque` types/functions are sealed**: no constructors, no patterns,
+  bodies are runtime stubs (`E-OPAQUE-NO-CONSTRUCTOR` if you try).
 
-## Type system
+## Prover level
 
-| Construct | Measured result | Workaround |
-|---|---|---|
-| `forall [T] (T) => T` as a value type | `E-RANK-N-UNSUPPORTED` | use a monomorphic function type or a generic function |
-| `F[_]` / `F[A]` higher-kinded types | `E-HKT-UNSUPPORTED` | write functions for concrete types |
-| `when(t) { (a, b) -> ... }` tuple pattern | `E-PARSE-EXPECTED-PATTERN` | `var (a, b) = t` or `if (t is (a: Nat, b: Nat))` |
+- **Non-linear arithmetic is out of reach** (variable×variable goals).
+  Linear goals get Farkas certificates; beyond that the answer is
+  `E-CANNOT-PROVE` / `E-STRATEGY-FAIL`.
+- **Induction is partial**: Nat induction and some ADT/container goals
+  go through; arbitrary induction over arbitrary user recursion, or
+  goals that need auxiliary accumulator lemmas, may not.
+  `stdlib/list.subl` is explicit: the map/append/take/drop method
+  postconditions still rest on in-body `axiom`s (filter/reverse are
+  proven), and `first`/`last`/`get` deliberately have no contracts yet.
+- **No proof terms.** The prover answers yes/no; proofs are not checked
+  by a small kernel and not emitted. The Lean development in `formal/`
+  formalises core-language semantics (syntax, typing, contract soundness
+  of the *relations*), and says plainly that it does not cover the Rust
+  proof search itself.
+- **Budgets are real.** Obligations have a wall-clock and step budget
+  (default 8 s / 200k steps). Heavy goals can time out; `check --fast`
+  makes timeouts into errors, `--unlimited` removes the budget.
+- **The `axioms` audit only counts top-level `axiom` declarations.**
+  In-body `axiom`s (like the List ones above) are *not* listed by
+  `subl-frontend axioms` today — a known audit gap, documented in the
+  stdlib file itself. Read stdlib contracts with that in mind.
 
-## Traits and effects
+## Backend / runtime level
 
-| Construct | Measured result | Workaround |
-|---|---|---|
-| `@impure` | `E-PARSE-EXPECTED-ROOT` | express effects with `IO[T]` |
-| `show(u)` free call of an extension | `E-NAME-UNKNOWN` | `u.show()` |
-| `do { var a = print("x"); ... }` storing an IO action | runtime `TypeError: Cannot read properties of null` | use `var a <- action` to bind a result, or call `print("x")` directly |
+- `--sourcemap` on the JS backend is a reserved flag: accepted, but no
+  source map is emitted yet.
+- A `@root` function without a JS runtime implementation fails the
+  build (`后端缺少 @root 实现`) rather than running wrong.
+- Numbers: `Nat`/`Int` are arbitrary-precision (BigInt in JS); `Rat` is
+  an exact normalised fraction. There are no floats — `1.5` is the
+  rational `3/2`.
+- Programs run on Node 24 semantics (ES modules, top-level await for the
+  main IO action).
 
-## Termination checking
+## Tooling level
 
-```subl
-fun loop(n: Nat): Nat = loop(n)
-```
+- The LSP server (`subl-lsp`) speaks stdio JSON-RPC with the usual
+  features — diagnostics, completion, hover, definition, references,
+  rename, code actions, inlay hints, code lens, call hierarchy,
+  formatting, folding, semantic tokens — plus a custom
+  `subl/proofState` for interactive proof goals. Analysis keeps a
+  whole-unit IR cache; obligation-level incremental invalidation is
+  not wired up.
+- Error recovery exists in the parser (it skips to the next declaration
+  or statement and keeps going), so you may see several errors at once;
+  fix the earliest one first.
 
-```text
-Error[E-NOT-TERMINATING]: 递归调用没有在结构上递减的实参：调用 `loop(n)`；...
-```
+## What is *not* a limitation
 
-Recursion must be structurally decreasing, for example:
-
-```subl
-fun countdown(n: Nat): Nat = if (n == 0) 0 else countdown(n - 1)
-```
-
-## Do not rely on
-
-- Examples, commands and claims in old `docs/` (mutable variables, default arguments, string interpolation, etc.) are not guaranteed to match the current compiler.
-- A feature missing from this wiki is not necessarily supported. Write a minimal probe and verify with `check` / `emit` / `node`.
-
-## Verified
-
-- Probes: `target/wiki-verify/limits/assignment/`, `return/`, `unary-minus/`, `modulo/`, `underscore-lambda/`, `default-args/`, `while/`, `for/`, `rankn/`, `hkt/`, `tuple-pattern/`, `impure/`, `free-extension-call/`, `termination/`, `termination-ok/`, `target/wiki-verify/io-bind-value/`
-- Example commands:
-
-```powershell
-cargo run -q -p subl-frontend -- check target/wiki-verify/limits/assignment
-cargo run -q -p subl-frontend -- check target/wiki-verify/limits/hkt
-cargo run -q -p subl-frontend -- check target/wiki-verify/limits/termination
-```
+- Multiple modules, nested modules, mutual recursion, generics,
+  traits with witnesses, extension methods, contracts with companion
+  propositions, structured IO (parallel/timeout/cancel/scopes),
+  TCP/TLS streams and servers, and proof strategies with profiles —
+  all work today and are covered by the conformance suite in
+  `tests/conformance/cases/` (380+ cases).

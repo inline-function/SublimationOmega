@@ -1,0 +1,217 @@
+// infer.subl - Algorithm W for Hindley-Milner type inference.
+//
+// The environment is a list of (name, scheme) bindings. At every variable
+// use the scheme found there is instantiated with fresh variables; at every
+// `var` (let) binding the inferred type is generalized over the variables
+// that are not free in the environment. Unification comes from unify.subl.
+//
+// The state threaded through inference is a pair (substitution, next fresh
+// index). Because the language is pure, that state is passed explicitly:
+// every inference step returns an InferOut carrying the updated fields.
+
+// --- environment -------------------------------------------------------
+
+struct EnvEmpty
+struct EnvCons(name: Str, scheme: Scheme, tail: Env)
+
+type Env = EnvEmpty | EnvCons
+
+fun envEmpty(): Env = EnvEmpty
+
+fun envExtend(env: Env, name: Str, sc: Scheme): Env = EnvCons(name, sc, env)
+
+fun envLookup(env: Env, name: Str): stdlib::Option[Scheme] = when(env) {
+    EnvEmpty -> stdlib::NoValue
+    is EnvCons(n, sc, rest) :> {
+        if (n == name) stdlib::SomeValue(sc) else envLookup(rest, name)
+    }
+}
+
+fun envLength(env: Env): Nat = when(env) {
+    EnvEmpty -> 0
+    is EnvCons(_, _, rest) -> 1 + envLength(rest)
+}
+
+// Free type variables of every scheme in the environment.
+fun envFreeVars(env: Env): stdlib::List[Nat] = when(env) {
+    EnvEmpty -> stdlib::Nil
+    is EnvCons(_, sc, rest) :> {
+        stdlib::listAppend(schemeFreeVars(sc), envFreeVars(rest))
+    }
+}
+
+// Apply a substitution to every scheme in the environment.
+fun envApply(s: Sub, env: Env): Env = when(env) {
+    EnvEmpty -> EnvEmpty
+    is EnvCons(n, sc, rest) -> EnvCons(n, schemeApply(s, sc), envApply(s, rest))
+}
+
+// --- inference results ------------------------------------------------
+
+// The type inferred for a term, plus the accumulated substitution and the
+// next fresh variable index.
+struct InferOut(ty: Ty, sub: Sub, next: Nat)
+
+// Combined substitution after a step: apply `later` after `earlier`.
+fun chainSub(later: Sub, earlier: Sub): Sub = subCompose(later, earlier)
+
+// --- helpers ----------------------------------------------------------
+
+// A fresh variable, advancing the counter.
+fun freshVar(next: Nat): Ty = TyVar(next)
+
+// Both operands of +, -, * have type Int; == also compares Ints.
+fun arithOperandTy(op: ArithOp): Ty = tyInt()
+
+// The result type: == yields Bool, the rest Int.
+fun arithResultTy(op: ArithOp): Ty = when(op) {
+    EqOp -> tyBool()
+    _ -> tyInt()
+}
+
+// --- algorithm W ------------------------------------------------------
+
+fun infer(env: Env, term: Tm, next: Nat): stdlib::Result[InferOut, TypeError] =
+    when(term) {
+        is TmVar(loc, name) -> when(envLookup(env, name)) {
+            stdlib::NoValue -> stdlib::Err(TypeError(UnknownVar(name), loc))
+            is stdlib::SomeValue(sc) :> {
+                var inst = instantiate(sc, next)
+                stdlib::Ok(InferOut(inst.ty, subEmpty(), inst.next))
+            }
+        }
+        is TmNatLit(loc, n) -> stdlib::Ok(InferOut(tyInt(), subEmpty(), next))
+        is TmBoolLit(loc, b) -> stdlib::Ok(InferOut(tyBool(), subEmpty(), next))
+        is TmLam(loc, param, body) :> {
+            var argTy = freshVar(next)
+            var env1 = envExtend(env, param, mono(argTy))
+            when(infer(env1, body, next + 1)) {
+                is stdlib::Err(e) -> stdlib::Err(e)
+                is stdlib::Ok(out) :> {
+                    // Close the returned type under the body's substitution:
+                    // `x + x` must come back as `Int -> Int`, not `a -> Int`.
+                    stdlib::Ok(InferOut(
+                        TyFun(subApply(out.sub, argTy), subApply(out.sub, out.ty)),
+                        out.sub, out.next))
+                }
+            }
+        }
+        is TmApp(loc, f, a) -> when(infer(env, f, next)) {
+            is stdlib::Err(e) -> stdlib::Err(e)
+            is stdlib::Ok(of) :> {
+                when(infer(envApply(of.sub, env), a, of.next)) {
+                    is stdlib::Err(e) -> stdlib::Err(e)
+                    is stdlib::Ok(oa) :> {
+                        var fnTy = subApply(oa.sub, of.ty)
+                        var argTy = subApply(oa.sub, oa.ty)
+                        var resTy = freshVar(oa.next)
+                        when(unifyTypes(fnTy, TyFun(argTy, resTy), loc)) {
+                            is stdlib::Err(e) -> stdlib::Err(e)
+                            is stdlib::Ok(s) :> {
+                                var total = chainSub(s, chainSub(oa.sub, of.sub))
+                                stdlib::Ok(InferOut(subApply(s, resTy), total, oa.next + 1))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is TmIf(loc, c, x, y) :> {
+            when(infer(env, c, next)) {
+                is stdlib::Err(e) -> stdlib::Err(e)
+                is stdlib::Ok(oc) :> {
+                    when(unifyTypes(subApply(oc.sub, oc.ty), tyBool(), loc)) {
+                        is stdlib::Err(e) -> stdlib::Err(e)
+                        is stdlib::Ok(sc) :> {
+                            var afterCond = chainSub(sc, oc.sub)
+                            when(infer(envApply(afterCond, env), x, oc.next)) {
+                                is stdlib::Err(e) -> stdlib::Err(e)
+                                is stdlib::Ok(ox) :> {
+                                    var afterX = chainSub(ox.sub, afterCond)
+                                    when(infer(envApply(afterX, env), y, ox.next)) {
+                                        is stdlib::Err(e) -> stdlib::Err(e)
+                                        is stdlib::Ok(oy) :> {
+                                            when(unifyTypes(subApply(oy.sub, ox.ty), subApply(oy.sub, oy.ty), loc)) {
+                                                is stdlib::Err(e) -> stdlib::Err(e)
+                                                is stdlib::Ok(sy) :> {
+                                                    var total = chainSub(sy, chainSub(oy.sub, afterX))
+                                                    stdlib::Ok(InferOut(subApply(total, ox.ty), total, oy.next))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is TmLet(loc, name, value, body) :> {
+            when(infer(env, value, next)) {
+                is stdlib::Err(e) -> stdlib::Err(e)
+                is stdlib::Ok(ov) :> {
+                    var env1 = envApply(ov.sub, env)
+                    var sc = generalize(envFreeVars(env1), ov.ty)
+                    when(infer(envExtend(env1, name, sc), body, ov.next)) {
+                        is stdlib::Err(e) -> stdlib::Err(e)
+                        is stdlib::Ok(ob) :> {
+                            var total = chainSub(ob.sub, ov.sub)
+                            stdlib::Ok(InferOut(subApply(total, ob.ty), total, ob.next))
+                        }
+                    }
+                }
+            }
+        }
+        is TmArith(loc, op, l, r) :> {
+            when(infer(env, l, next)) {
+                is stdlib::Err(e) -> stdlib::Err(e)
+                is stdlib::Ok(ol) :> {
+                    when(infer(envApply(ol.sub, env), r, ol.next)) {
+                        is stdlib::Err(e) -> stdlib::Err(e)
+                        is stdlib::Ok(or) :> {
+                            var leftTy = subApply(or.sub, ol.ty)
+                            var rightTy = subApply(or.sub, or.ty)
+                            when(unifyTypes(leftTy, rightTy, loc)) {
+                                is stdlib::Err(e) -> stdlib::Err(e)
+                                is stdlib::Ok(s1) :> {
+                                    when(unifyTypes(subApply(s1, leftTy), arithOperandTy(op), loc)) {
+                                        is stdlib::Err(e) -> stdlib::Err(e)
+                                        is stdlib::Ok(s2) :> {
+                                            var total = chainSub(s2, chainSub(s1, chainSub(or.sub, ol.sub)))
+                                            stdlib::Ok(InferOut(arithResultTy(op), total, or.next))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is TmFix(loc, name, body) :> {
+            var recTy = freshVar(next)
+            var env1 = envExtend(env, name, mono(recTy))
+            when(infer(env1, body, next + 1)) {
+                is stdlib::Err(e) -> stdlib::Err(e)
+                is stdlib::Ok(ob) :> {
+                    when(unifyTypes(subApply(ob.sub, recTy), ob.ty, loc)) {
+                        is stdlib::Err(e) -> stdlib::Err(e)
+                        is stdlib::Ok(s) :> {
+                            var total = chainSub(s, ob.sub)
+                            stdlib::Ok(InferOut(subApply(s, ob.ty), total, ob.next))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+// Infer a closed term from an empty environment.
+fun inferTerm(term: Tm): stdlib::Result[InferOut, TypeError] = infer(envEmpty(), term, 0)
+
+// The principal type of a closed term after applying the final substitution.
+fun inferType(term: Tm): stdlib::Result[Ty, TypeError] = when(inferTerm(term)) {
+    is stdlib::Err(e) -> stdlib::Err(e)
+    is stdlib::Ok(out) -> stdlib::Ok(subApply(out.sub, out.ty))
+}

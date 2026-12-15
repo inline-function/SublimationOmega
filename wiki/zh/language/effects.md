@@ -1,141 +1,126 @@
-# IO 与 `do`
+# 效果与 IO
 
-[返回中文 Wiki](../README.md) | [English](../../en/language/effects.md)
+[English](../../en/language/effects.md) · [基础](basics.md)
 
-> 本页代码在 `target/wiki-verify/io/` 跑通（需要标准库）。
+## 核心想法：说明书，不是动作本身
 
-## IO 是类型
-
-```subl
-fun main(): IO[Null] = print("hello")
-```
-
-- `print(s)` 的类型是 `IO[Null]`。
-- `readFile(path)` 的类型是 `IO[Str]`。
-- `IO[T]` 表示“执行后得到 T 的动作”，动作本身是值。
-
-`toStr`、`strConcat`、`strUpper` 等是纯函数，不是 `IO`。
-
-## `do` 顺序执行
+纯函数只是计算值。有副作用的事（打印、读文件、等网络）被包进
+`IO[T]`：一个*动作说明书*，执行时产出 `T`。构造 `IO[T]` 不产生效果；
+运行它才产生。
 
 ```subl
-fun main(): IO[Null] = do {
-    print("a")
-    print("b")
-}
+fun greetE(): IO[Str] = stdlib::readLine()
 ```
 
-输出：
+在有东西运行这个动作之前，什么都还没发生。只有两样东西会帮你运行：
 
-```text
-a
-b
-```
+1. `main` 把 `IO[Null]` 作为程序结果返回；
+2. `do` 块里的 `<-` 绑定（下一节）。
 
-如果不用 `do`：
+## `do` 块与 `<-`
 
-```subl
-fun main(): IO[Null] {
-    print("a")
-    print("b")
-}
-```
-
-只有最后一条 `IO` 执行，输出只有 `b`，并出现 `W-UNUSED-IO` 警告。
-
-## `<-` 绑定 IO 的结果
+在 `do { ... }` 里，`var 名字 <- 动作` 会立即运行 `动作`，并把结果
+绑到 `名字`。光秃秃的 `print(...)` 行也会按顺序运行：
 
 ```subl
 fun main(): IO[Null] = do {
-    var text <- stdlib::readFile("note.txt")
-    print(text)
-}
-```
-
-- `var x <- action`：执行 `action`，把结果绑定到 `x`。
-
-要用一个 IO 动作的结果，必须用 `<-`。
-
-## 文件与标准输入
-
-先挂载标准库：
-
-```text
-mount stdlib ../../../stdlib
-```
-
-```subl
-fun main(): IO[Null] = do {
-    print("start")
-    stdlib::writeFile("wiki-io-note.txt", stdlib::strUpper("hello omega"))
-    var text <- stdlib::readFile("wiki-io-note.txt")
-    print(text)
+    print("name?")
     var name <- stdlib::readLine()
-    print(stdlib::strConcat("hi, ", name))
-    print("done")
+    print(stdlib::strConcat("hi ", name))
 }
 ```
 
-运行：
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/io -o io.sir
-cargo run -q -p subl-backend-js -- build io.sir -o io-dist
-"Omega" | node io-dist/main.mjs
-```
-
-预期输出：
+标准输入为 `Ada` 时：
 
 ```text
-start
-HELLO OMEGA
-hi, Omega
-done
+name?
+hi Ada
 ```
 
-文件路径相对于运行 `node` 时的工作目录。
+`do { 表达式 }` 还能把纯表达式抬进 IO 上下文：
+`var n <- do { 40 + 2 }` 绑到 `42`。
 
-## 当前没有 `@impure`
+`do` 块里连续的 `print` 行自上而下执行。
 
-`@` 只接受 `@root` 和 `@theorem`。不要写 `@impure`；副作用通过 `IO[T]` 类型表达。
+## 基于 Result 的 IO
 
-## 完整例子
+宿主层面的失败（文件不存在、网络出错）以值的形式返回，不抛异常：
+`Result[T, Str]`——`Ok(值)` 或 `Err(消息)`。
 
 ```subl
-// IO 动作是值；`do { ... }` 把它们串起来。
 fun main(): IO[Null] = do {
-    print("start")
-    stdlib::writeFile("wiki-io-note.txt", stdlib::strUpper("hello omega"))
-    var text <- stdlib::readFile("wiki-io-note.txt")
-    print(text)
-    var name <- stdlib::readLine()
-    print(stdlib::strConcat("hi, ", name))
-    print("done")
+    var w <- stdlib::writeFileResult("note.txt", "saved")
+    when(w) {
+        is stdlib::Ok(_) -> print("wrote")
+        is stdlib::Err(e) -> print(e)
+    }
+    var r <- stdlib::readFileResult("note.txt")
+    when(r) {
+        is stdlib::Ok(t) -> print(t)
+        is stdlib::Err(e) -> print(e)
+    }
+    var p <- stdlib::ioPure(40 + 2)
+    print(toStr(p))
 }
 ```
 
-`.settings`：
-
 ```text
-mount stdlib ../../../stdlib
+wrote
+saved
+42
 ```
 
-预期输出：
+## 标准库里的 IO 组合子
 
-```text
-start
-HELLO OMEGA
-hi, Omega
-done
+`stdlib/core.subl` 的 `@root` 原语（挂载后写作 `stdlib::`）包括：
+
+- 纯值嵌入：`ioPure`、`ioOk`、`ioFail`、`ioResultFail`
+- 文件与文本：`readLine`、`readFile`、`writeFile`、
+  `readFileResult`、`writeFileResult`
+- 并行：`par2`、`par2Plain`、`par2Result`、`parAll`、`parMap`
+  （并发运行动作；结果仍以 `Result` 返回）
+- 时间与控制：`ioDelay(ms, 值)`、`ioTimeout`、`ioCancelAfter`、
+  `race2`、`raceAll`、`ioScope`、`ioFinally`
+- 时钟/随机：`now(): IO[Int]`、`rand(): IO[Rat]`
+- 流与服务端：`openRead`、`openWrite`、`openStdin`、
+  `openTcp`/`openTls`、`listenTcp`/`listenTls`、`acceptTcp`、
+  `readChunk`、`writeChunk`、`closeStream`、`withStream`
+
+并行读两个文件的例子：
+
+```subl
+var both <- stdlib::par2Result(
+    stdlib::readFileResult("a.txt"),
+    stdlib::readFileResult("b.txt")
+)
+when(both) {
+    is stdlib::Ok(pair) -> print(pair.first)
+    is stdlib::Err(e) -> print(e)
+}
 ```
 
-## 已验证
+## 循环：`repeatIO`、`forever`、`whileIO`
 
-- 探针：`target/wiki-verify/io/`（含 `.settings`）
-- 命令：
+纯函数必须停机，所以无界循环活在 IO 里，并带 `@diverges` 标记
+（来自 `stdlib/io.subl`）：
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/io -o target/wiki-verify/io-run/io.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/io-run/io.sir -o target/wiki-verify/io-run/dist
-cmd /c "echo Omega|node target/wiki-verify/io-run/dist/main.mjs"
+- `repeatIO(n, step)`——恰好运行 `step` 共 `n` 次（会停机）。
+- `forever(step)`——无限运行。标了 `@diverges`。
+- `whileIO(init, cond, step)`——IO 状态上的 while 循环。标了 `@diverges`。
+
+```subl
+stdlib::forever(stdlib::writeFile("log.txt", "tick"))
 ```
+
+纯函数调用 `@diverges` 函数是错误（`E-DIVERGES-CALLED-FROM-PURE`）
+——不停机永远混不进纯代码。
+
+## 易踩的坑
+
+- **忘了 `<-`**：`var x = stdlib::readLine()` 绑到的是*动作*本身，
+  不是那行文本。你会得到 `IO[Str]` 而不是 `Str`——类型错误会提示你修。
+- **只构造不运行**的动作什么也不做。只有 `do` 里的 `<-` 和 `main`
+  的返回值会执行。
+- **IO 契约**：`IO[...]` 返回函数上的后件可用 `subl-frontend io-contracts`
+  审计——见[CLI 工具](../tools/cli.md)。
+- 错误是值：用模式匹配 `Result`，别等着抛异常。

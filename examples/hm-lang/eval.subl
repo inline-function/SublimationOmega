@@ -1,0 +1,142 @@
+// eval.subl - call-by-value evaluator for the object language.
+//
+// Values are either a number, a boolean, a closure (lambda plus captured
+// environment), a recursive closure (for `fix`), or an error value. Errors
+// are values too, so that a stuck program still prints a useful message
+// instead of aborting.
+//
+// Evaluation takes fuel. Applying a closure evaluates a body that is not a
+// sub-term of the current term (it is a sub-term of the closure's stored
+// body), so the recursion is not structural on the input term; fuel is the
+// termination witness, seeded from the term size by evalTerm.
+
+struct VInt(n: Int)
+struct VBool(b: Bool)
+struct VClo(param: Str, body: Tm, env: EvalEnv)
+struct VRec(name: Str, param: Str, body: Tm, env: EvalEnv)
+struct VErr(message: Str)
+
+type Value = VInt | VBool | VClo | VRec | VErr
+
+// Evaluation environments are association lists from names to values.
+struct EBinding(name: Str, value: Value)
+struct EvalEnvEmpty
+struct EvalEnvCons(head: EBinding, tail: EvalEnv)
+
+type EvalEnv = EvalEnvEmpty | EvalEnvCons
+
+// --- environment operations -------------------------------------------
+
+fun envFind(env: EvalEnv, name: Str): Value = when(env) {
+    EvalEnvEmpty -> VErr(stdlib::strConcat("unbound variable ", name))
+    is EvalEnvCons(b, rest) -> if (b.name == name) b.value else envFind(rest, name)
+}
+
+fun envBind(env: EvalEnv, name: Str, v: Value): EvalEnv = EvalEnvCons(EBinding(name, v), env)
+
+// --- arithmetic on values --------------------------------------------
+
+fun evalArith(op: ArithOp, a: Value, b: Value): Value =
+    if (isIntValue(a) && isIntValue(b)) {
+        evalArithInt(op, intValue(a), intValue(b))
+    } else if (isBoolValue(a) && isBoolValue(b)) {
+        evalArithBool(op, boolValue(a), boolValue(b))
+    } else {
+        VErr("arithmetic on non-numeric values")
+    }
+
+fun isIntValue(v: Value): Bool = when(v) {
+    is VInt(_) -> True
+    _ -> False
+}
+
+fun isBoolValue(v: Value): Bool = when(v) {
+    is VBool(_) -> True
+    _ -> False
+}
+
+fun intValue(v: Value): Int = when(v) {
+    is VInt(n) -> n
+    _ -> 0
+}
+
+fun boolValue(v: Value): Bool = when(v) {
+    is VBool(b) -> b
+    _ -> False
+}
+
+fun evalArithInt(op: ArithOp, a: Int, b: Int): Value = when(op) {
+    AddOp -> VInt(a + b)
+    SubOp -> VInt(a - b)
+    MulOp -> VInt(a * b)
+    EqOp -> VBool(a == b)
+}
+
+fun evalArithBool(op: ArithOp, a: Bool, b: Bool): Value = when(op) {
+    EqOp -> VBool(a == b)
+    _ -> VErr("boolean operands only support ==")
+}
+
+// --- evaluation -------------------------------------------------------
+
+fun eval(env: EvalEnv, t: Tm, fuel: Nat): Value =
+    if (fuel == 0) {
+        VErr("out of fuel")
+    } else {
+        when(t) {
+            is TmVar(_, x) -> envFind(env, x)
+            is TmNatLit(_, n) -> VInt(n)
+            is TmBoolLit(_, b) -> VBool(b)
+            is TmLam(_, p, b) -> VClo(p, b, env)
+            is TmApp(_, f, a) :> {
+                var fv = eval(env, f, fuel - 1)
+                var av = eval(env, a, fuel - 1)
+                applyValue(fv, av, fuel - 1)
+            }
+            is TmIf(_, c, x, y) :> {
+                var cv = eval(env, c, fuel - 1)
+                if (isTrue(cv)) eval(env, x, fuel - 1) else eval(env, y, fuel - 1)
+            }
+            is TmLet(_, name, v, body) :> {
+                var vv = eval(env, v, fuel - 1)
+                eval(envBind(env, name, vv), body, fuel - 1)
+            }
+            is TmArith(_, op, l, r) :> {
+                var lv = eval(env, l, fuel - 1)
+                var rv = eval(env, r, fuel - 1)
+                evalArith(op, lv, rv)
+            }
+            is TmFix(_, name, body) :> {
+                when(body) {
+                    is TmLam(_, p, b) -> VRec(name, p, b, env)
+                    _ -> VErr("fix requires a function")
+                }
+            }
+        }
+    }
+
+fun isTrue(v: Value): Bool = when(v) {
+    is VBool(b) -> b
+    _ -> False
+}
+
+fun applyValue(f: Value, a: Value, fuel: Nat): Value =
+    if (fuel == 0) {
+        VErr("out of fuel")
+    } else {
+        when(f) {
+            is VClo(p, b, env) -> eval(envBind(env, p, a), b, fuel - 1)
+            is VRec(name, p, b, env) :> {
+                var self = VRec(name, p, b, env)
+                eval(envBind(envBind(env, name, self), p, a), b, fuel - 1)
+            }
+            is VErr(msg) -> VErr(msg)
+            _ -> VErr("cannot apply a non-function value")
+        }
+    }
+
+// Seed the fuel from the term size. Each reduction consumes at least one
+// unit, and the closed example terms need far less than this bound.
+fun evalFuel(t: Tm): Nat = 16 * termSize(t) + 64
+
+fun evalTerm(t: Tm): Value = eval(EvalEnvEmpty, t, evalFuel(t))

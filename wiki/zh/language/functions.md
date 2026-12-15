@@ -1,223 +1,136 @@
-# 函数
+# 函数与 lambda
 
-[返回中文 Wiki](../README.md) | [English](../../en/language/functions.md)
+[English version](../../en/language/functions.md) · [基础](basics.md) · [Trait](traits.md)
 
-> 本页代码在 `target/wiki-verify/functions/` 跑通。
-
-## 声明
-
-表达式体：
+## 声明函数
 
 ```subl
 fun add(a: Nat, b: Nat): Nat = a + b
 ```
 
-块体：
-
-```subl
-fun describe(n: Nat): Str {
-    if (n == 0) { "zero" } else { "nonzero" }
-}
-```
-
-块的值是最后一条表达式。**当前没有 `return` 语句**；不要写 `return x`，把 `x` 放在块的最后一行即可。
-
-## 泛型
-
-```subl
-fun identity[T](x: T): T = x
-
-print(identity("generic"))    // generic
-print(toStr(identity(42)))    // 42
-print(toStr(identity[Nat](7))) // 7，显式类型实参
-```
-
-类型参数通常由实参推断；也可以显式写 `[Nat]`。
-
-## 函数类型与 lambda
-
-函数类型写作 `(参数类型) => 返回类型`：
-
-```subl
-fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
-```
-
-lambda 用 `{ 参数 => 表达式 }`：
-
-```subl
-print(toStr(applyTwice({ x => x + 1 }, 10))) // 12
-print(toStr(applyTwice({ x => x * 2 }, 10))) // 40
-```
-
-可以标注参数类型：
-
-```subl
-{ a: Nat, b: Nat => a + b }
-```
-
-零参数 lambda 直接写 `{ 表达式 }`：
-
-```subl
-var zero: () => Nat = { 7 }
-print(toStr(zero()))   // 7
-```
-
-`$` 是“唯一参数”的简写，适用于期望函数类型已知的 lambda：
-
-```subl
-print(toStr(Box(5).bump { $ + 1 }))  // 6
-```
-
-`_` **不是** lambda 参数占位符；`{ _ * 2 }` 会报错，见[当前限制](../guides/limitations.md)。
-
-## 尾随 lambda
-
-Kotlin 风格：如果调用的最后一个参数是函数，可以把 lambda 写在括号外：
-
-```subl
-Box(5).bump { $ + 1 }
-applyOne(3) { x => x + 1 }
-go { 42 }
-```
-
-也支持先写空括号：
-
-```subl
-go() { 7 }
-```
-
-## 接收者函数（扩展函数）
-
-```subl
-struct Box(value: Nat)
-
-fun Box.bump(f: (Nat) => Nat): Nat = f(self.value)
-fun Box.basePlus(base: Nat, f: (Nat, Nat) => Nat): Nat = f(base, self.value)
-```
-
-- `Box.` 表示给 `Box` 类型增加方法。
-- `self` 是接收者。
-- 用点号调用：`Box(5).bump { $ + 1 }`。
-- 扩展函数和 trait 的关系见 [trait 与扩展函数](traits.md)。
-
-## 局部函数与递归
-
-函数可以定义在块里，并递归调用自己：
+函数 = 名字、参数 `(名字: 类型, ...)`、返回类型、函数体。最常见的是
+单表达式形式 `= 表达式`；块体也存在：
 
 ```subl
 fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
-print(toStr(fact(5)))   // 120
+
+fun main(): IO[Null] = print(toStr(fact(5)))
 ```
 
-编译器会做停机检查。`fun loop(n: Nat): Nat = loop(n)` 会得到 `E-NOT-TERMINATING`。
-
-## 作用域辅助：`with` / `apply` / `run`
-
-```subl
-var b2 = Box(3).apply { self.value + 1 }
-print(toStr(b2.value))                 // 3（apply 返回接收者）
-
-print(toStr(with(Box(4)) { self.value })) // 4（with 返回块的值）
-print(toStr(7.run { self * 2 }))          // 14（run 返回块的值）
+```text
+120
 ```
 
-## 完整例子
+函数可以递归（也可以互相递归），但每次递归调用必须*结构上递减*——
+编译器会检查停机。像 `fun loop(n: Nat): Nat = loop(n)` 这样的死循环
+会被 `E-NOT-TERMINATING` 拒绝，并给出详细说明：哪个实参没递减。
+逃生口：`@diverges` 标记一个可能不停机的函数，但它只用于 IO 层循环
+（见[效果](effects.md)）。
+
+## 局部函数
+
+在 `do` 块内部也可以声明函数：能捕获局部环境，也能递归：
 
 ```subl
-struct Box(value: Nat)
-
-fun add(a: Nat, b: Nat): Nat = a + b
-
-fun describe(n: Nat): Str {
-    if (n == 0) { "zero" } else { "nonzero" }
-}
-
-fun identity[T](x: T): T = x
-
-fun applyTwice(f: (Nat) => Nat, x: Nat): Nat = f(f(x))
-
-fun go(f: () => Nat): Nat = f()
-
-fun applyOne(x: Nat, f: (Nat) => Nat): Nat = f(x)
-
-fun Box.bump(f: (Nat) => Nat): Nat = f(self.value)
-
-fun Box.basePlus(base: Nat, f: (Nat, Nat) => Nat): Nat = f(base, self.value)
-
 fun main(): IO[Null] = do {
-    print(toStr(add(2, 3)))
-    print(describe(0))
-    print(describe(5))
-    print(identity("generic"))
-    print(toStr(identity(42)))
-    print(toStr(applyTwice({ x => x + 1 }, 10)))
-    print(toStr(applyTwice({ x => x * 2 }, 10)))
-    print(toStr(identity[Nat](7)))
-    var zero: () => Nat = { 7 }
-    print(toStr(zero()))
-    print(toStr(Box(5).bump { $ + 1 }))
-    print(toStr(go { 42 }))
-    print(toStr(go() { 7 }))
-    print(toStr(applyOne(3) { x => x + 1 }))
-    print(toStr(Box(3).basePlus(10) { a: Nat, b: Nat => a + b }))
-    var b2 = Box(3).apply { self.value + 1 }
-    print(toStr(b2.value))
-    print(toStr(with(Box(4)) { self.value }))
-    print(toStr(7.run { self * 2 }))
-
     fun fact(n: Nat): Nat = if (n == 0) 1 else n * fact(n - 1)
     print(toStr(fact(5)))
 }
 ```
 
-预期输出：
-
 ```text
-5
-zero
-nonzero
-generic
-42
-12
-40
-7
-7
-6
-42
-7
-4
-13
-3
-4
-14
 120
 ```
 
-## 不透明函数
+## Lambda
 
-`@opaque fun` 声明一个没有定义的函数符号，供证明使用：
+花括号里的 `参数 => 函数体`：
 
 ```subl
-struct R(tag: Nat)
-@opaque fun myPow(a: R, b: R): R
+fun applyFn(f: (Nat) => Nat, x: Nat): Nat = f(x)
 
-axiom myPow(mySqrt2(), myTwo()) = myR()
+fun main(): IO[Null] = do {
+    var inc: (Nat) => Nat = { x => x + 1 }
+    print(toStr(inc(1)))
+    var add: (Nat, Nat) => Nat = { x, y => x + y }
+    print(toStr(add(2, 3)))
+    print(toStr(applyFn({ y => y + 1 }, 10)))
+    var zero: () => Nat = { 7 }
+    print(toStr(zero()))
+}
 ```
 
-- 没有函数体，证明器不会展开它；
-- 可以出现在公理、定理和项里；
-- 运行时如果调用会抛出错误（它只用于证明/建模）；
-- 删除依赖它的公理后，相关定理必须失败。
-
-这是把 `Pow`、抽象实数等对象从“具体表”提升为“不可解释符号”的方式。
-
-## 已验证
-
-- 探针：`target/wiki-verify/functions/main.subl`
-- 命令：
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/functions -o target/wiki-verify/out/functions.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/functions.sir -o target/wiki-verify/out/functions
-node target/wiki-verify/out/functions/main.mjs
+```text
+2
+5
+11
+7
 ```
+
+需要知道的形式：
+
+| 形式 | 含义 |
+|---|---|
+| `{ x => x + 1 }` | 命名的单参数 lambda（类型从上下文推断） |
+| `{ x, y => x + y }` | 两个参数 |
+| `{ 7 }` | 零参 lambda；若期望的是单参函数，则是 `$` |
+| `{ $ * 2 }` | 隐式单参数，名字就是 `$` |
+| `{ x: Nat => x + 1 }` | 显式参数类型——帮推断器一把 |
+
+两个实践提醒：
+
+- 推断有时需要帮忙。参数类型推不出来会报 `E-LAMBDA-PARAM-TYPE` 或
+  `E-CANNOT-INFER`；给参数或变量加注解
+  （`var f: (Nat) => Nat = ...`）即可。
+- 解构参数（`{ (a, b) => ... }`）存在但有限制；在那里写显式类型
+  会被拒绝（`E-DESTRUCTURE-TYPE`）。
+
+## 尾随 lambda（方法风格）
+
+函数带 lambda 参数时，lambda 可以跟在调用后面：
+
+```subl
+// xs 是标准库的 List[Nat]；注意显式类型——它们让推断稳定成功。
+var ys = xs.filter { x: Nat => x != 0 }
+var zs = xs.map { x: Nat => x * 2 }
+```
+
+`xs` 为 `(0, 2, 3)` 时，长度/求和打印 `2` 和 `10`。
+
+> 易踩坑（已实测）：在*没有注解*的列表上写 `xs.filter { $ != 0 }`
+> 会失败，报 `E-DOLLAR-OUTSIDE-POST` / `E-CANNOT-INFER`。
+> 给列表加注解（`var xs: stdlib::List[Nat] = ...`）或给 lambda 参数加类型。
+
+## 接收者块：`apply` / `run`
+
+Kotlin 风格的接收者块让你在块里用 `self`：
+
+```subl
+struct Box(n: Nat)
+
+fun main(): IO[Null] = do {
+    var b = Box(3)
+    var c = b.apply { self.n }
+    print(toStr(c.n))
+    print(toStr(7.run { self * 2 }))
+}
+```
+
+```text
+3
+14
+```
+
+`apply` 返回接收者本身；`run` 返回块的值。块内 `self` 就是接收者。
+
+## 函数当作值
+
+函数名当作值用时，表示函数本身。类型实参可以显式给出：
+`stdlib::ioPure[Nat]`。
+
+## 易踩的坑
+
+- **同一 lambda 参数重名**：`E-DUPLICATE-BINDING`。
+- **空箭头** `{ => 1 }`：`E-LAMBDA-EMPTY-ARROW`。
+- **调用了非函数的东西**：`E-NOT-CALLABLE`。
+- 互递归的每一圈都必须结构递减。

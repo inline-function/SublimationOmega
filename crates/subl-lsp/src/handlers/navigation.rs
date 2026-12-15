@@ -116,6 +116,19 @@ pub fn hover(ir: &IrFile, unit: &UnitKey, doc: &TextDocument, position: Position
         ));
     }
 
+    // Proof bindings (`axiom p`, `@theorem fun h`, `#simp`, `∀ n. …`,
+    // `∃ x = … . …`) resolve hover to the binding's declaration.
+    if let Some(binding) = crate::analysis::proof_binding_at(ir, offset) {
+        let range = doc.range_of(binding.span.start as usize, binding.span.end as usize);
+        return Some(hover_at(
+            binding.label,
+            &binding.name,
+            &binding.detail,
+            None,
+            range,
+        ));
+    }
+
     if let (Some(name), Some(range)) = (token_name.as_deref(), token_range) {
         if let Some(builtin) = crate::builtins::find(name) {
             return Some(hover_at(
@@ -257,7 +270,19 @@ pub fn definition(
         Ok(None) => {}
         Err(_) => return None,
     }
-    let symbol = symbol_at_position(ir, unit, doc, position)?;
+    let symbol = symbol_at_position(ir, unit, doc, position);
+    if symbol.is_none() {
+        if let Some(binding) = crate::analysis::proof_binding_at(ir, offset) {
+            let range = doc.range_of(binding.span.start as usize, binding.span.end as usize);
+            return Some(GotoDefinitionResponse::Scalar(lsp_types::Location {
+                uri: doc.uri.clone(),
+                range,
+            }));
+        }
+    }
+    let Some(symbol) = symbol else {
+        return None;
+    };
     declaration_location(ir, unit, &symbol).map(GotoDefinitionResponse::Scalar)
 }
 
@@ -288,13 +313,21 @@ pub fn references(
         Err(_) => return Vec::new(),
     }
 
-    let Some(symbol) = symbol_at_position(ir, unit, doc, position) else {
-        return Vec::new();
+    let symbol = symbol_at_position(ir, unit, doc, position);
+    let (name, declaration) = match symbol {
+        Some(symbol) => (symbol.simple.clone(), decl_name_span(ir, &symbol)),
+        None => {
+            // Proof bindings (axiom / theorem / strategy / quantifier /
+            // witness names) are resolved through their declaration span.
+            let Some(binding) = crate::analysis::proof_binding_at(ir, offset) else {
+                return Vec::new();
+            };
+            (binding.name, binding.span)
+        }
     };
-    let declaration = decl_name_span(ir, &symbol);
     let local_spans = local_span_set(&model);
     let mut locations = Vec::new();
-    for span in occurrences(ir, &symbol.simple, include_declaration, Some(declaration)) {
+    for span in occurrences(ir, &name, include_declaration, Some(declaration)) {
         if local_spans.contains(&(span.file.0, span.start, span.end)) {
             continue;
         }
@@ -738,6 +771,24 @@ pub fn completion(
         "else", "do", "with", "apply", "run", "True", "False", "Null", "Nat", "Int", "Rat", "Str",
         "Bool", "Any", "Nothing", "forall", "exists",
     ];
+    // ASCII spellings that expand to the Unicode operators the language uses.
+    const UNICODE_SYMBOLS: &[(&str, &str, &str)] = &[
+        ("exists", "∃", "existential quantifier"),
+        ("forall", "∀", "universal quantifier"),
+        ("therefore", "∴", "proof obligation"),
+        ("because", "∵", "proof premise"),
+        ("and", "∧", "conjunction"),
+        ("or", "∨", "disjunction"),
+        ("not", "¬", "negation"),
+        ("implies", "→", "implication"),
+        ("iff", "↔", "biconditional"),
+        ("arrow", "→", "implication"),
+        ("witness", "∃", "existential witness"),
+        ("in", "∈", "membership"),
+        ("ne", "≠", "inequality"),
+        ("le", "≤", "less or equal"),
+        ("ge", "≥", "greater or equal"),
+    ];
     const TYPE_KEYWORDS: &[&str] = &[
         "Nat", "Int", "Rat", "Str", "Bool", "Null", "Any", "Nothing", "IO",
     ];
@@ -755,6 +806,31 @@ pub fn completion(
             detail: Some("keyword".to_string()),
             insert_text: Some((*keyword).to_string()),
             sort_text: Some(format!("3{keyword}")),
+            ..CompletionItem::default()
+        });
+    }
+
+    for (name, symbol, detail) in UNICODE_SYMBOLS {
+        if type_mode {
+            continue;
+        }
+        if !lowered.is_empty()
+            && !name.to_lowercase().starts_with(&lowered)
+            && !symbol.starts_with(&prefix)
+        {
+            continue;
+        }
+        let label = format!("{symbol}  ({name})");
+        if !seen.insert(label.clone()) {
+            continue;
+        }
+        items.push(CompletionItem {
+            label,
+            kind: Some(CompletionItemKind::OPERATOR),
+            detail: Some((*detail).to_string()),
+            filter_text: Some((*name).to_string()),
+            insert_text: Some((*symbol).to_string()),
+            sort_text: Some(format!("1{name}")),
             ..CompletionItem::default()
         });
     }

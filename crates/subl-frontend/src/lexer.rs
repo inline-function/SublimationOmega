@@ -331,3 +331,114 @@ fn keyword(text: &str) -> Option<TokenKind> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyword_table_recognizes_surface_keywords() {
+        for text in [
+            "fun", "struct", "type", "trait", "axiom", "theorem", "def", "defset", "opaque",
+            "diverges", "root", "impure", "mut", "var", "if", "else", "when", "do", "is", "with",
+            "apply", "run", "return", "by", "forall", "exists", "True", "False", "Null",
+        ] {
+            assert!(keyword(text).is_some(), "{text} should be a keyword");
+        }
+    }
+
+    #[test]
+    fn keyword_table_rejects_prefixes_and_unknown_words() {
+        for text in ["functional", "structure", "nullable", "xyz", ""] {
+            assert!(keyword(text).is_none(), "{text} should not be a keyword");
+        }
+    }
+
+    #[test]
+    fn unicode_ident_start_uses_xid_properties() {
+        assert!(is_ident_start('_'));
+        assert!(is_ident_start('a'));
+        assert!(is_ident_start('求'));
+        assert!(is_ident_start('λ'));
+        assert!(!is_ident_start('1'));
+        assert!(!is_ident_start('→'));
+        assert!(!is_ident_start(' '));
+    }
+
+    #[test]
+    fn unicode_ident_continue_allows_digits_after_start() {
+        assert!(is_ident_continue('a'));
+        assert!(is_ident_continue('1'));
+        assert!(is_ident_continue('_'));
+        assert!(is_ident_continue('和'));
+        assert!(!is_ident_continue('→'));
+        assert!(!is_ident_continue('+'));
+    }
+
+    #[test]
+    fn spans_are_byte_offsets_into_the_utf8_source() {
+        let source = "λx → 求和";
+        let tokens = lex(FileId(0), source).tokens;
+        assert_eq!(tokens[0].kind, TokenKind::Ident("λx".to_string()));
+        assert_eq!(&source[tokens[0].span.start as usize..tokens[0].span.end as usize], "λx");
+        let last = tokens.last().expect("eof");
+        assert_eq!(last.kind, TokenKind::Eof);
+        assert_eq!(last.span.start as usize, source.len());
+    }
+
+    #[test]
+    fn eof_span_is_empty_and_at_the_end() {
+        let result = lex(FileId(0), "abc");
+        let eof = result.tokens.last().expect("eof");
+        assert_eq!(eof.kind, TokenKind::Eof);
+        assert_eq!(eof.span.start, 3);
+        assert_eq!(eof.span.end, 3);
+    }
+
+    #[test]
+    fn unterminated_string_token_is_an_error_with_a_span() {
+        let result = lex(FileId(0), "\"abc");
+        assert_eq!(result.diags.len(), 1);
+        let diag = &result.diags[0];
+        assert_eq!(diag.code, "E-LEX-UNTERMINATED-STRING");
+        let span = diag.span.expect("span");
+        assert_eq!(span.start, 0);
+        assert_eq!(span.end, 4);
+        assert!(result
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::Error(_))));
+    }
+
+    #[test]
+    fn unterminated_block_comment_covers_the_whole_tail() {
+        let result = lex(FileId(0), "x /* open");
+        assert_eq!(result.diags.len(), 1);
+        assert_eq!(result.diags[0].code, "E-LEX-UNTERMINATED-COMMENT");
+        let comment = result
+            .tokens
+            .iter()
+            .find(|token| token.kind == TokenKind::Comment)
+            .expect("comment token");
+        assert_eq!(comment.span.start, 2);
+        assert_eq!(comment.span.end, 9);
+    }
+
+    #[test]
+    fn line_comment_excludes_the_newline() {
+        let result = lex(FileId(0), "// note\nx");
+        let comment = &result.tokens[0];
+        assert_eq!(comment.kind, TokenKind::Comment);
+        assert_eq!(comment.span.end, 7);
+        assert_eq!(result.tokens[1].kind, TokenKind::Newline);
+    }
+
+    #[test]
+    fn numbers_keep_their_source_text_in_the_span() {
+        let source = "007 1.25";
+        let tokens = lex(FileId(0), source).tokens;
+        assert_eq!(tokens[0].kind, TokenKind::Nat(7));
+        assert_eq!(&source[0..3], "007");
+        assert_eq!(tokens[2].kind, TokenKind::Rat("1.25".to_string()));
+    }
+}

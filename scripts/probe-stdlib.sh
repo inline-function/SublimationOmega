@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 去 axiom 的 stdlib 探针：把 6 个容器方法契约的后件逐函数转为真证明义务，
-# 结果追加到 docs/spec/proof-log.md，产物留在 /tmp/probe-*。
+# 结果追加到 lasatong/docs/spec/proof-log.md，产物留在 /tmp/probe-*。
 #
 # De-axiomed stdlib probe: turns the 16 container-method postconditions into
 # real proof obligations, per function, and appends the verdict to
-# docs/spec/proof-log.md.
+# lasatong/docs/spec/proof-log.md.
 #
 # 用法 / usage:
 #   scripts/probe-stdlib.sh          # 6 个函数各跑一遍
@@ -61,7 +61,7 @@ run_one() {
   local verdict
   if [ "$code" -eq 0 ]; then verdict="ok"; else verdict="UNPROVEN"; fi
   printf '| %s | probe `%s`（去 axiom） | %s | %ss | `%s` |\n' \
-    "$(date +%Y-%m-%d\ %H:%M)" "$fun" "$verdict" "$((end - start))" "$log" >> docs/spec/proof-log.md
+    "$(date +%Y-%m-%d\ %H:%M)" "$fun" "$verdict" "$((end - start))" "$log" >> lasatong/docs/spec/proof-log.md
   echo "  $fun: $verdict ($((end - start))s) -> $log"
 }
 
@@ -87,4 +87,4 @@ case "$target" in
   *) echo "unknown function: $target" >&2; exit 2 ;;
 esac
 
-echo "done. 汇总见 docs/spec/proof-log.md"
+echo "done. 汇总见 lasatong/docs/spec/proof-log.md"

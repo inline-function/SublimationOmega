@@ -1,79 +1,66 @@
 # Sublimation Omega Wiki
 
-**中文** | [English](en/README.md)
+[中文文档](zh/README.md) · [English documentation](en/README.md)
 
-Sublimation Omega 是一门“把保证写进代码，由编译器检查”的语言。源码先被编译成二进制 IR（`.sir`），再由后端生成可运行的 JavaScript。
+Sublimation Omega 是一门小巧的函数式语言：不可变、纯函数默认必须停机，
+而且你可以把「保证」直接写进源码，让编译器在运行前替你检查。
 
-Sublimation Omega is a language where guarantees live in the source and are checked by the compiler. Source is compiled to a binary IR (`.sir`), then a backend emits runnable JavaScript.
+Sublimation Omega is a small functional language: immutable, pure functions
+must terminate by default, and you can write guarantees directly in the
+source so the compiler checks them before your program runs.
 
----
+## 快速开始 · Quick start
 
-## 中文入口
+```sh
+# 1) 源码 -> 二进制 IR (.sir)
+cargo run -p subl-frontend -- emit <project-dir> -o out.sir
+# 2) IR -> JavaScript
+cargo run -p subl-backend-js -- build out.sir -o out
+# 3) 运行
+node out/main.mjs
+```
 
-- [中文 Wiki](zh/README.md)
-- 第一次接触：从 [快速开始](zh/getting-started.md) 开始，然后读 [基本语法](zh/language/basics.md)。
-- 想确认“某个特性到底能不能用”：看 [当前限制](zh/guides/limitations.md)。
+第一个程序（`main.subl`）· Your first program:
 
-## English entry
+```subl
+fun main(): IO[Null] = print("hello")
+```
 
-- [English Wiki](en/README.md)
-- New to the language? Start with [Getting started](en/getting-started.md), then [Basics](en/language/basics.md).
-- For measured unsupported features, see [Current limitations](en/guides/limitations.md).
-
----
-
-## 目录结构 / Layout
+期望输出 · Expected output:
 
 ```text
-wiki/
-├─ README.md                 # this page
-├─ zh/                       # 中文
-│  ├─ README.md
-│  ├─ getting-started.md
-│  ├─ language/
-│  │  ├─ basics.md
-│  │  ├─ functions.md
-│  │  ├─ types.md
-│  │  ├─ pattern-matching.md
-│  │  ├─ traits.md
-│  │  ├─ contracts.md
-│  │  ├─ proofs.md
-│  │  ├─ modules.md
-│  │  └─ effects.md
-│  ├─ guides/
-│  │  ├─ standard-library.md
-│  │  ├─ errors.md
-│  │  └─ limitations.md
-│  └─ tools/
-│     ├─ cli.md
-│     └─ examples.md
-└─ en/                       # English, same structure
+hello
 ```
 
-## 验证说明 / Verification
+完整入门教程见 · Full getting-started guide:
+[中文](zh/getting-started.md) · [English](en/getting-started.md)
 
-本 wiki 于 **2026-12-07** 在仓库当前代码上实测：
+## 页面索引 · Page index
 
-- 用 `cargo run -q -p subl-frontend -- check` 检查类型、契约、证明与诊断。
-- 用 `cargo run -q -p subl-frontend -- emit` + `cargo run -q -p subl-backend-js -- build` + `node` 运行程序。
-- 探针放在 `target/wiki-verify/`（已被 git 忽略）。
+| 主题 · Topic | 中文 | English |
+|---|---|---|
+| 入门 Getting started | [开始](zh/getting-started.md) | [Getting started](en/getting-started.md) |
+| 基础 Basics | [基础](zh/language/basics.md) | [Basics](en/language/basics.md) |
+| 类型 Types | [类型](zh/language/types.md) | [Types](en/language/types.md) |
+| 函数与 lambda Functions & lambdas | [函数](zh/language/functions.md) | [Functions](en/language/functions.md) |
+| 模式匹配 Pattern matching | [模式匹配](zh/language/pattern-matching.md) | [Pattern matching](en/language/pattern-matching.md) |
+| Trait 与扩展 Traits & extensions | [Trait](zh/language/traits.md) | [Traits](en/language/traits.md) |
+| 模块 Modules | [模块](zh/language/modules.md) | [Modules](en/language/modules.md) |
+| 效果与 IO Effects & IO | [效果](zh/language/effects.md) | [Effects](en/language/effects.md) |
+| 契约 Contracts | [契约](zh/language/contracts.md) | [Contracts](en/language/contracts.md) |
+| 证明 Proofs | [证明](zh/language/proofs.md) | [Proofs](en/language/proofs.md) |
+| 标准库 Standard library | [标准库](zh/guides/standard-library.md) | [Standard library](en/guides/standard-library.md) |
+| 错误码 Error codes | [错误码](zh/guides/errors.md) | [Error codes](en/guides/errors.md) |
+| 限制 Limitations | [限制](zh/guides/limitations.md) | [Limitations](en/guides/limitations.md) |
+| CLI 工具 CLI tools | [工具](zh/tools/cli.md) | [CLI tools](en/tools/cli.md) |
+| 示例导览 Examples tour | [示例](zh/tools/examples.md) | [Examples](en/tools/examples.md) |
 
-`docs/` 中的旧说明可能过时；发生冲突时，本 wiki 以当前编译器的实际行为为准。每页末尾都给出该页示例的探针和验证命令。
+## 这套文档怎么读 · How to read this wiki
 
-All complete examples were compiled and run against the current compiler on **2026-12-07**; inline fragments are excerpts from those probes. Where old `docs/` disagree with the compiler, this wiki follows the compiler.
-
-## 发布到 GitHub Wiki / Publishing
-
-`wiki/` 是唯一源文件。同步到 GitHub Wiki：
-
-```powershell
-git clone https://github.com/inline-function/SublimationOmega.wiki.git target/github-wiki  # 首次
-node scripts/sync-github-wiki.js
-git -C target/github-wiki add -A
-git -C target/github-wiki commit -m "Sync wiki"
-git -C target/github-wiki push
-```
-
-脚本把 `zh/...` / `en/...` 映射成 `zh-...` / `en-...` 页面，并生成 `Home.md`、`_Sidebar.md` 和 `_Footer.md`；页面内的相对链接会自动改写。
-
-`wiki/` is the single source. To publish, run the commands above from the repository root. The script maps `zh/...` and `en/...` to `zh-...` / `en-...` pages, generates `Home.md`, `_Sidebar.md`, `_Footer.md`, and rewrites relative links.
+- 每页都很短，例子都尽量小，并且给出期望输出。
+- Every page is short; examples are kept tiny and show expected output.
+- 本 Wiki 从零编写。所有代码片段都对照仓库源码（`stdlib/`、`crates/`、
+  `tests/conformance/`）核对过，关键输出实际运行（前端 → IR → JS 后端 → Node）验证过。
+- This wiki is written from scratch. Snippets were checked against the
+  repository sources (`stdlib/`, `crates/`, `tests/conformance/`) and key
+  outputs were verified by actually running them (frontend → IR → JS backend → Node).

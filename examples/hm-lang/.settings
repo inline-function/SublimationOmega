@@ -1,0 +1,3 @@
+mount stdlib /root/workspace/SublimationOmega/stdlib
+budget 20000
+steps 300000

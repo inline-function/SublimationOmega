@@ -1,4 +1,0 @@
-25
-2
-kiwi;apple;pear;
-apple

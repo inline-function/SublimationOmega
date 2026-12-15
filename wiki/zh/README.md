@@ -1,69 +1,59 @@
-# Sublimation Omega 语言 Wiki（中文）
+# Sublimation Omega 中文 Wiki
 
-[English](../en/README.md) | **中文**
+[English version](../en/README.md) · [Wiki 首页](../README.md) · [快速入门](getting-started.md)
 
-Sublimation Omega 是一门“把保证写进代码、由编译器检查”的语言。它既能编译成 JavaScript 真正运行，也能把前提、结论和约束写成命题，让编译器检查推理是否成立。
+欢迎！这套文档用很白话的方式、从零教你 Sublimation Omega，
+例子都很小，而且都能直接跑。
 
-> 本页及整个中文 Wiki 依据 **2026-12-07** 的仓库当前编译器实测编写。旧 `docs/` 可能过时；如果两者冲突，以本 Wiki 记录的实测行为为准。
+一句话理解这门语言：它是一门小小的函数式语言——值创建后不改变，
+普通函数必须能停机，所有 IO 效果（打印、读写文件、联网）都被包进一个
+明确的 `IO[T]`「说明书」里，只在程序最外层真正执行。在此之上，你还可以
+给函数贴上小的逻辑保证（契约），让编译器运行前帮你检查。
 
-## 先读哪几页
+## 从哪看起
 
-1. [快速开始](getting-started.md)：装好 Rust / Node，跑通第一个程序。
-2. [基本语法](language/basics.md)：值、`var`、`do`、运算。
-3. [函数](language/functions.md)：函数体、泛型、lambda、尾随 lambda。
-4. [类型](language/types.md)：基础类型、结构体、联合、泛型。
-5. [模式匹配](language/pattern-matching.md)：`when`、`is`、守卫、穷尽性。
-6. [契约](language/contracts.md) 与 [证明](language/proofs.md)：前置/后置条件、`∵ ∴`、策略。
-7. [模块](language/modules.md) 与 [IO](language/effects.md)：目录模块、`mount`、`do` / `<-`。
-8. [标准库](guides/standard-library.md)、[常见错误](guides/errors.md)、[当前限制](guides/limitations.md)。
+- 第一次来？先看[快速入门](getting-started.md)。
+- 准备学语言本身：
+  - [基础](language/basics.md)——值、注释、`main`、`print`/`toStr`
+  - [类型](language/types.md)——`Nat`/`Int`/`Rat`、结构体、联合、泛型
+  - [函数与 lambda](language/functions.md)
+  - [模式匹配](language/pattern-matching.md)——`when`、`is`、穷尽性
+  - [Trait 与扩展](language/traits.md)
+  - [模块](language/modules.md)——目录即模块、`.settings`、`mount`
+  - [效果与 IO](language/effects.md)——`do`、`<-`、文件、并行
+- 这门语言最特别的部分：[契约](language/contracts.md)与[证明](language/proofs.md)
+  ——写得很温和，不需要数学学位。
+- 参考与导览：
+  [标准库](guides/standard-library.md)、
+  [错误码](guides/errors.md)、
+  [限制](guides/limitations.md)、
+  [CLI 工具](tools/cli.md)、
+  [示例导览](tools/examples.md)。
 
-## 页面
+## 一个程序长什么样
 
-| 页面 | 内容 |
-|---|---|
-| [快速开始](getting-started.md) | 安装、`check` / `emit` / `build`、运行 |
-| [基本语法](language/basics.md) | 注释、值、变量、字符串、运算、`do` |
-| [函数](language/functions.md) | 函数声明、泛型、lambda、接收者函数 |
-| [类型](language/types.md) | `Nat` / `Int` / `Rat`、结构体、联合、元组 |
-| [模式匹配](language/pattern-matching.md) | `when`、`is`、守卫、类型分支、穷尽性 |
-| [trait 与扩展函数](language/traits.md) | trait、witness、泛型约束、trait 继承 |
-| [契约](language/contracts.md) | 前后条件、`$` / `$n`、结构体约束 |
-| [证明语句](language/proofs.md) | `axiom`、`∵ ∴`、策略、`@theorem` |
-| [模块](language/modules.md) | 目录模块、`.settings`、`.subs` |
-| [IO 与 do](language/effects.md) | `IO[T]`、`do`、`<-`、文件/标准输入 |
-| [标准库](guides/standard-library.md) | `List` / `Option` / `Result` / `Set` / `Map` / `Math` / `String` |
-| [常见错误与诊断](guides/errors.md) | 实测错误码、消息与修复方向 |
-| [当前限制](guides/limitations.md) | 实测不支持的写法与替代方案 |
-| [命令行工具](tools/cli.md) | `subl-frontend` / `subl-backend-js` |
-| [示例](tools/examples.md) | `examples/` 导览与运行方式 |
+程序是一个装着 `.subl` 文件的目录。编译是一条流水线：
 
-## 一个最小程序
+```text
+.subl 源码 --(subl-frontend)--> 二进制 IR (.sir) --(subl-backend-js)--> JavaScript --(node)--> 运行
+```
+
+第一天就要记住的约定：入口是一个叫 `main` 的函数，它返回一个 IO 动作：
 
 ```subl
 fun main(): IO[Null] = print("hello")
 ```
 
-```powershell
-cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
-cargo run -q -p subl-backend-js -- build hello.sir -o dist
-node dist/main.mjs
-```
-
-预期输出：
-
 ```text
 hello
 ```
 
-## 这个 Wiki 怎么保证可信
+这里的 `print` 是内置函数，它返回的 `IO[Null]` 值只是一张「等会儿要打印」
+的说明书；只有因为它是 `main` 的返回值，运行时才真正执行它。
+「说明书 vs 真正执行」这个小想法是整门语言的心脏，见[效果与 IO](language/effects.md)。
 
-- 每个语言特性都至少有一个实际跑通的例子。
-- 示例不是只读源码推断出来的；用前端检查、后端生成、`node` 运行三步验证。
-- 失败或不确定的特性不写成“已支持”，而是放进[当前限制](guides/limitations.md)。
-- 每页末尾给出探针目录和验证命令。探针位于 `target/wiki-verify/`（git 已忽略）。
+## 先说清楚的态度
 
-参考入口：
-
-- 仓库 [README](../../README.md)
-- [examples/](../../examples/)
-- [tests/conformance/](../../tests/conformance/)
+本文档写的是编译器今天真实的行为。语言有棱角的地方（编译不过、
+证明器暂时证不出的情况）我们会直说，主要集中在[限制](guides/limitations.md)
+和[错误码](guides/errors.md)两页。

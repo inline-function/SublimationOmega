@@ -1,0 +1,27 @@
+[package]
+name = "subl-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Subl build tool and package manager (the cargo of Sublimation Omega)"
+
+[lib]
+name = "subl_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "subl"
+path = "src/main.rs"
+
+[dependencies]
+subl-frontend = { path = "../subl-frontend" }
+subl-backend-js = { path = "../subl-backend-js" }
+subl-backend-llvm = { path = "../subl-backend-llvm" }
+subl-ir = { path = "../subl-ir" }
+clap = { workspace = true }
+anyhow = { workspace = true }
+blake3 = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

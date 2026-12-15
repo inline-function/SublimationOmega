@@ -1,344 +1,125 @@
-# 证明语句
+# 证明（温和入门）
 
-[返回中文 Wiki](../README.md) | [English](../../en/language/proofs.md)
+[English](../../en/language/proofs.md) · [契约](contracts.md)
 
-> 本页代码在 `target/wiki-verify/proofs/` 跑通。
+这一页写给从没写过证明的读者。好消息：在 Sublimation Omega 里大多数
+证明就一行，繁琐步骤由编译器的证明器替你做。把证明器想象成一台
+认真的逻辑计算器：你说清楚什么应该成立，它来核对。
 
-Sublimation Omega 把命题也写进源码。编译器会尝试从已有事实推出你写的结论；推不出来就报错。
-
-> 本页只讲**怎么用**，不讲证明器内部算法。
-
-## `axiom`：引入事实
+## 最小的证明：事实进来，结论出去
 
 ```subl
-axiom p
-axiom p → q
-```
-
-`axiom` 可以写在函数体里（局部事实），也可以写在文件顶层（全局事实）：
-
-```subl
-axiom globalFact
-
-fun useGlobal(): Null {
-    ∴ globalFact
-}
-```
-
-## `∴`：断言结论
-
-```subl
-axiom p
-axiom p → q
-∴ q
-```
-
-编译器会检查：从当前上下文（`axiom`、分支事实、契约后件等）能否推出 `q`。
-
-## `∵ ... ∴ ...`：给出前提
-
-普通写法：
-
-```subl
-∵ p ∴ q
-```
-
-用于定理形式时，先写量化的定理，再写前提：
-
-```subl
-∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-  n : Int, n > 0
-∴ n + n > 0
-```
-
-> `∵ a, b ∴ c` 这种“多个普通事实”的写法当前不会自动当成蕴含链；请拆成 `∵ a ∴ b` 再 `∵ b ∴ c`，或使用量化的定理形式。
-
-## 常用符号
-
-| 写法 | 含义 |
-|---|---|
-| `→` | 蕴含 |
-| `∧` | 且 |
-| `∨` | 或 |
-| `¬` | 非 |
-| `↔` | 当且仅当 |
-| `∀ n. ...` | 对所有 n |
-| `∃ k. ...` | 存在 k |
-| `x : T` | x 的类型是 T |
-| `a = b` / `a ≠ b` | 相等 / 不等 |
-| `a <= b` / `a >= b` | 大小关系 |
-| `e ∈ xs` | 成员关系 |
-
-例子：
-
-```subl
-fun structure(): Null {
-    axiom a ∧ b
-    ∴ a
-    ∴ a ∨ b
-    ∴ a → a
-}
-```
-
-## 量词
-
-全称实例化：
-
-```subl
-axiom ∀ n. (n : Nat) → n >= 0
-∴ 3 >= 0
-```
-
-存在见证可以自动搜索：
-
-```subl
-∴ ∃ k. (k : Nat) ∧ k + 1 = 2
-```
-
-也可以显式给出见证。注意它是**独立证明语句**，前面不能加 `∴`：
-
-```subl
-∃ x = mySqrt2(), y = mySqrt2(), z = myR() .
-  myIrrational(x) = 1 ∧ myPow(x, y, z) = 1
-```
-
-多绑定用逗号；绑定值可以是任意表达式，也可以是自定义类型。
-
-## 类型命题
-
-```subl
-var n: Nat = 1
-∴ n : Int
-∴ n : Any
-```
-
-## 策略
-
-在语句前写 `#策略名[命题]`：
-
-```subl
-#simp[3 * 2 + 6 = 12]
-#linarith[1 + 1 = 2]
-#auto[p]
-#ring[2 * 2 = 4]
-#peano[∀ k. (k : Nat) → k + 0 = k]
-#cases[∀ b. (b : Bool) → b = True ∨ b = False]
-```
-
-以上策略实测通过。失败会得到 `E-STRATEGY-FAIL`，并附带下一步建议。
-
-- `#simp` 会做字面计算，并展开当前作用域里可见的函数定义（包括 `when` 分支），但不会做量词消解或一般搜索。
-- `#peano` 对内置 `Nat` 做归纳；对自定义 ADT（如 `type MyNat = Zero | Succ`）也会按构造子做结构归纳。
-- `#cases` 对 ADT / 结构体做分情况：`Bool` 字段拆成 `True` / `False`，并加入字段投影等式。
-
-## 谓词归纳
-
-命题参数可以应用到项上，因此可以声明通用归纳原理：
-
-```subl
-struct Zero
-struct Succ(pred: MyNat)
-type MyNat = Zero | Succ
-
-fun myAdd(a: MyNat, b: MyNat): MyNat = when(a) {
-    Zero -> b
-    is Succ(p) -> Succ(myAdd(p, b))
-}
-
-axiom ∀@P. P(Zero) →
-    (∀ n. (n : MyNat) → P(n) → P(Succ(n))) →
-    ∀ n. (n : MyNat) → P(n)
-
-fun main(): IO[Null] {
-    #induct[∀ n. (n : MyNat) → myAdd(n, Zero) = n]
-    print("ok")
-}
-```
-
-`P(Zero)`、`P(n)`、`P(Succ(n))` 是谓词参数应用。`#induct` 会把 `P(t)` 实例化成目标谓词，证明 base / step 后接受结论。没有声明 `∀@P` 归纳公理时，`#induct` 会失败。
-
-## 自动归纳
-
-简单的一元自然数目标可以直接断言，编译器会尝试归纳：
-
-```subl
-axiom p
-∴ ∀ k. (k : Nat) → 2 * k >= k
-```
-
-## 证明级分支
-
-### `if [P]`
-
-```subl
-axiom p
-if [p] {
-    axiom q
-} else {
-    axiom q
-}
-∴ q
-```
-
-### `when [P ∨ Q]`
-
-```subl
-axiom p
-when[p ∨ q] {
-    p -> { axiom r }
-    q -> { axiom r }
-}
-∴ r
-```
-
-两个分支都能建立 `r`，所以分支之后 `r` 成立。
-
-## `@theorem`：注册定理
-
-```subl
-@theorem
-fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
-    axiom True
-}
-```
-
-注册后可以按量化的前后件形式复用：
-
-```subl
-axiom n : Int
-axiom n > 0
-∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-  n : Int, n > 0
-∴ n + n > 0
-```
-
-## 失败时
-
-```subl
-fun main(): IO[Null] {
-    ∴ 1 = 2
-    print("x")
-}
-```
-
-会得到：
-
-```text
-Error[E-CANNOT-PROVE]: 无法证明 `∴` 后的结论
-```
-
-这不是“运行时异常”，而是编译期证明失败。补充 `axiom`、拆分步骤，或使用合适的策略。
-
-## 完整例子
-
-```subl
-// 顶层 axiom 是全局事实。
-axiom globalFact
-
-fun useGlobal(): Null {
-    ∴ globalFact
-}
-
-fun basic(): Null {
+fun main(): IO[Null] = do {
     axiom p
     axiom p → q
-    ∵ p ∴ q
-}
-
-fun structure(): Null {
-    axiom a ∧ b
-    ∴ a
-    ∴ a ∨ b
-    ∴ a → a
-}
-
-fun quantifiers(): Null {
-    axiom ∀ n. (n : Nat) → n >= 0
-    ∴ 3 >= 0
-    ∴ ∃ k. (k : Nat) ∧ k + 1 = 2
-}
-
-fun strategies(): Null {
-    axiom p
-    #simp[3 * 2 + 6 = 12]
-    #linarith[1 + 1 = 2]
-    #auto[p]
-    #ring[2 * 2 = 4]
-    #peano[∀ k. (k : Nat) → k + 0 = k]
-    #cases[∀ b. (b : Bool) → b = True ∨ b = False]
-    ∴ ∀ k. (k : Nat) → 2 * k >= k
-}
-
-fun typing(): Null {
-    var n: Nat = 1
-    ∴ n : Int
-    ∴ n : Any
-}
-
-fun branch(): Null {
-    axiom p
-    if [p] {
-        axiom q
-    } else {
-        axiom q
-    }
     ∴ q
-}
-
-fun split(): Null {
-    axiom p
-    when[p ∨ q] {
-        p -> { axiom r }
-        q -> { axiom r }
-    }
-    ∴ r
-}
-
-@theorem
-fun doublePos(n: Int)<n > 0>: Null<n + n > 0> {
-    axiom True
-}
-
-fun main(): IO[Null] = do {
-    basic()
-    useGlobal()
-    structure()
-    quantifiers()
-    strategies()
-    typing()
-    branch()
-    split()
-
-    axiom n : Int
-    axiom n > 0
-    ∵ ∀ n. (n : Int) → n > 0 → n + n > 0,
-      n : Int, n > 0
-    ∴ n + n > 0
-
-    axiom x : Int
-    axiom y : Int
-    axiom x <= y
-    axiom y <= x
-    ∴ x = y
-
     print("ok")
 }
 ```
-
-预期输出：
 
 ```text
 ok
 ```
 
-## 已验证
+这样读：「假定 `p`……假定 `p → q`……所以 `q`。」`∴`（因此）后面是
+一条*义务*：证明器推不出 `q`，编译就过不了关，会报 `E-CANNOT-PROVE`。
 
-- 探针：`target/wiki-verify/proofs/main.subl`
-- 符号补充探针：`target/wiki-verify/proofs-extra2/`（`¬`、`↔`、`∈`、`≠`）
-- 命令：
+你已经见过其他部件：
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/proofs -o target/wiki-verify/out/proofs.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/proofs.sir -o target/wiki-verify/out/proofs
-node target/wiki-verify/out/proofs/main.mjs
+- `axiom P`——告诉证明器「把 P 当作已知事实」。这是*你*作的承诺。
+  `subl-frontend axioms <路径>` 会列出顶层 axiom，让承诺保持可见。
+  请节制、诚实地使用。
+- `∴ P`——「现在，用作用域里的事实证明 P」。（类似断言。）
+
+## 定理：打包好的证明
+
+`@theorem` 函数返回 `Null<命题>`：它全部的活儿就是那个命题，运行时
+会被擦除（证明不执行）。函数体里的策略（如 `#ring`）告诉证明器怎么搜：
+
+```subl
+@theorem
+fun addComm(a: Nat, b: Nat): Null<a + b = b + a> {
+    #ring[a + b = b + a]
+}
 ```
+
+`#ring` 对环表达式做归一化，所以交换律一步就好。标准库
+`stdlib/theorems.subl` 里就有五条这样的定理
+（`addComm`、`addAssoc`、`addZero`、`mulOne`、`mulZero`）。
+
+## 算术矛盾（Farkas）
+
+线性算术目标由 Farkas 风格引擎处理：找假设的非负组合，推出矛盾。
+
+```subl
+fun impossible(x: Int, y: Int, z: Int)<x <= y ∧ y <= z ∧ z < x>: Nat<False> = 0
+```
+
+`x ≤ y ≤ z < x` 不可能成立，所以 `<False>`（推出任何东西）成立。
+「这些假设自相矛盾」类目标就是这样证的。
+
+## 量词
+
+命题可以带量词：`∀ n. (n : Nat) → n >= 0`（「对每个自然数 `n`……」）、
+`∃ k. …`（「存在 `k` 使得……」），甚至唯一存在 `∃! x. …`。
+全称目标有个常用诀窍：把目标写成契约，函数体只给一句 `axiom True`，
+归纳/量词的活儿由证明器做：
+
+```subl
+fun doubleNonneg()<∀ n. (n : Nat) → 2 * n >= n>: Null {
+    axiom True
+}
+```
+
+## 策略名字
+
+证明体里用 `#名字[目标]` 语句。当前注册表
+（`crates/subl-frontend/src/strategy.rs`）有十六个：
+
+| 策略 | 行为（简述） |
+|---|---|
+| `#simp` | 化简 / 归一化 |
+| `#rw` | 用事实重写 |
+| `#ring` | 环归一化（交换环恒等式） |
+| `#linarith` | 线性算术 |
+| `#omega` | 整数/Nat 算术 |
+| `#decide` | 有界判定过程 |
+| `#cases` | 分情况 |
+| `#induction` | 归纳 |
+| `#inst` | 实例化假设 |
+| `#apply` | 应用已知蕴含 |
+| `#contradiction` | 推出矛盾 |
+| `#split` | 拆合取 |
+| `#intro` | 引入蕴含前提 |
+| `#exact` | 事实精确匹配 |
+| `#auto` | 依次尝试证明引擎（仅默认 profile） |
+| `#blast` | 激进搜索（仅默认 profile） |
+
+Profile：项目（或子树里的 `.settings`）可声明 `profile kernel`。
+kernel 模块里禁用 `#auto`、`#blast`（`E-STRATEGY-NOT-IN-PROFILE`）
+——基础库代码必须说清用的是哪个策略。用 `subl-frontend profiles <目录>`
+审计任意项目。
+
+## `prove` 风格块与存在量词
+
+证存在命题时，在块里用 `∃ x = v . P` 证明语句给出 witness；
+*用*存在命题时，`obtain` 消去它，引入一个新名字和它的性质。
+也有单表达式形式：`{ p by { …证明… } => 函数体 }` 先证 `p`，
+再在 `p` 的作用域里求值 `函数体`。
+
+## 证明器今天不做的事
+
+- 非线性算术目标，比如带变量指数的 `n * n` 恒等式——
+  `E-STRATEGY-FAIL` / `E-CANNOT-PROVE`。
+- 对任意用户递归函数的任意归纳；某些容器引理目前仍靠体内 `axiom`
+  撑着（见 `stdlib/list.subl` 头部注释——文件诚实地写明了哪些后件
+  已证明、哪些是假设）。
+- 没有由内核检查的证明*项*：证明器只回答是/否（带内部证书）。
+  `formal/` 里的 Lean 形式化建模的是核心语言语义，不是这个搜索过程。
+
+## 新手清单
+
+1. 用 `∴` 或契约说清目标。
+2. 搜集事实：`axiom`、你调过的函数的契约、分支条件。证明器自动看得见。
+3. 卡住了就加策略提示（`#ring`、`#linarith`、`#auto`）。
+4. 还不行就缩小目标——用 `∧` 拆开或放弱——而不是加强 `axiom`。

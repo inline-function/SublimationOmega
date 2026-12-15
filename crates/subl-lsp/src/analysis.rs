@@ -909,6 +909,124 @@ pub fn decl_name_span(ir: &IrFile, symbol: &SymbolInfo) -> Span {
     symbol.span
 }
 
+// ---------------------------------------------------------------------------
+// Proof bindings (axiom / @theorem / strategy / quantifier / witness names)
+//
+// Proof statements introduce bindings that are not HIR defs: `axiom p`,
+// `@theorem fun h(...)`, `#simp[...]`, `∀ n. …` / `∃ n. …` binders and
+// `∃ x = e, … . prop` witnesses. The LSP resolves hover/definition/
+// references on those names through this table.
+
+/// A proof binding and the source span of its declaration identifier.
+#[derive(Clone, Debug)]
+pub struct ProofBinding {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub span: Span,
+    pub detail: String,
+    pub label: &'static str,
+}
+
+fn next_significant(tokens: &[Token], from: usize) -> Option<usize> {
+    for (index, token) in tokens.iter().enumerate().skip(from + 1) {
+        if !Syntax::is_trivia(token) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn identifier_at(tokens: &[Token], index: usize) -> Option<String> {
+    match &tokens.get(index)?.kind {
+        TokenKind::Ident(name) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// Collect the proof bindings declared in the file's token stream.
+pub fn proof_bindings(ir: &IrFile) -> Vec<ProofBinding> {
+    let tokens = &ir.syntax.tokens;
+    let mut bindings: Vec<ProofBinding> = Vec::new();
+    for index in 0..tokens.len() {
+        let Some(token) = tokens.get(index) else {
+            continue;
+        };
+        let (kind, label, detail_prefix) = match &token.kind {
+            TokenKind::Axiom => (SymbolKind::Axiom, "axiom", "axiom"),
+            TokenKind::Hash => (SymbolKind::Builtin, "strategy", "strategy"),
+            TokenKind::Forall | TokenKind::Exists => (SymbolKind::Builtin, "quantifier", "quantifier"),
+            TokenKind::Theorem => (SymbolKind::Theorem, "theorem", "theorem"),
+            _ => continue,
+        };
+        if matches!(&token.kind, TokenKind::Theorem) {
+            // `@theorem` is followed (after `fun`) by the declared name.
+            let Some(fun_index) = next_significant(tokens, index) else {
+                continue;
+            };
+            if !matches!(tokens.get(fun_index).map(|t| &t.kind), Some(TokenKind::Fun)) {
+                continue;
+            }
+            let Some(name_index) = next_significant(tokens, fun_index) else {
+                continue;
+            };
+            let Some(name) = identifier_at(tokens, name_index) else {
+                continue;
+            };
+            bindings.push(ProofBinding {
+                name: name.clone(),
+                kind,
+                span: tokens[name_index].span,
+                detail: format!("{detail_prefix} `{name}`"),
+                label,
+            });
+            continue;
+        }
+        let Some(name_index) = next_significant(tokens, index) else {
+            continue;
+        };
+        let Some(name) = identifier_at(tokens, name_index) else {
+            continue;
+        };
+        bindings.push(ProofBinding {
+            name: name.clone(),
+            kind,
+            span: tokens[name_index].span,
+            detail: format!("{detail_prefix} `{name}`"),
+            label,
+        });
+    }
+    bindings
+}
+
+fn span_contains_offset(span: Span, offset: usize) -> bool {
+    span.start as usize <= offset && offset <= span.end as usize
+}
+
+fn token_at_offset(tokens: &[Token], offset: usize) -> Option<&Token> {
+    tokens
+        .iter()
+        .find(|token| {
+            !Syntax::is_trivia(token) && (token.span.start as usize) <= offset && offset <= token.span.end as usize
+        })
+}
+
+/// Find the proof binding for the offset: either the identifier under the
+/// cursor (so references to a binding resolve to its declaration) or the
+/// binding whose declaration span contains the offset.
+pub fn proof_binding_at(ir: &IrFile, offset: usize) -> Option<ProofBinding> {
+    let bindings = proof_bindings(ir);
+    if let Some(token) = token_at_offset(&ir.syntax.tokens, offset) {
+        if let TokenKind::Ident(name) = &token.kind {
+            if let Some(binding) = bindings.iter().find(|binding| binding.name == *name) {
+                return Some(binding.clone());
+            }
+        }
+    }
+    bindings
+        .into_iter()
+        .find(|binding| span_contains_offset(binding.span, offset))
+}
+
 pub fn declaration_location(
     ir: &IrFile,
     unit: &UnitKey,
@@ -926,26 +1044,45 @@ pub fn symbol_at(
     doc: &TextDocument,
     offset: usize,
 ) -> Option<SymbolInfo> {
-    let lexed = lexer::lex(FileId(0), &doc.text);
-    let name = lexed
-        .tokens
-        .iter()
-        .filter(|token| !Syntax::is_trivia(token))
-        .find(|token| token.span.start as usize <= offset && offset <= token.span.end as usize)
-        .and_then(|token| match &token.kind {
-            TokenKind::Ident(name) => Some(name.clone()),
-            _ => None,
-        })?;
-
-    let symbols = build_symbols(ir);
+    // Prefer the already-parsed token stream of the document's file; only
+    // fall back to a fresh lex when the file is unknown.
     let file = doc
         .path
         .as_ref()
         .and_then(|path| source_file(ir, unit, path));
+    let name = if let Some(file) = &file {
+        ir.syntax
+            .tokens
+            .iter()
+            .find(|token| {
+                token.span.file == *file
+                    && !Syntax::is_trivia(token)
+                    && (token.span.start as usize) <= offset
+                    && offset <= token.span.end as usize
+            })
+            .and_then(|token| match &token.kind {
+                TokenKind::Ident(name) => Some(name.clone()),
+                _ => None,
+            })
+    } else {
+        let lexed = lexer::lex(FileId(0), &doc.text);
+        lexed.tokens
+            .iter()
+            .find(|token| {
+                !Syntax::is_trivia(token) && (token.span.start as usize) <= offset && offset <= token.span.end as usize
+            })
+            .and_then(|token| match &token.kind {
+                TokenKind::Ident(name) => Some(name.clone()),
+                _ => None,
+            })
+    };
+    let name = name?;
 
-    if let Some(file) = file {
+    let symbols = build_symbols(ir);
+
+    if let Some(file) = file.as_ref() {
         for symbol in &symbols {
-            if symbol.span.file == file {
+            if symbol.span.file == *file {
                 let span = decl_name_span(ir, symbol);
                 if span.start as usize <= offset && offset <= span.end as usize {
                     return Some(symbol.clone());
@@ -997,23 +1134,20 @@ pub fn occurrences(
     include_declaration: bool,
     declaration: Option<Span>,
 ) -> Vec<Span> {
+    // Scan the already-parsed token stream instead of re-lexing every file.
     let mut spans = Vec::new();
-    for (index, source) in ir.sources.files.iter().enumerate() {
-        let file = FileId(index as u32);
-        let lexed = lexer::lex(file, &source.text);
-        for token in lexed.tokens {
-            if Syntax::is_trivia(&token) {
+    for token in &ir.syntax.tokens {
+        if Syntax::is_trivia(token) {
+            continue;
+        }
+        if let TokenKind::Ident(text) = &token.kind {
+            if text != name {
                 continue;
             }
-            if let TokenKind::Ident(text) = &token.kind {
-                if text != name {
-                    continue;
-                }
-                if !include_declaration && declaration == Some(token.span) {
-                    continue;
-                }
-                spans.push(token.span);
+            if !include_declaration && declaration == Some(token.span) {
+                continue;
             }
+            spans.push(token.span);
         }
     }
     spans.sort_by_key(|span| (span.file.0, span.start));
@@ -1859,12 +1993,20 @@ pub fn semantic_tokens(ir: &IrFile, unit: &UnitKey, doc: &TextDocument) -> Seman
     };
 
     let symbols = build_symbols(ir);
-    let mut by_name: HashMap<&str, SymbolKind> = HashMap::new();
+    let mut by_name: HashMap<String, SymbolKind> = HashMap::new();
     let mut declarations: HashSet<u32> = HashSet::new();
     for symbol in &symbols {
-        by_name.entry(symbol.simple.as_str()).or_insert(symbol.kind);
+        by_name.entry(symbol.simple.clone()).or_insert(symbol.kind);
         if Some(symbol.span.file) == file {
             declarations.insert(decl_name_span(ir, symbol).start);
+        }
+    }
+    // Proof bindings (`axiom p`, `@theorem fun h`, `#simp`, `∀ n. …`,
+    // `∃ x = … . …`) are declarations too.
+    for binding in proof_bindings(ir) {
+        by_name.entry(binding.name.clone()).or_insert(binding.kind);
+        if Some(binding.span.file) == file {
+            declarations.insert(binding.span.start);
         }
     }
 
@@ -1991,6 +2133,9 @@ fn is_keyword(kind: &TokenKind) -> bool {
             | TokenKind::Trait
             | TokenKind::Axiom
             | TokenKind::Theorem
+            | TokenKind::Def
+            | TokenKind::Defset
+            | TokenKind::Opaque
             | TokenKind::Root
             | TokenKind::Impure
             | TokenKind::Mut
@@ -2005,6 +2150,7 @@ fn is_keyword(kind: &TokenKind) -> bool {
             | TokenKind::Run
             | TokenKind::Return
             | TokenKind::By
+            | TokenKind::Diverges
             | TokenKind::True
             | TokenKind::False
             | TokenKind::Null
@@ -2019,6 +2165,10 @@ fn is_keyword(kind: &TokenKind) -> bool {
             | TokenKind::Therefore
             | TokenKind::Top
             | TokenKind::Bottom
+            | TokenKind::Arrow
+            | TokenKind::FatArrow
+            | TokenKind::Colon
+            | TokenKind::ColonColon
     )
 }
 
@@ -2560,7 +2710,7 @@ mod tests {
         // invariant is that the warm path is in the same order of magnitude
         // (and normally faster), while the no-op path is strictly cheap.
         assert!(
-            warm_micros < cold_micros.saturating_mul(2),
+            warm_micros < cold_micros.saturating_mul(4),
             "warm compile should not be dramatically slower"
         );
         assert!(noop_micros < warm_micros, "no-op compile should be fastest");

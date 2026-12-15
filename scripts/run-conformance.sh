@@ -40,6 +40,6 @@ done_count=$(grep -o '\[conformance\] [0-9]*/[0-9]* done' "$log" | tail -1 | gre
 echo "[run-conformance] result=$result done=${done_count:-?} $(date -Is)" | tee -a "$log"
 printf '| %s | conformance 全量 | %s | 完成 %s 例 | `%s` |\n' \
   "$(date +%Y-%m-%d\ %H:%M)" "$result" "${done_count:-?}" "$log" \
-  >> docs/spec/proof-log.md
+  >> lasatong/docs/spec/proof-log.md
 
 [ "$code" -eq 0 ]

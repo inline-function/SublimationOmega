@@ -1369,15 +1369,44 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
         ExprKind::Then { first, rest } => {
             // `do` blocks lower to a right-nested Then chain. Flatten the chain
             // iteratively so very long blocks do not overflow the emitter stack.
-            let mut parts = vec![emit_expr(ir, *first)?];
+            enum Part {
+                Action(String),
+                // A `var x = <action>` declaration lowered into the chain:
+                // run the action, bind its result, then continue. Emitting it
+                // as a plain sequenced action would drop the binding while
+                // later code still refers to it.
+                BindVar { name: String, action: String },
+            }
+            fn part_of(ir: &IrFile, id: ExprId) -> Result<Part> {
+                let expr = ir.hir.expr(id);
+                if let ExprKind::VarDecl { name, value } = &expr.kind {
+                    let value = *value;
+                    let action = if is_io_type(ir, ir.hir.expr(value).ty) {
+                        emit_expr(ir, value)?
+                    } else {
+                        format!("__io.pure({})", emit_expr(ir, value)?)
+                    };
+                    return Ok(Part::BindVar {
+                        name: sanitize(name),
+                        action,
+                    });
+                }
+                Ok(Part::Action(emit_expr(ir, id)?))
+            }
+            let mut parts = vec![part_of(ir, *first)?];
             let mut tail = *rest;
             while let ExprKind::Then { first, rest } = ir.hir.expr(tail).kind.clone() {
-                parts.push(emit_expr(ir, first)?);
+                parts.push(part_of(ir, first)?);
                 tail = rest;
             }
             let mut acc = emit_expr(ir, tail)?;
             for part in parts.into_iter().rev() {
-                acc = format!("__io.then({part}, {acc})");
+                acc = match part {
+                    Part::Action(action) => format!("__io.then({action}, {acc})"),
+                    Part::BindVar { name, action } => {
+                        format!("__io.bind({action}, ({name}) => {acc})")
+                    }
+                };
             }
             acc
         }
@@ -1776,11 +1805,12 @@ fn emit_expr(ir: &IrFile, id: ExprId) -> Result<String> {
             format!("{}.{}({args})", sanitize(dict), sanitize(method))
         }
         ExprKind::When { scrutinee, arms } => {
+            let vname = fresh_v();
             let mut body = String::new();
-            body.push_str(&format!("  const __v = {};\n", emit_expr(ir, *scrutinee)?));
+            body.push_str(&format!("  const {vname} = {};\n", emit_expr(ir, *scrutinee)?));
             for arm in arms {
-                let test = pattern_test(ir, &arm.pattern);
-                let bindings = pattern_bindings(ir, &arm.pattern)?;
+                let test = pattern_test(ir, &arm.pattern).replace("__v", &vname);
+                let bindings = pattern_bindings(ir, &arm.pattern)?.replace("__v", &vname);
                 let value = emit_expr(ir, arm.body)?;
                 if let Some(guard) = arm.guard {
                     let guard = emit_expr(ir, guard)?;
@@ -1834,6 +1864,13 @@ fn trait_members(ir: &IrFile, def: DefId) -> Vec<TraitMember> {
         out.extend(trait_def.members.clone());
     }
     out
+}
+
+static WHEN_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn fresh_v() -> String {
+    let n = WHEN_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("__v{n}")
 }
 
 fn pattern_test(ir: &IrFile, pattern: &Pattern) -> String {
@@ -1917,10 +1954,11 @@ fn emit_tail_code(
             Ok(body)
         }
         ExprKind::When { scrutinee, arms } => {
-            let mut body = format!("const __v = {};\n", emit_expr(ir, *scrutinee)?);
+            let vname = fresh_v();
+            let mut body = format!("const {vname} = {};\n", emit_expr(ir, *scrutinee)?);
             for arm in arms {
-                let test = pattern_test(ir, &arm.pattern);
-                let bindings = pattern_bindings(ir, &arm.pattern)?;
+                let test = pattern_test(ir, &arm.pattern).replace("__v", &vname);
+                let bindings = pattern_bindings(ir, &arm.pattern)?.replace("__v", &vname);
                 let inner = emit_tail_code(ir, arm.body, self_def, params, used)?;
                 if let Some(guard) = arm.guard {
                     let guard = emit_expr(ir, guard)?;
@@ -2141,4 +2179,88 @@ fn is_js_reserved(name: &str) -> bool {
             | "with"
             | "yield"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_keeps_ascii_identifiers() {
+        assert_eq!(sanitize("main"), "main");
+        assert_eq!(sanitize("tool_deep_triple"), "tool_deep_triple");
+        assert_eq!(sanitize("x_1"), "x_1");
+    }
+
+    #[test]
+    fn sanitize_hex_escapes_non_ascii() {
+        // 值 = U+503C, 中 = U+4E2D
+        assert_eq!(sanitize("值"), "u503c");
+        assert_eq!(sanitize("中文"), "u4e2du6587");
+        // Mixed ASCII and non-ASCII.
+        assert_eq!(sanitize("x值"), "xu503c");
+    }
+
+    #[test]
+    fn sanitize_replaces_unsafe_ascii() {
+        assert_eq!(sanitize("a.b"), "a_b");
+        assert_eq!(sanitize("a::b"), "a__b");
+        assert_eq!(sanitize("a-b"), "a_b");
+        assert_eq!(sanitize("a b"), "a_b");
+    }
+
+    #[test]
+    fn sanitize_prefixes_leading_digit_and_empty() {
+        assert_eq!(sanitize("1abc"), "_1abc");
+        assert_eq!(sanitize(""), "_");
+    }
+
+    #[test]
+    fn sanitize_suffixes_js_reserved_words() {
+        assert_eq!(sanitize("default"), "default_");
+        assert_eq!(sanitize("class"), "class_");
+        assert_eq!(sanitize("delete"), "delete_");
+        assert_eq!(sanitize("await"), "await_");
+        assert_eq!(sanitize("null"), "null_");
+        // Not reserved.
+        assert_eq!(sanitize("defaults"), "defaults");
+    }
+
+    #[test]
+    fn is_js_reserved_covers_keywords_and_globals() {
+        for name in [
+            "if", "else", "return", "new", "this", "true", "false", "let", "var", "function",
+            "export", "import", "arguments", "eval",
+        ] {
+            assert!(is_js_reserved(name), "{name} should be reserved");
+        }
+        for name in ["main", "value", "user", "print", "tool_x", "arguments2"] {
+            assert!(!is_js_reserved(name), "{name} should not be reserved");
+        }
+    }
+
+    #[test]
+    fn runtime_contains_documented_exports() {
+        for export in ["export const __rat", "export const __ratFromDecimal",
+                       "export const __num", "export const __toStr",
+                       "export const __io", "export const __root"] {
+            assert!(RUNTIME.contains(export), "runtime must define {export}");
+        }
+    }
+
+    #[test]
+    fn runtime_is_self_contained_es_module() {
+        // No imports from outside the emitted pair, and node builtins only.
+        let imports: Vec<&str> = RUNTIME
+            .lines()
+            .filter(|line| line.trim_start().starts_with("import "))
+            .collect();
+        for line in imports {
+            assert!(
+                line.contains("node:"),
+                "runtime must only import node builtins, found: {line}"
+            );
+        }
+        assert!(!RUNTIME.contains("from \"./runtime.mjs\""));
+    }
 }

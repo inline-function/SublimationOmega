@@ -1,0 +1,173 @@
+// types.subl - the object language's type AST, schemes and substitutions.
+//
+// Types are first-order data: a named constant (Int, Bool), a unification
+// variable identified by a Nat index, or an arrow. Polymorphism is delegated
+// to Scheme: a body type plus the list of variable indices it quantifies.
+//
+// A substitution is a finite map from variable indices to types, represented
+// as an association list. Composing substitutions is what makes algorithm W
+// accumulate its solution.
+
+struct TyCon(name: Str)
+struct TyVar(index: Nat)
+struct TyFun(from: Ty, to: Ty)
+
+type Ty = TyCon | TyVar | TyFun
+
+// `forall vars. ty`
+struct Scheme(vars: stdlib::List[Nat], ty: Ty)
+
+// One substitution entry: variable `name` stands for type `ty`.
+struct SubEntry(name: Nat, ty: Ty)
+struct SubEmpty
+struct SubCons(head: SubEntry, tail: Sub)
+
+type Sub = SubEmpty | SubCons
+
+// --- type constructors -------------------------------------------------
+
+fun tyInt(): Ty = TyCon("Int")
+
+fun tyBool(): Ty = TyCon("Bool")
+
+fun tyArrow(a: Ty, b: Ty): Ty = TyFun(a, b)
+
+// A monomorphic scheme: no quantified variables.
+fun mono(t: Ty): Scheme = Scheme(stdlib::Nil, t)
+
+// --- reading type variables -------------------------------------------
+
+// Integer division, forced to Nat by the return type.
+fun quotient(a: Nat, b: Nat): Nat = a / b
+
+// Type variable names: a, b, ..., z, a1, b1, ... so errors stay readable.
+fun varBase(index: Nat): Str =
+    stdlib::strCharAt("abcdefghijklmnopqrstuvwxyz", stdlib::modNat(index, 26))
+
+fun varSuffix(index: Nat): Str = if (index < 26) "" else toStr(quotient(index, 26))
+
+fun varName(index: Nat): Str = stdlib::strConcat(varBase(index), varSuffix(index))
+
+// Every variable occurring in a type, in pre-order (with repetitions).
+fun tyVarList(t: Ty): stdlib::List[Nat] = when(t) {
+    is TyVar(i) -> stdlib::Cons(i, stdlib::Nil)
+    is TyCon(_) -> stdlib::Nil
+    is TyFun(a, b) -> stdlib::listAppend(tyVarList(a), tyVarList(b))
+}
+
+fun tySize(t: Ty): Nat = when(t) {
+    is TyCon(_) -> 1
+    is TyVar(_) -> 1
+    is TyFun(a, b) -> 1 + tySize(a) + tySize(b)
+}
+
+fun tyVarCount(t: Ty): Nat = when(t) {
+    is TyCon(_) -> 0
+    is TyVar(_) -> 1
+    is TyFun(a, b) -> tyVarCount(a) + tyVarCount(b)
+}
+
+// --- lists of variable indices ---------------------------------------
+
+fun natListMem(x: Nat, xs: stdlib::List[Nat]): Bool = when(xs) {
+    stdlib::Nil -> False
+    is stdlib::Cons(h, t) -> if (h == x) True else natListMem(x, t)
+}
+
+fun natListUniq(xs: stdlib::List[Nat]): stdlib::List[Nat] = when(xs) {
+    stdlib::Nil -> stdlib::Nil
+    is stdlib::Cons(h, t) :> {
+        if (natListMem(h, t)) natListUniq(t) else stdlib::Cons(h, natListUniq(t))
+    }
+}
+
+fun natListDiff(xs: stdlib::List[Nat], ys: stdlib::List[Nat]): stdlib::List[Nat] =
+    when(xs) {
+        stdlib::Nil -> stdlib::Nil
+        is stdlib::Cons(h, t) :> {
+            if (natListMem(h, ys)) natListDiff(t, ys)
+            else stdlib::Cons(h, natListDiff(t, ys))
+        }
+    }
+
+// --- substitution ------------------------------------------------------
+
+fun subEmpty(): Sub = SubEmpty
+
+fun subSingle(index: Nat, t: Ty): Sub = SubCons(SubEntry(index, t), SubEmpty)
+
+fun subLookup(s: Sub, index: Nat, fallback: Ty): Ty = when(s) {
+    SubEmpty -> fallback
+    is SubCons(e, rest) -> if (e.name == index) e.ty else subLookup(rest, index, fallback)
+}
+
+fun subApply(s: Sub, t: Ty): Ty = when(t) {
+    is TyVar(i) -> subLookup(s, i, t)
+    is TyCon(_) -> t
+    is TyFun(a, b) -> TyFun(subApply(s, a), subApply(s, b))
+}
+
+fun subLength(s: Sub): Nat = when(s) {
+    SubEmpty -> 0
+    is SubCons(_, rest) -> 1 + subLength(rest)
+}
+
+fun subMapEntry(outer: Sub, e: SubEntry): SubEntry = SubEntry(e.name, subApply(outer, e.ty))
+
+fun subMapTypes(outer: Sub, inner: Sub): Sub = when(inner) {
+    SubEmpty -> SubEmpty
+    is SubCons(e, rest) -> SubCons(subMapEntry(outer, e), subMapTypes(outer, rest))
+}
+
+fun subAppend(a: Sub, b: Sub): Sub = when(a) {
+    SubEmpty -> b
+    is SubCons(e, rest) -> SubCons(e, subAppend(rest, b))
+}
+
+// `outer` after `inner`: first apply inner, then outer.
+//
+// Lookup takes the first matching entry, so the entries of `inner` (rewritten
+// by `outer`) must come first: for a variable bound by both, the answer is
+// `outer(inner(x))`, not `outer(x)`.
+fun subCompose(outer: Sub, inner: Sub): Sub = subAppend(subMapTypes(outer, inner), outer)
+
+// Drop the entries whose domain is quantified by a scheme.
+fun subRemove(s: Sub, vars: stdlib::List[Nat]): Sub = when(s) {
+    SubEmpty -> SubEmpty
+    is SubCons(e, rest) :> {
+        if (natListMem(e.name, vars)) subRemove(rest, vars)
+        else SubCons(e, subRemove(rest, vars))
+    }
+}
+
+// --- schemes -----------------------------------------------------------
+
+// Variables of a scheme that are free in its body.
+fun schemeFreeVars(sc: Scheme): stdlib::List[Nat] =
+    natListDiff(natListUniq(tyVarList(sc.ty)), sc.vars)
+
+// Apply a substitution without capturing the scheme's quantified variables.
+fun schemeApply(s: Sub, sc: Scheme): Scheme =
+    Scheme(sc.vars, subApply(subRemove(s, sc.vars), sc.ty))
+
+// The result of instantiating a scheme.
+struct InstSub(sub: Sub, next: Nat)
+struct Instantiated(ty: Ty, next: Nat)
+
+// Map each quantified variable to a fresh index starting at `next`.
+fun freshFor(vars: stdlib::List[Nat], next: Nat): InstSub = when(vars) {
+    stdlib::Nil -> InstSub(SubEmpty, next)
+    is stdlib::Cons(v, rest) :> {
+        var inner = freshFor(rest, next + 1)
+        InstSub(SubCons(SubEntry(v, TyVar(next)), inner.sub), inner.next)
+    }
+}
+
+fun instantiate(sc: Scheme, next: Nat): Instantiated {
+    var fresh = freshFor(sc.vars, next)
+    Instantiated(subApply(fresh.sub, sc.ty), fresh.next)
+}
+
+// Close a type over the variables that are not free in the environment.
+fun generalize(envVars: stdlib::List[Nat], t: Ty): Scheme =
+    Scheme(natListDiff(natListUniq(tyVarList(t)), envVars), t)

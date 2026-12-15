@@ -131,6 +131,10 @@ pub struct ProofState {
     pub function: Option<String>,
     pub goal: Option<GoalView>,
     pub goals: Vec<GoalView>,
+    /// Goals in this function that are still unproved (the "pending obligations" list).
+    pub unproved_goals: Vec<GoalView>,
+    /// Goals whose source range contains the cursor.
+    pub goals_at_cursor: Vec<GoalView>,
     pub hypotheses: Vec<HypothesisView>,
     pub locals: Vec<HypothesisView>,
     pub preconditions: Vec<String>,
@@ -168,6 +172,22 @@ impl ProofState {
             }
         } else {
             out.push_str("**Goal**\n\n_No obligation at this position._\n");
+        }
+
+        if !self.goals_at_cursor.is_empty() {
+            out.push_str("\n**At cursor**\n\n");
+            for goal in &self.goals_at_cursor {
+                out.push_str(&format!("- {} `{}`\n", goal.kind, goal.text));
+            }
+        }
+        if !self.unproved_goals.is_empty() {
+            out.push_str(&format!(
+                "\n**Unproved in this function** ({})\n\n",
+                self.unproved_goals.len()
+            ));
+            for goal in &self.unproved_goals {
+                out.push_str(&format!("- {} `{}`\n", goal.kind, goal.text));
+            }
         }
 
         out.push_str("\n**Context**\n\n");
@@ -376,6 +396,20 @@ pub fn proof_state(
         .unwrap_or_else(|| goals.len().saturating_sub(1));
     let goal = goals.get(current).cloned();
     let solved = goal.as_ref().and_then(|goal| goal.proven);
+    let unproved_goals: Vec<GoalView> = goals
+        .iter()
+        .filter(|goal| goal.proven != Some(true))
+        .cloned()
+        .collect();
+    let goals_at_cursor: Vec<GoalView> = goals
+        .iter()
+        .filter(|goal| {
+            let start = doc.offset_at(goal.range.start) as u32;
+            let end = doc.offset_at(goal.range.end) as u32;
+            start <= offset && offset <= end
+        })
+        .cloned()
+        .collect();
 
     let mut hypotheses = Vec::new();
     hypotheses.extend(axioms);
@@ -421,6 +455,8 @@ pub fn proof_state(
         function: Some(fun.name.clone()),
         goal,
         goals,
+        unproved_goals,
+        goals_at_cursor,
         hypotheses,
         locals,
         preconditions,

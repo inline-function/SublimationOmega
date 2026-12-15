@@ -1,141 +1,130 @@
-# IO and `do`
+# Effects & IO
 
-[Back to English Wiki](../README.md) | [中文](../../zh/language/effects.md)
+[中文版](../../zh/language/effects.md) · [Basics](basics.md)
 
-> The code on this page was run from `target/wiki-verify/io/` (with the standard library mounted).
+## The big idea: descriptions, not actions
 
-## IO is a type
-
-```subl
-fun main(): IO[Null] = print("hello")
-```
-
-- `print(s)` has type `IO[Null]`.
-- `readFile(path)` has type `IO[Str]`.
-- `IO[T]` is an action that produces a `T` when run; the action itself is a value.
-
-`toStr`, `strConcat`, `strUpper`, etc. are pure functions, not `IO`.
-
-## `do` sequences actions
+Pure functions just compute values. Side effects (printing, reading a
+file, waiting on a network) are wrapped in `IO[T]`: a *description* of an
+action that will produce a `T` when run. Building an `IO[T]` has no
+effect; running it does.
 
 ```subl
-fun main(): IO[Null] = do {
-    print("a")
-    print("b")
-}
+fun greetE(): IO[Str] = stdlib::readLine()
 ```
 
-Output:
+Nothing is read until something runs the action. Only two things run
+actions for you:
 
-```text
-a
-b
-```
+1. `main` returning an `IO[Null]` as the program result, and
+2. `<-` binding inside a `do` block (next section).
 
-Without `do`:
+## `do` blocks and `<-`
 
-```subl
-fun main(): IO[Null] {
-    print("a")
-    print("b")
-}
-```
-
-only the last `IO` runs, output is just `b`, and the compiler emits `W-UNUSED-IO`.
-
-## `<-` binds the result of an IO action
+Inside `do { ... }`, `var name <- action` runs `action` now and binds
+its result to `name`. Bare `print(...)` lines run in order too:
 
 ```subl
 fun main(): IO[Null] = do {
-    var text <- stdlib::readFile("note.txt")
-    print(text)
-}
-```
-
-- `var x <- action`: run `action` and bind its result to `x`.
-
-To use the result of an IO action, use `<-`.
-
-## Files and standard input
-
-Mount the standard library first:
-
-```text
-mount stdlib ../../../stdlib
-```
-
-```subl
-fun main(): IO[Null] = do {
-    print("start")
-    stdlib::writeFile("wiki-io-note.txt", stdlib::strUpper("hello omega"))
-    var text <- stdlib::readFile("wiki-io-note.txt")
-    print(text)
+    print("name?")
     var name <- stdlib::readLine()
-    print(stdlib::strConcat("hi, ", name))
-    print("done")
+    print(stdlib::strConcat("hi ", name))
 }
 ```
 
-Run:
-
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/io -o io.sir
-cargo run -q -p subl-backend-js -- build io.sir -o io-dist
-"Omega" | node io-dist/main.mjs
-```
-
-Expected output:
+With input `Ada` on stdin:
 
 ```text
-start
-HELLO OMEGA
-hi, Omega
-done
+name?
+hi Ada
 ```
 
-File paths are relative to the working directory of `node`.
+`do { expr }` can also lift a pure expression into an IO context:
+`var n <- do { 40 + 2 }` binds `42`.
 
-## There is no `@impure`
+Sequential `print` lines in a `do` block run top-to-bottom.
 
-`@` accepts only `@root` and `@theorem`. Do not write `@impure`; effects are expressed by the `IO[T]` type.
+## Result-based IO
 
-## Complete example
+Host failures (missing file, network error) come back as values, not
+exceptions: `Result[T, Str]` — `Ok(value)` or `Err(message)`.
 
 ```subl
-// IO actions are values; `do { ... }` sequences them.
 fun main(): IO[Null] = do {
-    print("start")
-    stdlib::writeFile("wiki-io-note.txt", stdlib::strUpper("hello omega"))
-    var text <- stdlib::readFile("wiki-io-note.txt")
-    print(text)
-    var name <- stdlib::readLine()
-    print(stdlib::strConcat("hi, ", name))
-    print("done")
+    var w <- stdlib::writeFileResult("note.txt", "saved")
+    when(w) {
+        is stdlib::Ok(_) -> print("wrote")
+        is stdlib::Err(e) -> print(e)
+    }
+    var r <- stdlib::readFileResult("note.txt")
+    when(r) {
+        is stdlib::Ok(t) -> print(t)
+        is stdlib::Err(e) -> print(e)
+    }
+    var p <- stdlib::ioPure(40 + 2)
+    print(toStr(p))
 }
 ```
 
-`.settings`:
-
 ```text
-mount stdlib ../../../stdlib
+wrote
+saved
+42
 ```
 
-Expected output:
+## IO combinators in the standard library
 
-```text
-start
-HELLO OMEGA
-hi, Omega
-done
+The `@root` primitives in `stdlib/core.subl` (mounted as `stdlib::`)
+include:
+
+- Pure embedding: `ioPure`, `ioOk`, `ioFail`, `ioResultFail`
+- Files & text: `readLine`, `readFile`, `writeFile`,
+  `readFileResult`, `writeFileResult`
+- Parallelism: `par2`, `par2Plain`, `par2Result`, `parAll`, `parMap`
+  (run actions concurrently; results still come back as `Result`)
+- Time & control: `ioDelay(ms, value)`, `ioTimeout`, `ioCancelAfter`,
+  `race2`, `raceAll`, `ioScope`, `ioFinally`
+- Clock/randomness: `now(): IO[Int]`, `rand(): IO[Rat]`
+- Streams & servers: `openRead`, `openWrite`, `openStdin`,
+  `openTcp`/`openTls`, `listenTcp`/`listenTls`, `acceptTcp`,
+  `readChunk`, `writeChunk`, `closeStream`, `withStream`
+
+Example — read two files in parallel:
+
+```subl
+var both <- stdlib::par2Result(
+    stdlib::readFileResult("a.txt"),
+    stdlib::readFileResult("b.txt")
+)
+when(both) {
+    is stdlib::Ok(pair) -> print(pair.first)
+    is stdlib::Err(e) -> print(e)
+}
 ```
 
-## Verified
+## Loops: `repeatIO`, `forever`, `whileIO`
 
-- Probe: `target/wiki-verify/io/` (with `.settings`)
-- Commands:
+Pure functions must terminate, so unbounded loops live in IO and carry
+the `@diverges` marker (from `stdlib/io.subl`):
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/io -o target/wiki-verify/io-run/io.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/io-run/io.sir -o target/wiki-verify/io-run/dist
-cmd /c "echo Omega|node target/wiki-verify/io-run/dist/main.mjs"
+- `repeatIO(n, step)` — run `step` exactly `n` times (terminating).
+- `forever(step)` — run forever. Marked `@diverges`.
+- `whileIO(init, cond, step)` — while-loop over IO state. `@diverges`.
+
+```subl
+stdlib::forever(stdlib::writeFile("log.txt", "tick"))
 ```
+
+Calling a `@diverges` function from a pure function is an error
+(`E-DIVERGES-CALLED-FROM-PURE`) — divergence can never sneak into pure code.
+
+## Pitfalls
+
+- **Forgetting `<-`**: `var x = stdlib::readLine()` binds the *action*,
+  not the line of text. You'd get `IO[Str]` where you wanted `Str` —
+  a type mismatch points you at the fix.
+- **Actions built but never run** do nothing. Only `<-` in `do` and
+  `main`'s result execute.
+- **IO contracts**: postconditions on `IO[...]`-returning functions are
+  audited by `subl-frontend io-contracts` — see [CLI tools](../tools/cli.md).
+- Errors are values: pattern-match `Result` instead of expecting throws.

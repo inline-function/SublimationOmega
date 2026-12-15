@@ -1,269 +1,106 @@
 # 模式匹配
 
-[返回中文 Wiki](../README.md) | [English](../../en/language/pattern-matching.md)
+[English](../../en/language/pattern-matching.md) · [类型](types.md)
 
-> 本页代码在 `target/wiki-verify/match/` 跑通。
+模式匹配用来回答「这个值是哪一种、里面装了什么」。有两个工具：
+`when`（分支）和 `is`（测试 + 收窄）。
 
-## `when`
+## `when`——对联合分支
 
 ```subl
-when(x) {
-    0 -> "zero"
-    is Some(v) -> "some"
-    _ -> "other"
+fun classify(b: Bool): Str = when(b) {
+    True -> "yes"
+    False -> "no"
 }
 ```
 
-- 每个分支是 `模式 -> 表达式`。
-- 分支之间用换行分隔。
-- `else` 和 `_` 都表示兜底。
+每条分支是 `模式 -> 表达式`。模式可以是：
 
-## 常见模式
-
-### 构造子
+| 模式 | 含义 |
+|---|---|
+| `True`、`Nil`、`OptNone` | 无字段的构造子 |
+| `is Cons(h, t)` | 带字段的构造子，字段绑到 `h`、`t` |
+| `is User(n)` | 绑定第一个字段 `n` |
+| `_` | 通配符：匹配任何值（兜底分支） |
+| 变量名 | 把整个值绑到该名字 |
 
 ```subl
-struct A(x: Nat)
-struct B(s: Str)
-struct C(b: Bool)
-type Tag = A | B | C
-
-fun tagName(t: Tag): Str = when(t) {
-    is A(a) -> "A"
-    is B(s) -> "B"
-    is C(b) -> "C"
+fun listLength[T](xs: List[T]): Nat = when(xs) {
+    Nil -> 0
+    is Cons(h, t) -> 1 + listLength(t)
 }
 ```
 
-`is A(a)` 表示“如果是 `A`，把字段绑定到 `a`”。
-
-空构造子直接写名字：
-
-```subl
-struct Nil
-struct Cons(head: Nat, tail: List)
-type List = Nil | Cons
-
-fun isEmpty(xs: List): Bool = when(xs) {
-    Nil -> True
-    is Cons(_, _) -> False
-}
-```
-
-### 字面量与守卫
-
-```subl
-fun label(n: Nat): Str = when(n) {
-    0 -> "zero"
-    1 -> "one"
-    k if k < 10 -> "small"
-    else -> "many"
-}
-```
-
-`k if k < 10` 先绑定 `k`，再检查守卫。
-
-### 类型分支
-
-```subl
-fun classify(x: Rat): Str = when(x) {
-    is Nat -> "nat"
-    is Int -> "int"
-    else -> "rat"
-}
-```
-
-### `:>` 证明块
-
-`->` 后面是普通表达式；`:>` 后面是块，可以在分支里使用该分支带来的事实：
-
-```subl
-fun nonNegative(n: Int): Str = when(n) {
-    is Nat :> {
-        ∴ n : Nat
-        "non-negative"
-    }
-    else -> "negative"
-}
-```
-
-### 布尔
-
-```subl
-fun boolText(b: Bool): Str = when(b) {
-    True -> "true"
-    False -> "false"
-}
-```
-
-## 穷尽性
-
-如果 `when` 没有覆盖所有构造子，也没有 `else`，会报 `E-NOT-EXHAUSTIVE`。
+**穷尽性是强制的。** 如果某个 `when` 存在没分支覆盖的值，编译会失败：
+`E-NOT-EXHAUSTIVE`：
 
 ```subl
 struct A
 struct B
 type AB = A | B
 
-fun f(x: AB): Nat = when(x) {
-    A -> 1
+fun f(x: AB): Nat = when(x) { A -> 1 }   // 错误：缺 B
+```
+
+补上 `B` 分支，或加 `_` 兜底。
+
+## 分支内的流式收窄
+
+在 `is` 分支内部，编译器会*收窄*类型：对 `Shape` 匹配 `is Circle(r)`
+之后，被判别的对象已知是 `Circle`，所以能取它的字段：
+
+```subl
+fun area(s: Shape): Nat = when(s) {
+    is Circle(r) -> s.radius * s.radius * 3
+    is Rect(w, h) -> s.width * s.height
 }
 ```
 
-修复：补上 `B -> ...` 或 `else -> ...`。
+（这个例子在 conformance 用例 `flow-narrowing` 中验证过。）
 
-`Bool` 的 `True` / `False` 两个分支都被认为是穷尽的。
+## `if (x is ...)`——测试并绑定
 
-## `if (... is ...)`
-
-`if` 里也可以用 `is` 收窄并绑定：
+`is` 也能当测试用，带 if 式绑定：
 
 ```subl
-var p: Any = A(7)
-if (p is A(n)) {
-    print(toStr(n))
-} else {
-    print("no")
-}
-```
-
-## 元组
-
-`var` 解构元组：
-
-```subl
-fun tupleSum(t: (Nat, Nat)): Nat {
-    var (a, b) = t
-    a + b
-}
-```
-
-`if` 里可按带类型的形式匹配元组：
-
-```subl
-if (t is (n: Nat, s: Str)) { ... }
-```
-
-`when` 的**元组模式**当前不支持：
-
-```subl
-when(t) {
-    (a, b) -> a + b   // E-PARSE-EXPECTED-PATTERN
-}
-```
-
-请改用 `var (a, b) = t` 或 `if (t is (a: Nat, b: Nat))`。
-
-## 完整例子
-
-```subl
-struct A(x: Nat)
-struct B(s: Str)
-struct C(b: Bool)
-
-type Tag = A | B | C
-
-fun tagName(t: Tag): Str = when(t) {
-    is A(a) -> "A"
-    is B(s) -> "B"
-    is C(b) -> "C"
-}
-
-fun label(n: Nat): Str = when(n) {
-    0 -> "zero"
-    1 -> "one"
-    k if k < 10 -> "small"
-    else -> "many"
-}
-
-fun classify(x: Rat): Str = when(x) {
-    is Nat -> "nat"
-    is Int -> "int"
-    else -> "rat"
-}
-
-fun nonNegative(n: Int): Str = when(n) {
-    is Nat :> {
-        ∴ n : Nat
-        "non-negative"
-    }
-    else -> "negative"
-}
-
-fun tupleSum(t: (Nat, Nat)): Nat {
-    var (a, b) = t
-    a + b
-}
-
-fun boolText(b: Bool): Str = when(b) {
-    True -> "true"
-    False -> "false"
-}
-
-fun wild(n: Nat): Str = when(n) {
-    0 -> "zero"
-    _ -> "other"
-}
-
-fun hasA(t: Tag): Bool = when(t) {
-    is A(_) -> True
-    else -> False
-}
-
 fun main(): IO[Null] = do {
-    print(tagName(A(1)))
-    print(tagName(B("s")))
-    print(label(0))
-    print(label(5))
-    print(label(50))
-    print(classify(3))
-    print(classify(0 - 3))
-    print(classify(1.5))
-    print(nonNegative(4))
-    print(nonNegative(0 - 4))
-    print(toStr(tupleSum((2, 3))))
-    print(boolText(True))
-    print(boolText(False))
-    print(wild(9))
-    print(toStr(hasA(A(1))))
-
-    var p: Any = A(7)
-    if (p is A(n)) {
-        print(toStr(n))
+    var p: Any = P(1, 2)
+    if (p is P(a, b)) {
+        print(toStr(a + b))
     } else {
         print("no")
     }
 }
 ```
 
-预期输出：
+`is` 的目标可以是：
 
-```text
-A
-B
-zero
-small
-many
-nat
-int
-rat
-non-negative
-negative
-5
-true
-false
-other
-true
-7
+- 构造子模式：`p is P(a, b)`、`t is (n: Nat, s: Str)`（元组）
+- 类型名：`v is Nat`——收窄数字（注意 `Nat <: Int <: Rat`：
+  `3.0 is Int` 为真，`3.5 is Int` 为假）
+- trait 名：`s is Show`——运行时检查 witness 是否存在
+
+`is` 引入的绑定**只能在 `if` 内部用**（否则 `E-IS-BINDINGS-OUTSIDE-IF`）。
+
+## 对布尔和比较结果分支
+
+`==` 的结果是 `Bool`，所以也可以对一个测试结果分支：
+
+```subl
+fun eqZero(x: Nat): Str = when(x == 0) {
+    True -> "zero"
+    False -> "nonzero"
+}
 ```
 
-## 已验证
+## 带限定名的模式
 
-- 探针：`target/wiki-verify/match/main.subl`
-- 命令：
+构造子在别的模块里时，模式可以带模块限定：`stdlib::Cons(h, t)`。
 
-```powershell
-cargo run -q -p subl-frontend -- emit target/wiki-verify/match -o target/wiki-verify/out/match.sir
-cargo run -q -p subl-backend-js -- build target/wiki-verify/out/match.sir -o target/wiki-verify/out/match
-node target/wiki-verify/out/match/main.mjs
-```
+## 易踩的坑
+
+- **同一模式里绑定两次**：`E-DUPLICATE-PATTERN-BINDING`。
+- **模式字段数不对**：`E-PATTERN-ARITY`。
+- **模式类型不对**：`E-PATTERN-TYPE`。
+- **不透明类型**没有模式：`E-OPAQUE-NO-PATTERN`。
+- `if` 里 `is` 的绑定不会逃出 `if` 块。

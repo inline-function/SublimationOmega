@@ -1,125 +1,153 @@
-# Command-line tools
+# CLI tools
 
-[Back to English Wiki](../README.md) | [中文](../../zh/tools/cli.md)
+[中文版](../../zh/tools/cli.md) · [Getting started](../getting-started.md) · [Error codes](../guides/errors.md)
 
-> Every command below was executed; help text comes from actual `--help` output.
+There are three binaries. The first two are invoked through `cargo run`;
+the third (LSP) is usually started by your editor.
 
-## `subl-frontend`
+## `subl-frontend` — source → IR
 
-### `check`
+```text
+subl-frontend <COMMAND>
 
-```powershell
-cargo run -q -p subl-frontend -- check <paths>...
+Commands:
+  check         Type-check source files and report diagnostics
+  emit          Compile a source file into a binary IR package
+  dump          Print a deterministic text rendering of an existing IR package
+  axioms        List axioms declared by a source file or project
+  profiles      Audit strategy usage against each module's declared profile
+  diverges      List `@diverges` functions (may not terminate) in a project
+  io-contracts  Audit postconditions written on `IO[...]`-returning functions
 ```
 
-- Paths may be a single `.subl` / `.subs` file or a project directory.
-- A directory with `.settings` is read as a project, including `mount` lines.
-- On success each path prints `ok: <path>`; errors print diagnostics and exit non-zero.
+### `check [OPTIONS] <PATHS>...`
 
-```powershell
-cargo run -q -p subl-frontend -- check examples/hello.subl
-cargo run -q -p subl-frontend -- check examples/calculator
+```sh
+cargo run -p subl-frontend -- check myproj
+# ok: myproj
 ```
 
-### `emit`
+Accepts files or project directories. Options:
 
-```powershell
-cargo run -q -p subl-frontend -- emit <entry> -o <out.sir> [--dump-ir <text>]
-```
+| Flag | Effect |
+|---|---|
+| `--budget-ms <N>` | wall-clock budget per proof obligation (ms) |
+| `--steps <N>` | step budget per obligation |
+| `--progress` | emit `[progress]` events on stderr (for TUI/GUI) |
+| `--progress-bar` | live proof progress bar on stderr (implies `--progress`) |
+| `--fast` | tiny budgets (500 ms / 20k steps); timeout becomes an error |
+| `--unlimited` | no budget — run until proved or refuted (Ctrl-C to stop) |
 
-- `<entry>` may be a file or a directory.
-- `-o` writes the binary IR.
-- `--dump-ir` additionally writes a readable IR dump for debugging.
+Budget sources, strongest first: CLI flags > environment > project's
+`.settings` (`budget`/`steps`) > defaults (8 s / 200k steps).
 
-```powershell
-cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
-cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir --dump-ir hello.ir.txt
-```
+### `emit <ENTRY> -o <OUT> [--dump-ir <FILE>]`
 
-### `dump`
+Compiles a file or project directory into a `.sir`. `--dump-ir` also
+writes the deterministic text dump.
 
-```powershell
-cargo run -q -p subl-frontend -- dump <input.sir>
-```
+### `dump <INPUT.sir>`
 
-Prints a text rendering of the `.sir`, starting like:
+Prints the text rendering of an existing IR package:
 
 ```text
 Sublimation Omega IR
-format: 1
-schema: ...
+format: 2
+schema: 0x…
 compiler: subl-frontend 0.1.0
-...
-entry: main
+…
 ```
 
-### Top-level help
+### The four audit commands
+
+```sh
+cargo run -p subl-frontend -- axioms stdlib
+# axioms.subl:axiom#1
+# axioms.subl:axiom#2
+# axioms: 2
+```
+
+- `axioms <path>` — counts/lists top-level `axiom` declarations
+  (note: in-body axioms are not listed today; see
+  [Limitations](../guides/limitations.md)).
+- `profiles <dir>` — prints each module's profile (`kernel`/`default`)
+  and any out-of-profile strategy uses. Exit code 1 if violations exist.
+- `diverges <path>` — lists `@diverges` functions, e.g. in stdlib:
+  `forever`, `whileIO` (count: 2).
+- `io-contracts <path>` — lists postconditions on `IO[...]`-returning
+  functions.
+
+## `subl-backend-js` — IR → JavaScript
 
 ```text
-Usage: subl-frontend.exe <COMMAND>
-
-Commands:
-  check  Type-check source files and report diagnostics
-  emit   Compile a source file into a binary IR package
-  dump   Print a deterministic text rendering of an existing IR package
+subl-backend-js build <INPUT.sir> -o <OUTDIR> [--sourcemap]
 ```
 
-## `subl-backend-js`
+`--sourcemap` is reserved (accepted, not yet implemented). The output
+directory receives `main.mjs` plus `runtime.mjs`; run it with Node 24:
 
-### `build`
-
-```powershell
-cargo run -q -p subl-backend-js -- build <input.sir> -o <out-dir> [--sourcemap]
-```
-
-- Emits `main.mjs`, `runtime.mjs`, and related files.
-- `--sourcemap` is currently reserved (the help says “Reserved for source map emission”); this wiki does not rely on it.
-- Run the result with Node.
-
-```powershell
-cargo run -q -p subl-backend-js -- build hello.sir -o dist
+```sh
+cargo run -p subl-backend-js -- build hello.sir -o dist
 node dist/main.mjs
 ```
 
-### Top-level help
+## `subl-lsp` — language server
+
+A stdio JSON-RPC server (no subcommands):
+
+```sh
+cargo run -p subl-lsp
+```
+
+Point your editor at the binary. Provided features include diagnostics
+(publish + pull), hover, definition/type-definition, references,
+document/workspace symbols, completion, signature help, rename,
+code actions (quick fixes), formatting/range formatting, code lens,
+call hierarchy, inlay hints, folding ranges, selection ranges, and
+semantic tokens. Custom extensions:
+
+- `subl/proofState` — current interactive proof goals/context
+  (goal hover and proof-status hints build on it)
+- `subl/analysisStats` — analysis cache statistics
+- Commands such as `subl/showGoal` for surfacing the current goal
+
+## `subl` — build tool and package manager
+
+`subl` builds projects and manages dependencies (`cargo build -p subl-cli`).
+A project is a directory with a `Subl.toml` manifest.
 
 ```text
-Usage: subl-backend-js.exe <COMMAND>
+subl [--project <DIR>] <COMMAND>
 
 Commands:
-  build  Lower an IR package into runnable ES modules
+  init [name]     Create a new project
+  build           Compile and drive a backend (--backend js|llvm, --release, --locked)
+  run             Build, then run (-- args forwarded)
+  test            Run every test under tests/
+  add <spec>      Add a dependency (name[@version], --path)
+  check           Type-check without building a backend
+  clean           Remove target/
+  tree            Print the resolved dependency tree
 ```
 
-## Full pipeline
-
-```powershell
-cargo run -q -p subl-frontend -- check examples/hello.subl
-cargo run -q -p subl-frontend -- emit examples/hello.subl -o hello.sir
-cargo run -q -p subl-backend-js -- build hello.sir -o dist
-node dist/main.mjs
+```sh
+subl init demo && cd demo
+subl add mylib            # from ~/.subl/registry (override with SUBL_HOME)
+subl build --backend js
+subl run
+subl test
 ```
 
-```text
-ok: examples/hello.subl
-hello.sir
-dist
-hello
+Dependencies are resolved into `Subl.lock` and mounted as modules at build
+time; `.settings` is still the per-directory compiler config. More:
+[`docs/12-builder-and-package-manager.md`](https://github.com/inline-function/SublimationOmega/blob/main/docs/12-builder-and-package-manager.md).
+
+## Development commands (repository)
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-## Exit codes
-
-- `0`: success.
-- `1`: the frontend reported at least one `Error`, or `emit` refused to write IR.
-- `2`: CLI-level failure (for example, a read error or bad arguments).
-
-## Notes
-
-- `cargo run -q` first builds the Rust tools; the first run is slower.
-- Arguments after `--` are passed to `subl-frontend` / `subl-backend-js`.
-- This wiki does not cover the LSP; its code is in `crates/subl-lsp/`.
-
-## Verified
-
-- `check`, `emit`, `dump`, `build`, and `node` were all executed.
-- Help text comes from actual `--help`.
-- Probes: `target/wiki-verify/hello/`, `target/wiki-verify/out/hello2.ir.txt`.
+Requires Rust 1.87 and Node 24.

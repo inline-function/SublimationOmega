@@ -1,0 +1,105 @@
+// main.subl - entry point: runs several example programs through the
+// inferencer and the evaluator, printing each result.
+//
+// The project mounts stdlib via .settings:
+//   mount stdlib /root/workspace/SublimationOmega/stdlib
+// The step budget is raised because the stdlib's own list proofs need more
+// than the default 200k search steps to close under `#auto`.
+
+// --- reporting --------------------------------------------------------
+
+// Print one program: its source text, inferred type (or error), and value.
+fun show(title: Str, term: Tm): IO[Null] = do {
+    print(stdlib::strConcat("=== ", title))
+    print(stdlib::strConcat("term:  ", termText(term)))
+    when(inferType(term)) {
+        is stdlib::Err(e) -> print(stdlib::strConcat("type:  error: ", typeErrorText(e)))
+        is stdlib::Ok(ty) :> {
+            print(stdlib::strConcat("type:  ", tyText(ty)))
+            print(stdlib::strConcat("value: ", valueText(evalTerm(term))))
+        }
+    }
+}
+
+// --- example programs -------------------------------------------------
+
+// (\x. x) 42
+fun idTerm(): Tm =
+    appTm(at(1, 1), lamTm(at(1, 1), "x", varTm(at(1, 7), "x")), natTm(at(1, 10), 42))
+
+// (\x. \y. x) 1 True
+fun constTerm(): Tm =
+    appTm(at(2, 1),
+        appTm(at(2, 1),
+            lamTm(at(2, 2), "x", lamTm(at(2, 8), "y", varTm(at(2, 13), "x"))),
+            natTm(at(2, 18), 1)),
+        boolTm(at(2, 20), True))
+
+// let id = \x. x in (id True)
+fun letPolyTerm(): Tm =
+    letTm(at(3, 1), "id", lamTm(at(3, 10), "x", varTm(at(3, 16), "x")),
+        appTm(at(3, 20), varTm(at(3, 20), "id"), boolTm(at(3, 23), True)))
+
+// (\n. n + n) 7
+fun addTerm(): Tm =
+    appTm(at(4, 1),
+        lamTm(at(4, 1), "n", arithTm(at(4, 8), AddOp, varTm(at(4, 6), "n"), varTm(at(4, 12), "n"))),
+        natTm(at(4, 16), 7))
+
+// if True then 1 else 2
+fun ifTerm(): Tm =
+    ifTm(at(5, 1), boolTm(at(5, 5), True), natTm(at(5, 12), 1), natTm(at(5, 19), 2))
+
+// fix fact. \n. if n == 0 then 1 else n * (fact (n - 1)), applied to 5
+fun factTerm(): Tm =
+    appTm(at(6, 1),
+        fixTm(at(6, 1), "fact",
+            lamTm(at(6, 11), "n",
+                ifTm(at(6, 17),
+                    arithTm(at(6, 22), EqOp, varTm(at(6, 20), "n"), natTm(at(6, 25), 0)),
+                    natTm(at(6, 30), 1),
+                    arithTm(at(6, 36), MulOp, varTm(at(6, 34), "n"),
+                        appTm(at(6, 40), varTm(at(6, 40), "fact"),
+                            arithTm(at(6, 48), SubOp, varTm(at(6, 46), "n"), natTm(at(6, 50), 1))))))),
+        natTm(at(6, 55), 5))
+
+// An ill-typed program: (\x. x + x) True
+fun illTypedTerm(): Tm =
+    appTm(at(7, 1),
+        lamTm(at(7, 1), "x", arithTm(at(7, 8), AddOp, varTm(at(7, 6), "x"), varTm(at(7, 12), "x"))),
+        boolTm(at(7, 16), True))
+
+// An occurs-check failure: (\x. x x)
+fun occursTerm(): Tm =
+    lamTm(at(8, 1), "x", appTm(at(8, 5), varTm(at(8, 4), "x"), varTm(at(8, 6), "x")))
+
+// A nested application: (\f. \x. f (f x)) (\y. y + 1) 10
+fun composeTerm(): Tm =
+    appTm(at(9, 1),
+        appTm(at(9, 1),
+            lamTm(at(9, 1), "f",
+                lamTm(at(9, 7), "x",
+                    appTm(at(9, 13), varTm(at(9, 11), "f"),
+                        appTm(at(9, 15), varTm(at(9, 13), "f"), varTm(at(9, 17), "x"))))),
+            lamTm(at(9, 22), "y", arithTm(at(9, 28), AddOp, varTm(at(9, 26), "y"), natTm(at(9, 30), 1)))),
+        natTm(at(9, 34), 10))
+
+// A polymorphic identity used twice at different types via let.
+fun shadowTerm(): Tm =
+    letTm(at(10, 1), "id", lamTm(at(10, 10), "x", varTm(at(10, 16), "x")),
+        appTm(at(10, 20), varTm(at(10, 20), "id"), natTm(at(10, 23), 9)))
+
+// --- program ----------------------------------------------------------
+
+fun main(): IO[Null] = do {
+    show("identity", idTerm())
+    show("const", constTerm())
+    show("let-polymorphism", letPolyTerm())
+    show("addition", addTerm())
+    show("if-then-else", ifTerm())
+    show("fix factorial", factTerm())
+    show("ill-typed", illTypedTerm())
+    show("occurs check", occursTerm())
+    show("compose", composeTerm())
+    show("shadowing", shadowTerm())
+}

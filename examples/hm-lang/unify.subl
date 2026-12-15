@@ -1,0 +1,76 @@
+// unify.subl - unification of object-language types with an occurs check.
+//
+// `unify(a, b, loc, fuel)` returns either a substitution making `a` and `b`
+// equal, or a TypeError located at `loc`.
+//
+// Why fuel: unification is not structurally recursive. It descends into the
+// type structure, but after each successful step it rewrites the remaining
+// types with the substitution just produced, so the recursive arguments are
+// not sub-terms of the original ones. Fuel is a termination witness, seeded
+// generously from the size of the inputs by unifyTypes.
+
+// Does variable `index` occur in `t`?
+fun occurs(index: Nat, t: Ty): Bool = when(t) {
+    is TyVar(i) -> i == index
+    is TyCon(_) -> False
+    is TyFun(a, b) -> occurs(index, a) || occurs(index, b)
+}
+
+// Bind a variable, rejecting cyclic bindings.
+fun bindVar(index: Nat, t: Ty, loc: Loc): stdlib::Result[Sub, TypeError] =
+    if (occurs(index, t)) {
+        stdlib::Err(TypeError(OccursCheck(index, t), loc))
+    } else {
+        stdlib::Ok(subSingle(index, t))
+    }
+
+// Variable against anything.
+fun unifyVar(na: Nat, b: Ty, loc: Loc): stdlib::Result[Sub, TypeError] = when(b) {
+    is TyVar(nb) -> if (na == nb) stdlib::Ok(SubEmpty) else bindVar(na, b, loc)
+    _ -> bindVar(na, b, loc)
+}
+
+// Named type against anything.
+fun unifyCon(ca: Str, a: Ty, b: Ty, loc: Loc): stdlib::Result[Sub, TypeError] = when(b) {
+    is TyCon(cb) :> {
+        if (ca == cb) stdlib::Ok(SubEmpty) else stdlib::Err(TypeError(Mismatch(a, b), loc))
+    }
+    is TyVar(nb) -> bindVar(nb, a, loc)
+    _ -> stdlib::Err(TypeError(Mismatch(a, b), loc))
+}
+
+fun unify(a: Ty, b: Ty, loc: Loc, fuel: Nat): stdlib::Result[Sub, TypeError] =
+    if (fuel == 0) {
+        stdlib::Err(TypeError(OutOfFuel, loc))
+    } else {
+        when(a) {
+            is TyVar(na) -> unifyVar(na, b, loc)
+            is TyCon(ca) -> unifyCon(ca, a, b, loc)
+            is TyFun(a1, r1) :> {
+                when(b) {
+                    is TyFun(a2, r2) -> when(unify(a1, a2, loc, fuel - 1)) {
+                        is stdlib::Err(e) -> stdlib::Err(e)
+                        is stdlib::Ok(s1) :> {
+                            when(unify(subApply(s1, r1), subApply(s1, r2), loc, fuel - 1)) {
+                                is stdlib::Err(e) -> stdlib::Err(e)
+                                is stdlib::Ok(s2) -> stdlib::Ok(subCompose(s2, s1))
+                            }
+                        }
+                    }
+                    is TyVar(nb) -> bindVar(nb, TyFun(a1, r1), loc)
+                    _ -> stdlib::Err(TypeError(Mismatch(TyFun(a1, r1), b), loc))
+                }
+            }
+        }
+    }
+
+// Quadratic in the size of the inputs: each step either descends into the
+// type structure or eliminates one variable, and applying a substitution can
+// duplicate structure.
+fun unifyFuel(a: Ty, b: Ty): Nat {
+    var size = tySize(a) + tySize(b) + 2
+    size * size
+}
+
+fun unifyTypes(a: Ty, b: Ty, loc: Loc): stdlib::Result[Sub, TypeError] =
+    unify(a, b, loc, unifyFuel(a, b))

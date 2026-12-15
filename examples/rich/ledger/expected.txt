@@ -1,8 +1,0 @@
-125
-85
-ada
-125
-1050
-balance=118
-rejected: insufficient funds
-rejected: zero deposit

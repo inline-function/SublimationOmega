@@ -542,6 +542,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "subl-backend-llvm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "subl-frontend",
+ "subl-ir",
+ "tempfile",
+]
+
+[[package]]
+name = "subl-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "subl-backend-js",
+ "subl-backend-llvm",
+ "subl-frontend",
+ "subl-ir",
+ "tempfile",
+]
+
+[[package]]
 name = "subl-frontend"
 version = "0.1.0"
 dependencies = [
